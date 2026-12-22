@@ -1,0 +1,1207 @@
+import { useEffect, useState, useRef, type ReactNode } from 'react'
+import Markdown from 'react-markdown'
+import gfm from 'remark-gfm'
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Copy,
+  Cpu,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Gauge,
+  ChartNoAxesCombined,
+  HardDrive,
+  LoaderCircle,
+  MessageSquare,
+  MessageSquarePlus,
+  PanelLeft,
+  Pause,
+  Play,
+  RefreshCcw,
+  Search,
+  Settings2,
+  Square,
+  Trash2,
+  X,
+  Languages,
+  CodeXml,
+  PenLine,
+  Monitor,
+  Box,
+  ListFilter,
+  FlaskConical,
+  ArrowRight,
+  FileDown,
+  CheckCheck,
+  RotateCw,
+} from 'lucide-react'
+import { call, type StudioState, type LocalModel, type Answer, type ChatMessage } from './api'
+import './studio.css'
+import { Dashboard } from './Dashboard'
+
+type Page = 'chat' | 'library' | 'runtime' | 'dashboard'
+type Turn = ChatMessage & { model?: string; output?: Answer }
+type Conversation = { id: string; title: string; turns: Turn[]; updated: number }
+const format = (n: number) =>
+  n > 1073741824
+    ? (n / 1073741824).toFixed(2) + ' GiB'
+    : (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MiB'
+const duration = (ms: number) => (ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' 秒')
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const promptIdeas = [
+  {
+    icon: PenLine,
+    title: '润色文字',
+    text: '帮我把这句话改得更简洁自然：“我们正在努力地推进这个项目的相关工作。”',
+  },
+  { icon: CodeXml, title: '编写代码', text: '用 C++ 写一个判断回文字符串的函数，给出一个测试用例。' },
+  {
+    icon: Languages,
+    title: '中英翻译',
+    text: '把这句话翻译成自然的英文：“慢慢来，比较快。”并解释你的译法。',
+  },
+]
+function read<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(localStorage.getItem('fastllm-hub.' + key) ?? 'null') ?? fallback
+  } catch {
+    return fallback
+  }
+}
+function Logo({ small = false }: { small?: boolean }) {
+  return (
+    <svg className={small ? 'fh-logo mini' : 'fh-logo'} viewBox="0 0 40 40" aria-hidden="true">
+      <rect x="0" y="0" width="40" height="40" rx="12" fill="#006657" />
+      <path d="M7 14 20 7l13 7-13 7z" fill="#fff" />
+      <path d="m7 20 4-2 9 5 9-5 4 2-13 7z" fill="#97f1ce" />
+      <path d="m7 26 4-2 9 5 9-5 4 2-13 7z" fill="#51c5a3" />
+    </svg>
+  )
+}
+function Wave() {
+  return (
+    <svg viewBox="0 0 240 116" aria-hidden="true" className="fh-wave">
+      <defs>
+        <linearGradient id="ocean">
+          <stop stopColor="#218B89" />
+          <stop offset=".47" stopColor="#0b836f" />
+          <stop offset="1" stopColor="#54cda4" />
+        </linearGradient>
+      </defs>
+      {Array.from({ length: 33 }, (_, i) => {
+        const a = i / 32
+        return (
+          <path
+            key={i}
+            d={`M 10 ${71 - a * 27} C 67 ${85 - 85 * a} 68 ${-39 + a * 166} 123 ${47 + a * 20} S 174 ${148 - a * 170} 230 ${48 + 18 * a}`}
+            fill="none"
+            stroke="url(#ocean)"
+            strokeWidth="1.05"
+            opacity={0.48 + 0.4 * a}
+          />
+        )
+      })}
+    </svg>
+  )
+}
+function CopyText({ text }: { text: string }) {
+  const [state, set] = useState('')
+  return (
+    <button
+      title="复制"
+      aria-label="复制"
+      className="fh-icon"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text)
+          set('已复制')
+        } catch {
+          set('请手动复制')
+        }
+        setTimeout(() => set(''), 1700)
+      }}
+    >
+      {state ? (
+        <>
+          <Check />
+          {state}
+        </>
+      ) : (
+        <Copy />
+      )}
+    </button>
+  )
+}
+function ModelMark() {
+  return (
+    <svg className="fh-mark" viewBox="0 0 40 40" aria-hidden="true">
+      {[0, 120, 240].map((d) => (
+        <path
+          key={d}
+          transform={'rotate(' + d + ' 20 20)'}
+          d="M10 24 5 15h10L20 6l6 10-4 6-3-5H9l4 7Z"
+          fill="currentColor"
+        />
+      ))}
+    </svg>
+  )
+}
+function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  useEffect(() => {
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape') close()
+    }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [close])
+  return (
+    <div
+      className="fh-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+    >
+      <div className="fh-modal" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="fh-row">
+          <h2>{title}</h2>
+          <button aria-label="关闭" className="fh-icon" onClick={close}>
+            <X />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+function activeDownload(m: LocalModel) {
+  return ['downloading', 'verifying', 'pausing'].includes(m.status)
+}
+function ChatTurn({ turn, inflight, retry }: { turn: Turn; inflight: boolean; retry?: () => void }) {
+  const a = turn.output
+  if (turn.role === 'user')
+    return (
+      <div className="fh-user">
+        <div>{turn.content}</div>
+      </div>
+    )
+  return (
+    <div className="fh-reply">
+      <div className="fh-author">
+        <Logo small />
+        {turn.model}
+        {inflight && <span className="fh-muted">生成中</span>}
+      </div>
+      {a?.reasoning && (
+        <details className="fh-reason">
+          <summary>思考过程</summary>
+          {a.reasoning}
+        </details>
+      )}
+      <div className="fh-markdown">
+        <Markdown
+          remarkPlugins={[gfm]}
+          components={{
+            img: ({ alt }) => <span>{alt}</span>,
+            a: ({ href, children }) =>
+              href?.startsWith('https://') ? (
+                <a href={href} rel="noreferrer" target="_blank">
+                  {children}
+                </a>
+              ) : (
+                <span>{children}</span>
+              ),
+          }}
+        >
+          {turn.content}
+        </Markdown>
+        {inflight && !turn.content && (
+          <div className="fh-typing">
+            <i />
+            <i />
+            <i />
+          </div>
+        )}
+      </div>
+      {!inflight && (
+        <div className="fh-controls">
+          {turn.content && <CopyText text={turn.content} />}
+          {retry && (
+            <button className="fh-icon" title="重新生成" aria-label="重新生成" onClick={retry}>
+              <RefreshCcw />
+            </button>
+          )}
+          {a && (
+            <small>
+              {a.finish === 'cancelled' ? '已停止 · ' : a.finish === 'length' ? '已达输出上限 · ' : ''}
+              {a.tokens > 0 ? a.tokens + ' tokens · ' : ''}
+              {duration(a.elapsed)}
+              {a.first_us && a.last_us && a.tokens > 1 && a.last_us > a.first_us
+                ? ' · ' + (((a.tokens - 1) * 1e6) / (a.last_us - a.first_us)).toFixed(1) + ' tok/s'
+                : ''}
+              {a.first_us ? ' · 首字 ' + duration(a.first_us / 1000) : ''}
+            </small>
+          )}
+        </div>
+      )}
+      {a?.error && <div className="fh-error">{a.error}</div>}
+    </div>
+  )
+}
+export function Studio() {
+  const [page, setPage] = useState<Page>(location.hash === '#dashboard' ? 'dashboard' : 'chat')
+  const [info, setInfo] = useState<StudioState>()
+  const [online, setOnline] = useState(true)
+  const [chosen, choose] = useState('')
+  const [drawer, showDrawer] = useState(false)
+  const [collapse, setCollapse] = useState(false)
+  const [panel, setPanel] = useState<'models' | 'options' | 'delete' | 'switch' | null>(null)
+  const [target, setTarget] = useState<LocalModel>()
+  const [deleteId, setDeleteId] = useState('')
+  const [query, search] = useState('')
+  const [filter, restrict] = useState<'all' | 'local' | 'download'>('all')
+  const [pending, lock] = useState(false)
+  const [error, alert] = useState('')
+  const [draft, write] = useState('')
+  const [conversations, store] = useState<Conversation[]>(() => read('chats', []))
+  const [current, select] = useState('')
+  const [busy, generate] = useState(false)
+  const [key, setKey] = useState('')
+  const [settings, configure] = useState(() =>
+    read('options', { temperature: 0.65, context: 16384, max_tokens: 768, system: '' }),
+  )
+  const input = useRef<HTMLTextAreaElement>(null)
+  const feed = useRef<HTMLDivElement>(null)
+  const pin = useRef(true)
+  const seq = useRef(0)
+  const list = info?.models ?? [],
+    engine = info?.engine
+  const active = list.find((m) => m.id === engine?.id)
+  const installed = list.filter((m) => m.status === 'installed')
+  const download = list.find(activeDownload)
+  const model = list.find((m) => m.id === chosen) ?? active ?? installed[0] ?? list[0]
+  const ready = engine?.status === 'ready',
+    loading = engine?.status === 'loading' || engine?.status === 'stopping'
+  const canChat = online && ready && active?.id === model?.id
+  const chat = conversations.find((c) => c.id === current)
+  const turns = chat?.turns ?? []
+  const filtered = list.filter(
+    (m) =>
+      (filter === 'all' ||
+        (filter === 'local' ? m.status === 'installed' : activeDownload(m) || m.status === 'paused')) &&
+      (m.name + ' ' + m.file + ' ' + m.quant).toLowerCase().includes(query.toLowerCase()),
+  )
+  function go(p: Page) {
+    setPage(p)
+    if (location.protocol.startsWith('http'))
+      history.replaceState(null, '', p === 'dashboard' ? '#dashboard' : location.pathname + location.search)
+    showDrawer(false)
+    setPanel(null)
+    alert('')
+  }
+  function newChat() {
+    if (busy) return
+    select('')
+    write('')
+    pin.current = true
+    go('chat')
+    setTimeout(() => input.current?.focus(), 50)
+  }
+  function openModel(m: LocalModel) {
+    if (active && active.id !== m.id) {
+      setTarget(m)
+      setPanel('switch')
+      return
+    }
+    choose(m.id)
+    go('chat')
+  }
+  useEffect(() => {
+    let live = true,
+      t: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      const id = ++seq.current
+      let speed = 2000
+      try {
+        const s = await call('studio.state', null)
+        if (live && seq.current === id) {
+          setInfo(s)
+          setOnline(true)
+          if (s.models.some(activeDownload) || s.engine.status === 'loading') speed = 450
+        }
+      } catch {
+        if (live) setOnline(false)
+      }
+      if (live) t = setTimeout(poll, speed)
+    }
+    void poll()
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [])
+  useEffect(() => {
+    try {
+      localStorage.setItem('fastllm-hub.options', JSON.stringify(settings))
+    } catch {
+      alert('设置无法保存到当前浏览器。')
+    }
+  }, [settings])
+  useEffect(() => {
+    if (!busy)
+      try {
+        localStorage.setItem('fastllm-hub.chats', JSON.stringify(conversations))
+      } catch {
+        alert('本地存储空间不足，本次对话尚未保存。')
+      }
+  }, [conversations, busy])
+  useEffect(() => {
+    if (pin.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
+  }, [chat, page])
+  useEffect(() => {
+    const box = input.current
+    if (box) {
+      box.style.height = 'auto'
+      box.style.height = Math.min(165, box.scrollHeight) + 'px'
+    }
+  }, [draft, page, chat?.id])
+  async function control(
+    method: 'engine.start' | 'engine.stop' | 'model.download' | 'model.pause' | 'switch',
+    m: LocalModel,
+  ) {
+    if (pending) return
+    lock(true)
+    alert('')
+    setPanel(null)
+    ++seq.current
+    try {
+      if (method === 'switch') {
+        if (!active || busy || !ready) return
+        const stopped = await call('engine.stop', { id: active.id })
+        setInfo(stopped)
+        method = 'engine.start'
+      }
+      const s =
+        method === 'engine.start'
+          ? await call(method, {
+              id: m.id,
+              context: settings.context,
+            })
+          : await call(method, { id: m.id })
+      ++seq.current
+      setInfo(s)
+      setOnline(true)
+      if (method === 'engine.start') choose(m.id)
+    } catch (e) {
+      alert(String(e).replace(/^Error: /, ''))
+    } finally {
+      lock(false)
+    }
+  }
+  function modelAction(m: LocalModel) {
+    if (m.id === engine?.id)
+      return (
+        <button
+          disabled={pending || busy || engine.status === 'stopping'}
+          className="fh-btn"
+          onClick={() => control('engine.stop', m)}
+        >
+          {loading ? <LoaderCircle className="fh-spin" /> : <Square />}
+          {loading ? '取消启动' : '停止模型'}
+        </button>
+      )
+    if (m.status === 'installed')
+      return (
+        <button
+          disabled={pending || loading || busy || !m.supported || !online}
+          title={!m.supported ? '请配置推理引擎' : ''}
+          className="fh-btn primary"
+          onClick={() => (active ? openModel(m) : control('engine.start', m))}
+        >
+          <Play />
+          {!m.supported ? '未配置引擎' : active ? '切换模型' : '启动模型'}
+        </button>
+      )
+    if (activeDownload(m))
+      return (
+        <button
+          disabled={m.status === 'pausing' || pending}
+          className="fh-btn"
+          onClick={() => control('model.pause', m)}
+        >
+          <Pause />
+          {m.status === 'pausing' ? '暂停中' : '暂停下载'}
+        </button>
+      )
+    if (m.status === 'invalid') return <span className="fh-error">模型分片不完整</span>
+    return (
+      <button
+        className="fh-btn primary"
+        disabled={!!download || pending || !online}
+        onClick={() => control('model.download', m)}
+      >
+        <Download />
+        {m.status === 'paused' ? '继续下载' : '下载模型'}
+      </button>
+    )
+  }
+  function progress(m: LocalModel) {
+    return (
+      <div className="fh-progress">
+        <div>
+          <i style={{ width: Math.min(100, (m.bytes / m.size) * 100) + '%' }} />
+        </div>
+        <small>
+          {m.status === 'verifying'
+            ? '正在校验 SHA-256'
+            : m.status === 'paused'
+              ? '已暂停'
+              : m.speed
+                ? format(m.speed) + '/s'
+                : '正在连接'}{' '}
+          · {format(m.bytes)} / {format(m.size)} · {((m.bytes * 100) / m.size).toFixed(1)}%
+        </small>
+      </div>
+    )
+  }
+  async function send(retry = false) {
+    if (!canChat || !model || busy) return
+    const text = retry ? turns.at(-2)?.content : draft.trim()
+    if (!text) return
+    const base = retry ? turns.slice(0, -2) : turns
+    const row: Turn = { role: 'user', content: text }
+    const previous = base.filter((m) => m.content.trim()).map(({ role, content }) => ({ role, content }))
+    const messages: ChatMessage[] = [...previous.slice(-40), row]
+    if (settings.system.trim()) messages.unshift({ role: 'system', content: settings.system.trim() })
+    const id = chat?.id ?? crypto.randomUUID()
+    const title = chat?.title ?? text.slice(0, 36)
+    const update = (answer?: Answer) =>
+      store((old) => [
+        {
+          id,
+          title,
+          updated: Date.now(),
+          turns: [
+            ...base,
+            row,
+            { role: 'assistant' as const, content: answer?.text ?? '', model: model.name, output: answer },
+          ],
+        },
+        ...old.filter((c) => c.id !== id),
+      ])
+    generate(true)
+    pin.current = true
+    alert('')
+    let accepted = false
+    try {
+      const result = await call('chat.send', {
+        id: model.id,
+        messages,
+        temperature: settings.temperature,
+        max_tokens: Math.min(settings.max_tokens, engine?.context ?? 4096),
+      })
+      accepted = true
+      setKey(result.id)
+      select(id)
+      update()
+      if (!retry) write('')
+      for (;;) {
+        const answer = await call('chat.read', { id: result.id })
+        update(answer)
+        if (answer.done) break
+        await delay(65)
+      }
+    } catch (e) {
+      alert(String(e).replace(/^Error: /, ''))
+      if (accepted)
+        store((cs) =>
+          cs.map((c) =>
+            c.id !== id
+              ? c
+              : {
+                  ...c,
+                  turns: c.turns.slice(0, -1).concat({
+                    role: 'assistant',
+                    content: c.turns.at(-1)?.content ?? '',
+                    model: model.name,
+                    output: {
+                      text: '',
+                      reasoning: '',
+                      done: true,
+                      tokens: 0,
+                      elapsed: 0,
+                      first_ms: 0,
+                      finish: '',
+                      error: '连接中断，请重新生成。',
+                    },
+                  }),
+                },
+          ),
+        )
+    } finally {
+      generate(false)
+      setKey('')
+      setTimeout(() => input.current?.focus(), 30)
+    }
+  }
+  const label = ready ? '运行中' : loading ? '正在启动' : '未启动'
+  const status = (
+    <span className={'fh-badge ' + (ready ? 'on' : loading ? 'wait' : '')}>
+      <i />
+      {label}
+    </span>
+  )
+  const modelMenu = (
+    <button disabled={busy} className="fh-select" onClick={() => setPanel('models')}>
+      <ModelMark />
+      {model?.name ?? '选择模型'}
+      <ChevronDown />
+    </button>
+  )
+  const composer = (
+    <div className="fh-compose-wrap">
+      <div className="fh-compose">
+        <textarea
+          ref={input}
+          rows={1}
+          aria-label="输入消息"
+          maxLength={12000}
+          placeholder={canChat ? '输入消息，按 Enter 发送…' : '写下你的问题，启动模型后即可发送…'}
+          value={draft}
+          onChange={(e) => write(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void send()
+            }
+          }}
+        />
+        <div className="fh-row">
+          <button className="fh-adjust" onClick={() => setPanel('options')}>
+            <Settings2 /> 对话设置
+          </button>
+          <div className="fh-controls">
+            <span className="fh-hint">{draft.length ? draft.length + ' 字' : 'Shift + Enter 换行'}</span>
+            {busy ? (
+              <button
+                className="fh-send"
+                aria-label="停止生成"
+                disabled={!key}
+                onClick={() => call('chat.cancel', { id: key }).catch((e) => alert(String(e)))}
+              >
+                <Square fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                className="fh-send"
+                aria-label="发送"
+                disabled={!draft.trim() || !canChat}
+                onClick={() => send()}
+              >
+                <ArrowUp />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      <div className="fh-note">
+        {canChat
+          ? 'fastq4 推理 · 对话保存在此客户端'
+          : model?.status === 'installed'
+            ? '选择上方的启动模型，即可开始对话'
+            : '从模型库下载一个模型，或继续未完成的下载'}
+      </div>
+    </div>
+  )
+  const errorMsg =
+    error ||
+    (!online ? '与 FastLLM Hub 后台连接中断，正在重连…' : info?.error || (page === 'chat' && model?.error))
+  return (
+    <div className={'fh ' + (drawer ? 'drawer ' : '') + (collapse ? 'collapsed' : '')}>
+      {drawer && <button aria-label="关闭侧栏" className="fh-scrim" onClick={() => showDrawer(false)} />}
+      <div className="fh-side">
+        <div className="fh-side-top">
+          <Logo />
+          FastLLM Hub
+          <button
+            aria-label="收起菜单"
+            className="fh-icon"
+            onClick={() => {
+              setCollapse(true)
+              showDrawer(false)
+            }}
+          >
+            <PanelLeft />
+          </button>
+        </div>
+        <button className="fh-new" disabled={busy} onClick={newChat}>
+          <MessageSquarePlus />
+          新建对话
+        </button>
+        <div className="fh-nav">
+          {(
+            [
+              ['chat', '对话', MessageSquare],
+              ['dashboard', '仪表盘', ChartNoAxesCombined],
+              ['library', '模型库', Box],
+              ['runtime', '运行管理', Cpu],
+            ] as const
+          ).map(([k, title, Icon]) => (
+            <button key={k} className={page === k ? 'selected' : ''} onClick={() => go(k)}>
+              <Icon />
+              {title}
+              {k === 'library' && (
+                <span>{download ? <LoaderCircle className="fh-spin" /> : installed.length}</span>
+              )}
+              {k === 'runtime' && ready && <i />}
+            </button>
+          ))}
+        </div>
+        <div className="fh-history">
+          <div className="fh-section-name">最近对话</div>
+          {conversations.length ? (
+            conversations.map((c) => (
+              <div
+                className={'fh-thread ' + (current === c.id && page === 'chat' ? 'selected' : '')}
+                key={c.id}
+              >
+                <button
+                  title={c.title}
+                  disabled={busy && current !== c.id}
+                  onClick={() => {
+                    select(c.id)
+                    pin.current = true
+                    write('')
+                    go('chat')
+                  }}
+                >
+                  {c.title}
+                </button>
+                <button
+                  className="fh-icon"
+                  aria-label={'删除 ' + c.title}
+                  disabled={busy}
+                  onClick={() => {
+                    setDeleteId(c.id)
+                    setPanel('delete')
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            ))
+          ) : (
+            <div className="fh-empty-history">新对话将显示在这里</div>
+          )}
+        </div>
+        <div className="fh-bottom">
+          <button
+            className="fh-lab"
+            disabled={busy}
+            onClick={() => {
+              location.hash = 'lab'
+              location.reload()
+            }}
+          >
+            <FlaskConical />
+            开发者演练
+            <ExternalLink />
+          </button>
+          <button className="fh-host" onClick={() => go('runtime')}>
+            <span>
+              <Monitor />
+            </span>
+            <div>
+              <strong>
+                {info?.os === 'windows'
+                  ? 'Windows'
+                  : info?.os === 'linux'
+                    ? 'Linux'
+                    : (info?.os ?? 'FastLLM Hub')}{' '}
+                · {info?.runtime ? 'fastq4' : 'FastLLM Hub'}
+              </strong>
+              <small>
+                {online && info ? '已连接' : online ? '连接中' : '连接中断'} · v{info?.version ?? '—'}
+              </small>
+            </div>
+            <i className={online ? '' : 'off'} />
+          </button>
+        </div>
+      </div>
+      <div className="fh-work">
+        <div className="fh-top">
+          <div className="fh-controls">
+            <button
+              className="fh-icon fh-open"
+              aria-label="打开菜单"
+              onClick={() => {
+                setCollapse(false)
+                showDrawer(true)
+              }}
+            >
+              <PanelLeft />
+            </button>
+            {page === 'chat' ? (
+              modelMenu
+            ) : (
+              <strong>
+                {page === 'dashboard' ? '仪表盘' : page === 'library' ? '模型库' : '运行管理'}
+              </strong>
+            )}
+            {page === 'chat' && model?.id === active?.id && status}
+          </div>
+          <div className="fh-controls">
+            {page === 'chat' && !canChat && !turns.length ? null : page === 'chat' &&
+              model &&
+              (!active || model.id === active.id) ? (
+              modelAction(model)
+            ) : page === 'chat' && active ? (
+              <button className="fh-btn" onClick={() => openModel(active)}>
+                切回 {active.name}
+              </button>
+            ) : null}
+            <button className="fh-icon" aria-label="参数设置" onClick={() => setPanel('options')}>
+              <Settings2 />
+            </button>
+          </div>
+        </div>
+        {errorMsg && (
+          <div className="fh-alert">
+            <CircleAlert />
+            {errorMsg}
+            {error && (
+              <button aria-label="关闭提示" onClick={() => alert('')}>
+                <X />
+              </button>
+            )}
+          </div>
+        )}
+        {!info ? (
+          <div className="fh-center">
+            <LoaderCircle className="fh-spin" /> 正在连接推理服务
+          </div>
+        ) : page === 'chat' ? (
+          <>
+            {turns.length ? (
+              <div
+                ref={feed}
+                className="fh-feed"
+                onScroll={(e) => {
+                  const b = e.currentTarget
+                  pin.current = b.scrollHeight - b.scrollTop - b.clientHeight < 90
+                }}
+              >
+                <div className="fh-turns">
+                  {turns.map((t, i) => (
+                    <ChatTurn
+                      key={i}
+                      turn={t}
+                      inflight={busy && i === turns.length - 1}
+                      retry={!busy && canChat && i === turns.length - 1 ? () => send(true) : undefined}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="fh-center">
+                <div className="fh-hero">
+                  <Wave />
+                  <h1>{canChat ? '今天想聊些什么？' : loading ? '正在启动本地模型' : '从本地模型开始'}</h1>
+                  <div className="fh-sub">
+                    {canChat
+                      ? model.name + ' 已就绪，消息由当前推理服务处理。'
+                      : loading
+                        ? '正在加载模型并预热，已用 ' + duration(engine?.elapsed ?? 0)
+                        : !model?.supported
+                          ? '需要 Linux 上的 fastq4 服务，请查看运行管理。'
+                          : model?.status === 'installed'
+                            ? model.name + ' 已安装，启动后即可对话。'
+                            : '选择并下载模型，即可开始对话。'}
+                  </div>
+                  {model && (activeDownload(model) || model.status === 'paused') && progress(model)}
+                  {!canChat && (
+                    <div className="fh-controls fh-center-actions">
+                      {model && model.supported && (!active || active.id === model.id) ? (
+                        modelAction(model)
+                      ) : active ? (
+                        <button className="fh-btn primary" onClick={() => openModel(active)}>
+                          切回 {active.name}
+                        </button>
+                      ) : (
+                        <button className="fh-btn" onClick={() => go('runtime')}>
+                          查看运行管理
+                        </button>
+                      )}
+                      <button className="fh-btn" onClick={() => go('library')}>
+                        浏览模型库
+                        <ArrowRight />
+                      </button>
+                    </div>
+                  )}
+                  {canChat && (
+                    <div className="fh-prompts">
+                      {promptIdeas.map(({ icon: Icon, title, text }) => (
+                        <button
+                          key={title}
+                          onClick={() => {
+                            write(text)
+                            input.current?.focus()
+                          }}
+                        >
+                          <Icon />
+                          {title}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            {composer}
+          </>
+        ) : (
+          <div className="fh-scroll" key={page}>
+            <div className="fh-container">
+              {page === 'dashboard' ? (
+                <Dashboard info={info} go={go} />
+              ) : page === 'library' ? (
+                <>
+                  <div className="fh-heading">
+                    <div>
+                      <h1>模型库</h1>
+                      <p>由 fastq4 加载和运行，权重保存在推理节点</p>
+                    </div>
+                    <label className="fh-search">
+                      <Search />
+                      <input
+                        type="search"
+                        value={query}
+                        onChange={(e) => search(e.target.value)}
+                        placeholder="搜索模型或量化格式"
+                      />
+                    </label>
+                  </div>
+                  <div className="fh-tabs">
+                    {(
+                      [
+                        ['all', '全部模型', list.length],
+                        ['local', '已安装', installed.length],
+                        [
+                          'download',
+                          '下载任务',
+                          list.filter((m) => activeDownload(m) || m.status === 'paused').length,
+                        ],
+                      ] as const
+                    ).map(([k, t, n]) => (
+                      <button
+                        className={filter === k ? 'selected' : ''}
+                        key={k}
+                        onClick={() => restrict(k)}
+                      >
+                        {t}
+                        <small>{n}</small>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fh-models">
+                    {filtered.map((m) => (
+                      <section key={m.id} className="fh-card">
+                        <div className="fh-row">
+                          <div className="fh-controls">
+                            <ModelMark />
+                            <div>
+                              <h2>{m.name}</h2>
+                              <small>
+                                {m.engine} · {m.quant}
+                                {m.size ? ' · ' + format(m.size) : ''}
+                              </small>
+                            </div>
+                          </div>
+                          {m.id === engine?.id ? (
+                            status
+                          ) : m.status === 'installed' ? (
+                            <span className="fh-local">
+                              <CheckCheck />
+                              已安装
+                            </span>
+                          ) : null}
+                        </div>
+                        <p>{m.intro}</p>
+                        {(activeDownload(m) || m.status === 'paused') && progress(m)}
+                        {m.error && <div className="fh-error">{m.error}</div>}
+                        <div className="fh-row fh-card-foot">
+                          {m.id === engine?.id && ready ? (
+                            <button className="fh-text" onClick={() => openModel(m)}>
+                              <MessageSquare />
+                              开始对话
+                            </button>
+                          ) : m.status === 'installed' ? (
+                            <small title={m.file}>服务端已就绪</small>
+                          ) : (
+                            <a
+                              className="fh-source"
+                              href={'https://huggingface.co/' + m.repo}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Hugging Face <ExternalLink />
+                            </a>
+                          )}
+                          {modelAction(m)}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                  {!filtered.length && (
+                    <div className="fh-blank">
+                      <ListFilter />
+                      <h2>
+                        {query
+                          ? '没有符合条件的模型'
+                          : filter === 'download'
+                            ? '暂无下载任务'
+                            : '尚未下载模型'}
+                      </h2>
+                      <button
+                        className="fh-text"
+                        onClick={() => {
+                          restrict('all')
+                          search('')
+                        }}
+                      >
+                        查看全部模型
+                      </button>
+                    </div>
+                  )}
+                  <div className="fh-storage">
+                    <FolderOpen />
+                    <div>
+                      下载目录<small>{info.directory}</small>
+                    </div>
+                    <CopyText text={info.directory} />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="fh-heading">
+                    <div>
+                      <h1>运行管理</h1>
+                      <p>管理推理节点、模型进程与资源</p>
+                    </div>
+                    <button className="fh-btn" onClick={() => setPanel('options')}>
+                      <Settings2 />
+                      运行参数
+                    </button>
+                  </div>
+                  <div className="fh-card fh-run">
+                    <div className="fh-row">
+                      <h2>
+                        <Gauge />
+                        推理服务
+                      </h2>
+                      {status}
+                    </div>
+                    {active ? (
+                      <>
+                        <div className="fh-running">
+                          <ModelMark />
+                          <div>
+                            <h2>{active.name}</h2>
+                            <small>
+                              {active.engine} · {active.quant}
+                            </small>
+                          </div>
+                          {modelAction(active)}
+                        </div>
+                        <div className="fh-metrics">
+                          {[
+                            ['进程 ID', engine?.pid],
+                            ['计算设备', ready ? engine?.device || '自动选择' : '—'],
+                            ['上下文', engine?.context],
+                            ['加载耗时', duration(engine?.loaded_ms ?? engine?.elapsed ?? 0)],
+                          ].map(([t, v]) => (
+                            <div key={t}>
+                              <small>{t}</small>
+                              <strong>{v ?? '—'}</strong>
+                            </div>
+                          ))}
+                        </div>
+                        {ready && (
+                          <button className="fh-text" onClick={() => openModel(active)}>
+                            进入对话
+                            <ArrowRight />
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <div className="fh-blank">
+                        <Cpu />
+                        <h2>没有运行中的模型</h2>
+                        <button className="fh-btn" onClick={() => go('library')}>
+                          前往模型库
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="fh-card fh-run">
+                    <h2>
+                      <HardDrive />
+                      运行环境
+                    </h2>
+                    <div className="fh-detail">
+                      <b>fastq4</b>
+                      <span>
+                        {info.runtime ??
+                          '未配置。请在 Linux 节点设置 FASTLLM_HUB_FASTQ4，或连接已有的推理服务。'}
+                      </span>
+                    </div>
+                    {installed.map((m) => (
+                      <div key={m.id} className="fh-detail">
+                        <b>{m.quant}</b>
+                        <span>{m.file}</span>
+                      </div>
+                    ))}
+                    <div className="fh-detail">
+                      <b>下载目录</b>
+                      <span>{info.directory}</span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      {panel === 'models' && (
+        <Modal title="选择模型" close={() => setPanel(null)}>
+          {installed.map((m) => (
+            <button
+              disabled={!!active && active.id !== m.id && (loading || !m.supported)}
+              className="fh-choice"
+              key={m.id}
+              onClick={() => openModel(m)}
+            >
+              <ModelMark />
+              {m.name}
+              {m.id === engine?.id && status}
+              {m.id === model?.id && <Check />}
+            </button>
+          ))}
+          <button className="fh-choice" onClick={() => go('library')}>
+            <FileDown />
+            浏览和下载模型
+            <ArrowRight />
+          </button>
+        </Modal>
+      )}
+      {panel === 'switch' && target && (
+        <Modal title="切换模型？" close={() => setPanel(null)}>
+          <p>
+            {ready && active
+              ? `将停止 ${active.name} 并启动 ${target.name}。聊天记录会保留。`
+              : '当前模型状态已改变，请重新选择。'}
+          </p>
+          <div className="fh-row">
+            <button className="fh-btn" onClick={() => setPanel(null)}>
+              取消
+            </button>
+            <button
+              className="fh-btn primary"
+              disabled={!ready || !active || busy || pending}
+              onClick={() => control('switch', target)}
+            >
+              确认切换
+            </button>
+          </div>
+        </Modal>
+      )}
+      {panel === 'delete' && (
+        <Modal title="删除这条对话？" close={() => setPanel(null)}>
+          <p>将从此客户端移除对话记录，此操作无法撤销。</p>
+          <div className="fh-row">
+            <button className="fh-btn" onClick={() => setPanel(null)}>
+              取消
+            </button>
+            <button
+              className="fh-btn danger"
+              onClick={() => {
+                store((cs) => cs.filter((c) => c.id !== deleteId))
+                if (current === deleteId) select('')
+                setPanel(null)
+              }}
+            >
+              确认删除
+            </button>
+          </div>
+        </Modal>
+      )}
+      {panel === 'options' && (
+        <Modal title="对话与运行参数" close={() => setPanel(null)}>
+          <label>
+            系统提示词
+            <textarea
+              value={settings.system}
+              rows={3}
+              maxLength={3000}
+              onChange={(e) => configure({ ...settings, system: e.target.value })}
+              placeholder="可选，例如：请用简洁的中文回答。"
+            />
+          </label>
+          <label>
+            温度 <b>{settings.temperature.toFixed(2)}</b>
+            <input
+              type="range"
+              min="0"
+              max="1.5"
+              step=".05"
+              value={settings.temperature}
+              onChange={(e) => configure({ ...settings, temperature: Number(e.target.value) })}
+            />
+          </label>
+          <label>
+            最大输出
+            <select
+              value={settings.max_tokens}
+              onChange={(e) => configure({ ...settings, max_tokens: +e.target.value })}
+            >
+              {[128, 256, 512, 768, 1024, 2048, 4096].map((t) => (
+                <option key={t} value={t}>
+                  {t} tokens
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="fh-section-name">下次启动模型时生效</div>
+          <label>
+            上下文长度
+            <select
+              value={settings.context}
+              onChange={(e) => configure({ ...settings, context: +e.target.value })}
+            >
+              {[2048, 4096, 8192, 16384].map((c) => (
+                <option key={c} value={c}>
+                  {c} tokens
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="fh-row">
+            <button
+              className="fh-text"
+              onClick={() => configure({ temperature: 0.65, context: 16384, max_tokens: 768, system: '' })}
+            >
+              <RotateCw />
+              恢复默认
+            </button>
+            <button className="fh-btn primary" onClick={() => setPanel(null)}>
+              完成
+            </button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,63 @@
+{
+  "id": "fastq4",
+  "kind": "engine",
+  "version": "0.3.6",
+  "source": "cececececececececececececececececececece",
+  "target": {
+    "os": "linux",
+    "arch": "x86_64",
+    "backend": "cuda",
+    "sm": 120,
+    "driver": 580,
+    "cpu": "baseline"
+  },
+  "protocol": {
+    "min": 1,
+    "max": 1
+  },
+  "requires": [
+    "gpu-runtime-13-5"
+  ],
+  "files": [
+    {
+      "file": "fastq4",
+      "content": {
+        "bytes": 602624,
+        "sha256": "1919191919191919191919191919191919191919191919191919191919191919"
+      },
+      "full": {
+        "bytes": 247471,
+        "sha256": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+      },
+      "deltas": [
+        {
+          "from_sha256": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
+          "patch": {
+            "bytes": 150,
+            "sha256": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c"
+          }
+        }
+      ]
+    },
+    {
+      "file": "libfastq4core.so",
+      "content": {
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "bytes": 94051760
+      },
+      "full": {
+        "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "bytes": 51234798
+      },
+      "deltas": [
+        {
+          "from_sha256": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "patch": {
+            "sha256": "bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbd",
+            "bytes": 3145728
+          }
+        }
+      ]
+    }
+  ]
+}

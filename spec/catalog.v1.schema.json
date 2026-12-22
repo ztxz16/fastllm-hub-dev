@@ -1,0 +1,257 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FastLLM Hub release catalog v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "channel",
+    "sequence",
+    "expires",
+    "packages"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "channel": {
+      "type": "string",
+      "enum": [
+        "fixture",
+        "preview",
+        "stable"
+      ]
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "expires": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "packages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/package"
+      },
+      "minItems": 1
+    }
+  },
+  "definitions": {
+    "id": {
+      "type": "string",
+      "maxLength": 96,
+      "pattern": "^(?!.*\\.\\.)(?!.*\\.$)[a-z0-9][a-z0-9._-]*$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "blob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1140850688
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "os",
+        "arch",
+        "backend",
+        "sm",
+        "driver",
+        "cpu"
+      ],
+      "properties": {
+        "os": {
+          "type": "string",
+          "enum": [
+            "linux",
+            "macos",
+            "windows"
+          ]
+        },
+        "arch": {
+          "type": "string",
+          "enum": [
+            "x86_64",
+            "aarch64"
+          ]
+        },
+        "backend": {
+          "type": "string",
+          "enum": [
+            "cuda",
+            "cpu",
+            "metal"
+          ]
+        },
+        "sm": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "driver": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "cpu": {
+          "type": "string",
+          "maxLength": 96,
+          "pattern": "^(?!.*\\.\\.)(?!.*\\.$)[a-z0-9][a-z0-9._-]*$"
+        }
+      }
+    },
+    "protocol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "content",
+        "full",
+        "deltas"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "^(?!.*\\.\\.)(?!.*\\.$)[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$"
+        },
+        "content": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256",
+            "bytes"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1073741824
+            }
+          }
+        },
+        "full": {
+          "$ref": "#/definitions/blob"
+        },
+        "deltas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from_sha256",
+              "patch"
+            ],
+            "properties": {
+              "from_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "patch": {
+                "$ref": "#/definitions/blob"
+              }
+            }
+          }
+        }
+      }
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "version",
+        "source",
+        "target",
+        "protocol",
+        "requires",
+        "files"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "engine",
+            "runtime"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "target": {
+          "$ref": "#/definitions/target"
+        },
+        "protocol": {
+          "$ref": "#/definitions/protocol"
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/id"
+          },
+          "uniqueItems": true
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/artifact"
+          },
+          "minItems": 1
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,306 @@
+{
+  "schema": 1,
+  "channel": "fixture",
+  "sequence": 1,
+  "expires": 2082758400,
+  "packages": [
+    {
+      "id": "gpu-runtime-13-5",
+      "kind": "runtime",
+      "version": "13.5.0",
+      "source": "4343434343434343434343434343434343434343",
+      "target": {
+        "os": "linux",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "sm": 0,
+        "driver": 580,
+        "cpu": "baseline"
+      },
+      "protocol": {
+        "min": 1,
+        "max": 1
+      },
+      "requires": [],
+      "files": [
+        {
+          "file": "libcudart.so.13",
+          "content": {
+            "bytes": 806720,
+            "sha256": "0101010101010101010101010101010101010101010101010101010101010101"
+          },
+          "full": {
+            "bytes": 403550,
+            "sha256": "0202020202020202020202020202020202020202020202020202020202020202"
+          },
+          "deltas": []
+        },
+        {
+          "file": "libcublas.so.13",
+          "content": {
+            "bytes": 57282152,
+            "sha256": "0505050505050505050505050505050505050505050505050505050505050505"
+          },
+          "full": {
+            "bytes": 23451512,
+            "sha256": "0606060606060606060606060606060606060606060606060606060606060606"
+          },
+          "deltas": []
+        },
+        {
+          "file": "libcublasLt.so.13",
+          "content": {
+            "bytes": 551653208,
+            "sha256": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+          },
+          "full": {
+            "bytes": 310215600,
+            "sha256": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          },
+          "deltas": []
+        },
+        {
+          "file": "libnccl.so.2",
+          "content": {
+            "bytes": 343864936,
+            "sha256": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          },
+          "full": {
+            "bytes": 168551012,
+            "sha256": "1010101010101010101010101010101010101010101010101010101010101010"
+          },
+          "deltas": []
+        }
+      ]
+    },
+    {
+      "id": "gpu-runtime-12-8",
+      "kind": "runtime",
+      "version": "12.8.0",
+      "source": "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6",
+      "target": {
+        "os": "linux",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "sm": 0,
+        "driver": 570,
+        "cpu": "baseline"
+      },
+      "protocol": {
+        "min": 1,
+        "max": 1
+      },
+      "requires": [],
+      "files": [
+        {
+          "file": "libcudart.so.12",
+          "content": {
+            "bytes": 555112,
+            "sha256": "1414141414141414141414141414141414141414141414141414141414141414"
+          },
+          "full": {
+            "bytes": 282410,
+            "sha256": "1515151515151515151515151515151515151515151515151515151515151515"
+          },
+          "deltas": []
+        }
+      ]
+    },
+    {
+      "id": "fastq4",
+      "kind": "engine",
+      "version": "0.3.5",
+      "source": "0808080808080808080808080808080808080808",
+      "target": {
+        "os": "linux",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "sm": 120,
+        "driver": 580,
+        "cpu": "baseline"
+      },
+      "protocol": {
+        "min": 1,
+        "max": 1
+      },
+      "requires": [
+        "gpu-runtime-13-5"
+      ],
+      "files": [
+        {
+          "file": "fastq4",
+          "content": {
+            "bytes": 602624,
+            "sha256": "1919191919191919191919191919191919191919191919191919191919191919"
+          },
+          "full": {
+            "bytes": 247471,
+            "sha256": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+          },
+          "deltas": [
+            {
+              "from_sha256": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
+              "patch": {
+                "bytes": 150,
+                "sha256": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c"
+              }
+            }
+          ]
+        },
+        {
+          "file": "libfastq4core.so",
+          "content": {
+            "bytes": 94051248,
+            "sha256": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
+          },
+          "full": {
+            "bytes": 51234703,
+            "sha256": "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+          },
+          "deltas": [
+            {
+              "from_sha256": "2020202020202020202020202020202020202020202020202020202020202020",
+              "patch": {
+                "bytes": 4457109,
+                "sha256": "2121212121212121212121212121212121212121212121212121212121212121"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fastnano",
+      "kind": "engine",
+      "version": "0.1.7",
+      "source": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d",
+      "target": {
+        "os": "linux",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "sm": 120,
+        "driver": 580,
+        "cpu": "baseline"
+      },
+      "protocol": {
+        "min": 1,
+        "max": 1
+      },
+      "requires": [
+        "gpu-runtime-13-5"
+      ],
+      "files": [
+        {
+          "file": "fastnano",
+          "content": {
+            "bytes": 54132808,
+            "sha256": "2323232323232323232323232323232323232323232323232323232323232323"
+          },
+          "full": {
+            "bytes": 23551221,
+            "sha256": "2424242424242424242424242424242424242424242424242424242424242424"
+          },
+          "deltas": [
+            {
+              "from_sha256": "2525252525252525252525252525252525252525252525252525252525252525",
+              "patch": {
+                "bytes": 3794211,
+                "sha256": "2626262626262626262626262626262626262626262626262626262626262626"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fastdsv41",
+      "kind": "engine",
+      "version": "0.2.8",
+      "source": "5252525252525252525252525252525252525252",
+      "target": {
+        "os": "linux",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "sm": 120,
+        "driver": 580,
+        "cpu": "baseline"
+      },
+      "protocol": {
+        "min": 1,
+        "max": 1
+      },
+      "requires": [
+        "gpu-runtime-13-5"
+      ],
+      "files": [
+        {
+          "file": "fastdsv41",
+          "content": {
+            "bytes": 321224,
+            "sha256": "2828282828282828282828282828282828282828282828282828282828282828"
+          },
+          "full": {
+            "bytes": 142576,
+            "sha256": "2929292929292929292929292929292929292929292929292929292929292929"
+          },
+          "deltas": []
+        },
+        {
+          "file": "libdsv41_engine.so",
+          "content": {
+            "bytes": 101121512,
+            "sha256": "2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d"
+          },
+          "full": {
+            "bytes": 57421560,
+            "sha256": "2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
+          },
+          "deltas": []
+        }
+      ]
+    },
+    {
+      "id": "fastnano-sm75",
+      "kind": "engine",
+      "version": "0.1.8",
+      "source": "b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5",
+      "target": {
+        "os": "linux",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "sm": 75,
+        "driver": 570,
+        "cpu": "baseline"
+      },
+      "protocol": {
+        "min": 1,
+        "max": 1
+      },
+      "requires": [
+        "gpu-runtime-12-8"
+      ],
+      "files": [
+        {
+          "file": "fastnano",
+          "content": {
+            "bytes": 18701111,
+            "sha256": "3232323232323232323232323232323232323232323232323232323232323232"
+          },
+          "full": {
+            "bytes": 8972309,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "deltas": [
+            {
+              "from_sha256": "3434343434343434343434343434343434343434343434343434343434343434",
+              "patch": {
+                "bytes": 993012,
+                "sha256": "3535353535353535353535353535353535353535353535353535353535353535"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

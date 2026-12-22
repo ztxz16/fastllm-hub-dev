@@ -1,0 +1,292 @@
+[
+  {
+    "id": "fastq4",
+    "name": "Qwen4 35B A3B · NVFP4",
+    "file": "Qwen4-35B-A3B-NVFP4",
+    "repo": "RadixArk/Qwen4-35B-A3B-NVFP4",
+    "quant": "NVFP4",
+    "intro": "NVFP4 专家权重，适合单卡交互式对话。",
+    "files": [
+      {
+        "name": "config.json",
+        "size": 26083,
+        "sha256": "a8ef46632c62dbc4a69372d806da844df0a7add1da899a8c9d4b973666f684e7"
+      },
+      {
+        "name": "generation_config.json",
+        "size": 201,
+        "sha256": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
+      },
+      {
+        "name": "model-00001-of-00011.safetensors",
+        "size": 4320101152,
+        "sha256": "566336d97ebfd9aeb83093cf024d40a73240790201dc6c4010e3aa442f189f63"
+      },
+      {
+        "name": "model-00002-of-00011.safetensors",
+        "size": 4320101160,
+        "sha256": "8cb0444328c504137fca8ade50c3b4a9f6220cdd94c4a41e25a0bd77d30d5ab5"
+      },
+      {
+        "name": "model-00003-of-00011.safetensors",
+        "size": 4320101160,
+        "sha256": "af172e98b6e71431dcaf0ce3c54c418af3b5771703d15d6bb11c19e52de9d35a"
+      },
+      {
+        "name": "model-00004-of-00011.safetensors",
+        "size": 4320101168,
+        "sha256": "082608a9178ef1ef898637e4efcdf538db94a22257f704cc9d359254e13950f3"
+      },
+      {
+        "name": "model-00005-of-00011.safetensors",
+        "size": 3200074952,
+        "sha256": "8fbb9547980711d6650a4711561d72df9495c657912726d5c567cf24070a970b"
+      },
+      {
+        "name": "model-00006-of-00011.safetensors",
+        "size": 5001858732,
+        "sha256": "ffb28872f4e6b7ded5d607543b3efe7a2e4227997cd6688b8d3a22da18c4899f"
+      },
+      {
+        "name": "model-00007-of-00011.safetensors",
+        "size": 5003655704,
+        "sha256": "a9c6ee89bdf9226257a667c6dde66d8a9ae981f1ae8282a8c8937439642b5bd3"
+      },
+      {
+        "name": "model-00008-of-00011.safetensors",
+        "size": 4985053736,
+        "sha256": "44312db528b88f06f84f33a2b18a5c8635ecbfa9d56fbfb10ab4474d2564239d"
+      },
+      {
+        "name": "model-00009-of-00011.safetensors",
+        "size": 5003360472,
+        "sha256": "268bd47f06b70c160ecd70a151e2ed5cc18c30af3c3b3f939b7841445fc8a307"
+      },
+      {
+        "name": "model-00010-of-00011.safetensors",
+        "size": 4783456968,
+        "sha256": "090252248c2837f16c172572f091256ec74f6af20f6911c111b66f9273f3168e"
+      },
+      {
+        "name": "model-00011-of-00011.safetensors",
+        "size": 1620050576,
+        "sha256": "367f88bb517355a26207ba4414cec3eca215340f5c0816bf7f2e21a9f29dade5"
+      },
+      {
+        "name": "model.safetensors.index.json",
+        "size": 13708825,
+        "sha256": "d9a3a102b669ec1be69fb9fd532e4f8dab63a6505240c677ae3a276ab215294c"
+      },
+      {
+        "name": "tiktoken.model",
+        "size": 4827458,
+        "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315"
+      },
+      {
+        "name": "tokenizer_config.json",
+        "size": 7334,
+        "sha256": "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15"
+      }
+    ]
+  },
+  {
+    "id": "fastq4-fp8",
+    "name": "Qwen4 35B A3B · FP8",
+    "file": "Qwen4-35B-A3B-FP8",
+    "repo": "Qwen/Qwen4-35B-A3B-FP8",
+    "quant": "FP8",
+    "intro": "FP8 权重，适合显存充足的 CUDA 设备。",
+    "files": [
+      {
+        "name": "config.json",
+        "size": 62190,
+        "sha256": "fd8c8182b75563f52bec557fabaa54b451dbb2a34ae80e2d641cf1c3ea51e70f"
+      },
+      {
+        "name": "generation_config.json",
+        "size": 201,
+        "sha256": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
+      },
+      {
+        "name": "model-00001-of-00033.safetensors",
+        "size": 1920045114,
+        "sha256": "590b39795890b183ec2611a98426cb940769ab4ed0ec99d37c1483dc93250554"
+      },
+      {
+        "name": "model-00002-of-00033.safetensors",
+        "size": 1920044992,
+        "sha256": "1b259768572b67f4d552398fd02d9392c6b97541473bcac720cdfd80357d8a0d"
+      },
+      {
+        "name": "model-00003-of-00033.safetensors",
+        "size": 1920044992,
+        "sha256": "7232efe5ad1b509f5395b4161fb53de238432e35c72b0e97ff441ccac0840053"
+      },
+      {
+        "name": "model-00004-of-00033.safetensors",
+        "size": 1920044992,
+        "sha256": "4edb8b804706f1c2c079846688cdeb317cbd71517e5f66626a48f4e31899f3ca"
+      },
+      {
+        "name": "model-00005-of-00033.safetensors",
+        "size": 1920044992,
+        "sha256": "2f7cf2fbc45bb3a070e7a1fe06d351485a2ce24078a211986a6af3b68989aa1b"
+      },
+      {
+        "name": "model-00006-of-00033.safetensors",
+        "size": 1920044992,
+        "sha256": "65b02d642526b9c88498b226e6fe268ad28013e8885ed325847d1e49e758376d"
+      },
+      {
+        "name": "model-00007-of-00033.safetensors",
+        "size": 1920044992,
+        "sha256": "14c77631d60cf2bbcf18de77ed508943194b52a5653a3f1777d02fce7002f95f"
+      },
+      {
+        "name": "model-00008-of-00033.safetensors",
+        "size": 1920044992,
+        "sha256": "0c1f67f91b7427f3302d025fb83e82e06664c39dec09d894b2ac0014b78611a3"
+      },
+      {
+        "name": "model-00009-of-00033.safetensors",
+        "size": 1920045000,
+        "sha256": "f4e6292823969e6255073f9d4512ee1b9730ccf5514c1bbafc4beab2f39dbba6"
+      },
+      {
+        "name": "model-00010-of-00033.safetensors",
+        "size": 1920045000,
+        "sha256": "25bca5d4e2298594af8968bea60b4ca6031c2d7f97aafb47b41636114c349d8d"
+      },
+      {
+        "name": "model-00011-of-00033.safetensors",
+        "size": 1841239424,
+        "sha256": "dcf8a4a0de7b8ec037346419730efa457c6c9af816e0e1b7793c3e2f3612e3f8"
+      },
+      {
+        "name": "model-00012-of-00033.safetensors",
+        "size": 1880020064,
+        "sha256": "0fe1c383327a46b88fb6d5b575b625a9bf25de4186c2944186655846d6c4eef0"
+      },
+      {
+        "name": "model-00013-of-00033.safetensors",
+        "size": 1611445048,
+        "sha256": "1ccd75d58b0acbbcd293bf880ff22cd9410a2af8ae8cd0c3d7e506f57b085d8c"
+      },
+      {
+        "name": "model-00014-of-00033.safetensors",
+        "size": 1611445048,
+        "sha256": "7fedd361d91743099116970af1618aed011337eab391bc9ea4910cb3a485fee5"
+      },
+      {
+        "name": "model-00015-of-00033.safetensors",
+        "size": 1611445048,
+        "sha256": "1f701e139138ea97f8d78224f15a4238906cc8bdff7a636cf98e41159eabe6cb"
+      },
+      {
+        "name": "model-00016-of-00033.safetensors",
+        "size": 1611446584,
+        "sha256": "994f5895c63e83e04094fe0d1de00d1952c5d9fcf1ed6a0aa8e2456e54868027"
+      },
+      {
+        "name": "model-00017-of-00033.safetensors",
+        "size": 1611513792,
+        "sha256": "e18e5f4039ec4a64fa876679544cddde10a9391a229a42c3f49b73f7e825d5cf"
+      },
+      {
+        "name": "model-00018-of-00033.safetensors",
+        "size": 1611448120,
+        "sha256": "c8064280afc7f6f5db62a0b440fab295143bbb733206c70c0fdcc9ba03f34d25"
+      },
+      {
+        "name": "model-00019-of-00033.safetensors",
+        "size": 1628225560,
+        "sha256": "2638b74dec33c509cc40747582221690321afc7a137ad73e23e6b603033745da"
+      },
+      {
+        "name": "model-00020-of-00033.safetensors",
+        "size": 1613611120,
+        "sha256": "a7a852d73d7f667ec5dc8134e905aefc481bcaf37c59be99cc637cd76f5a1274"
+      },
+      {
+        "name": "model-00021-of-00033.safetensors",
+        "size": 1615642608,
+        "sha256": "b274bbd769a5336ae1d0349429d559f5d3856359be3bded0ae24b6801f055fb2"
+      },
+      {
+        "name": "model-00022-of-00033.safetensors",
+        "size": 1611448120,
+        "sha256": "4688193b50b7c161d9eec8c54517f7daa780efce5e55b6d91b2943bc430de7f4"
+      },
+      {
+        "name": "model-00023-of-00033.safetensors",
+        "size": 1611464648,
+        "sha256": "c0b41f8fdcea2908d02fb919d16251b13c7a8cb8e9ed0b474a5ec5dcf855f596"
+      },
+      {
+        "name": "model-00024-of-00033.safetensors",
+        "size": 1611448120,
+        "sha256": "0f751896eeb14d9a1d2b1d5e06d5bcff6286ac2dd9c42c6f19a53184c0d1b1ab"
+      },
+      {
+        "name": "model-00025-of-00033.safetensors",
+        "size": 1612496832,
+        "sha256": "1fcc83952a05816836530bce4eb7157a4205b88bb6f98a115b2b92c5ace8c9b9"
+      },
+      {
+        "name": "model-00026-of-00033.safetensors",
+        "size": 1611448120,
+        "sha256": "eea002917b42fc5943672758014f188b0367834ae89e05c25703580045292891"
+      },
+      {
+        "name": "model-00027-of-00033.safetensors",
+        "size": 1682752024,
+        "sha256": "99c8abd88da7007b948b3f247c7376b1fb57caf6cb2c6a47ccb68589f5820180"
+      },
+      {
+        "name": "model-00028-of-00033.safetensors",
+        "size": 1613545432,
+        "sha256": "90df3470c7652c5e9afd5a9b31df9dc249fd0d5e08314d50fde5f8bda69f81f5"
+      },
+      {
+        "name": "model-00029-of-00033.safetensors",
+        "size": 1611513808,
+        "sha256": "fb4b395a1b844972323c5d23963643b5a014373f0ed5ebe0f958e6bfdd0900f5"
+      },
+      {
+        "name": "model-00030-of-00033.safetensors",
+        "size": 1611464648,
+        "sha256": "056888b2ef57e7e69a7ca0af343189f766272c7984835fb486ba40edae4ffe92"
+      },
+      {
+        "name": "model-00031-of-00033.safetensors",
+        "size": 2380878184,
+        "sha256": "24af2a2940a18bda08409d2be50d53778b8ddacc9d11d403b0a95441a05e6f8d"
+      },
+      {
+        "name": "model-00032-of-00033.safetensors",
+        "size": 3983573400,
+        "sha256": "3673dc5c3af753b83c52a1e654b7c5fd2337f9d8d43b5d90b406050f73293c6e"
+      },
+      {
+        "name": "model-00033-of-00033.safetensors",
+        "size": 1775814456,
+        "sha256": "59865f32c67e822cb00fec3e8ba42fc2c5e151618d2d912c725619882c13ff58"
+      },
+      {
+        "name": "model.safetensors.index.json",
+        "size": 7340981,
+        "sha256": "2b2c439ee21216b63d9fb49fe214c37f527077f4b40454a34c6e87ced12c0d28"
+      },
+      {
+        "name": "tiktoken.model",
+        "size": 4579414,
+        "sha256": "8dde380a6405e935f5de16a99eb61c824f3f814dd1ed298784c72babb7a03cdd"
+      },
+      {
+        "name": "tokenizer_config.json",
+        "size": 7334,
+        "sha256": "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15"
+      }
+    ]
+  }
+]

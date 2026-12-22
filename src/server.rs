@@ -1,0 +1,156 @@
+//! Loopback-only server for the embedded UI and the v1 control plane.
+use fastllm_hub::{
+    catalog::Result,
+    control::{Request, MAX_REQUEST},
+    relay::Relay,
+    studio::Studio,
+};
+use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
+use tiny_http::{Header, Method, Response, Server};
+#[cfg(feature = "web")]
+#[derive(rust_embed::RustEmbed)]
+#[folder = "dist/"]
+struct Web;
+
+pub const MODE: &str = if cfg!(feature = "web") {
+    "Web UI + API"
+} else {
+    "API only"
+};
+
+fn asset(url: &str) -> Option<(Vec<u8>, &'static str)> {
+    #[cfg(feature = "web")]
+    {
+        let file = match url.split('?').next()? {
+            "/" | "/index.html" => "index.html",
+            name if name.starts_with("/assets/") => &name[1..],
+            _ => return None,
+        };
+        let ty = if file.ends_with(".js") {
+            "text/javascript"
+        } else if file.ends_with(".css") {
+            "text/css"
+        } else if file.ends_with(".svg") {
+            "image/svg+xml"
+        } else {
+            "text/html; charset=utf-8"
+        };
+        Some((Web::get(file)?.data.into_owned(), ty))
+    }
+    #[cfg(not(feature = "web"))]
+    {
+        let _ = url;
+        None
+    }
+}
+#[cfg(target_os = "linux")]
+static STOPPING: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "linux")]
+extern "C" fn on_stop(_: libc::c_int) {
+    STOPPING.store(true, Ordering::Relaxed);
+}
+
+pub fn serve(port: u16, peer: Option<u16>) -> Result<()> {
+    let server = Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    let port = server.server_addr().to_ip().ok_or("no TCP port")?.port();
+    let host = format!("127.0.0.1:{port}");
+    let localhost = format!("localhost:{port}");
+    if peer == Some(port) || peer == Some(0) {
+        return Err("expected a different local port".into());
+    }
+    let relay = peer.map(Relay::new);
+    let mut svc = if relay.is_none() {
+        Some(Studio::new()?)
+    } else {
+        None
+    };
+    println!("FastLLM Hub {MODE} http://{host}/ (loopback only)");
+    #[cfg(target_os = "linux")]
+    // Only signal the main thread here. It owns Studio and reaps its children.
+    unsafe {
+        for sig in [libc::SIGTERM, libc::SIGINT] {
+            if libc::signal(sig, on_stop as *const () as libc::sighandler_t) == libc::SIG_ERR {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+    }
+    loop {
+        #[cfg(target_os = "linux")]
+        if STOPPING.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let Some(mut req) = server
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .map_err(|e| e.to_string())?
+        else {
+            continue;
+        };
+        let header = |k: &'static str| {
+            req.headers()
+                .iter()
+                .find(|h| h.field.equiv(k))
+                .map(|h| h.value.as_str())
+        };
+        let ok = header("Host").is_some_and(|name| {
+            (name == host || name == localhost)
+                && header("Origin").is_none_or(|v| v.strip_prefix("http://") == Some(name))
+        });
+        let plain = |text: &str, status: u16| Response::from_string(text).with_status_code(status);
+        let mut response = if !ok {
+            plain("Only the local origin is accepted", 403)
+        } else if req.method() == &Method::Get {
+            match asset(req.url()) {
+                Some((data, ty)) => Response::from_data(data)
+                    .with_header(Header::from_bytes("Content-Type", ty).unwrap()),
+                None => plain("Not found (build with --features web for UI)", 404),
+            }
+        } else if req.url() != "/api/v1" || req.method() != &Method::Post {
+            plain("Not found", 404)
+        } else if relay.is_some() && header("X-FastLLM-Hub-Relay").is_some() {
+            plain("Only one relay is supported", 400)
+        } else if header("X-FastLLM-Hub") != Some("1")
+            || header("Content-Type") != Some("application/json")
+        {
+            plain("Expected FastLLM Hub JSON", 415)
+        } else if req.body_length().is_none_or(|n| n > MAX_REQUEST) {
+            plain("Payload too large or missing length", 413)
+        } else {
+            let mut body = vec![];
+            let parsed = req
+                .as_reader()
+                .take(MAX_REQUEST as u64 + 1)
+                .read_to_end(&mut body)
+                .ok()
+                .and_then(|_| serde_json::from_slice::<Request>(&body).ok());
+            match parsed {
+                Some(msg) => {
+                    let reply = match &relay {
+                        Some(client) => match client.reply(&msg, &body, true) {
+                            Ok(value) => value,
+                            Err(_) => {
+                                let _ = req.respond(plain("Inference node unavailable", 502));
+                                continue;
+                            }
+                        },
+                        None => svc.as_mut().unwrap().reply(msg),
+                    };
+                    Response::from_string(reply.to_string()).with_header(
+                        Header::from_bytes("Content-Type", "application/json").unwrap(),
+                    )
+                }
+                None => plain("Invalid request", 400),
+            }
+        };
+        let policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+        for (k, v) in [
+            ("Cache-Control", "no-store"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Content-Security-Policy", policy),
+        ] {
+            response.add_header(Header::from_bytes(k, v).unwrap())
+        }
+        let _ = req.respond(response);
+    }
+}

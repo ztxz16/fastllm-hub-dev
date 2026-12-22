@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "request_id": "agent-1",
+  "method": "job.submit",
+  "params": {
+    "key": "summary-1",
+    "action": "agent_draft"
+  }
+}

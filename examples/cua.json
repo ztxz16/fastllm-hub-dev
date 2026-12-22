@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "request_id": "cua-1",
+  "method": "job.submit",
+  "params": {
+    "key": "demo-export-1",
+    "action": "cua_click"
+  }
+}

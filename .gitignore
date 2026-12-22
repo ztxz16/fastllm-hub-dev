@@ -1,0 +1,12 @@
+/target/
+/node_modules/
+/dist/
+/desktop/gen/
+/.local/
+*.log
+*.tsbuildinfo
+*.key
+*.seed
+*.pem
+.env*
+.DS_Store

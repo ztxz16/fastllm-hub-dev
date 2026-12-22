@@ -1,0 +1,273 @@
+use super::{err, hidden, metrics::History, ChildGuard};
+use crate::catalog::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    fs::{self, File},
+    io::{BufRead, BufReader, Read},
+    net::TcpListener,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone)]
+pub struct Launch {
+    pub id: String,
+    pub program: PathBuf,
+    pub path: PathBuf,
+    pub context: u32,
+    pub log: PathBuf,
+}
+pub struct Engine {
+    pub child: ChildGuard,
+    pub port: u16,
+    pub launch: Launch,
+    pub loaded_ms: u64,
+    pub device: String,
+}
+
+fn client(seconds: u64) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(seconds)))
+        .timeout_connect(Some(Duration::from_secs(2)))
+        .timeout_per_read(Some(Duration::from_secs(seconds.min(90))))
+        .build()
+        .into()
+}
+impl Launch {
+    pub fn start(self, cancel: Arc<AtomicBool>) -> Result<Engine> {
+        let started = Instant::now();
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        let device = std::env::var("CUDA_VISIBLE_DEVICES")
+            .ok()
+            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ','))
+            .map(|s| format!("CUDA · GPU {s}"))
+            .unwrap_or_else(|| "CUDA".into());
+        let mut cmd = Command::new(&self.program);
+        hidden(&mut cmd);
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(err)?;
+        let port = listener.local_addr().map_err(err)?.port();
+        let log = File::create(&self.log).map_err(err)?;
+        cmd.stdin(Stdio::null())
+            .stdout(log.try_clone().map_err(err)?)
+            .stderr(log);
+        cmd.arg(&self.path).args([
+            "--serve",
+            &port.to_string(),
+            "--model-name",
+            &self.id,
+            "--context",
+            &self.context.to_string(),
+            "--effort",
+            "off",
+        ]);
+        drop(listener);
+        let mut child = ChildGuard::launch(&mut cmd).map_err(|e| format!("无法启动引擎：{e}"))?;
+        let http = client(2);
+        let health = format!("http://127.0.0.1:{port}/health");
+        while started.elapsed() < Duration::from_secs(300) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已取消".into());
+            }
+            if let Some(code) = child.0.try_wait().map_err(err)? {
+                let msg = fs::read_to_string(&self.log).unwrap_or_default();
+                let last = msg
+                    .lines()
+                    .rev()
+                    .find(|s| !s.trim().is_empty())
+                    .unwrap_or("")
+                    .chars()
+                    .take(230)
+                    .collect::<String>();
+                return Err(format!(
+                    "启动失败 ({code})。{last} 请查看 {}",
+                    self.log.display()
+                ));
+            }
+            if http.get(&health).call().is_ok() {
+                return Ok(Engine {
+                    child,
+                    port,
+                    device,
+                    launch: self,
+                    loaded_ms: started.elapsed().as_millis() as u64,
+                });
+            }
+            thread::sleep(Duration::from_millis(180));
+        }
+        Err("等待引擎就绪超时，已退出".into())
+    }
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Message {
+    pub role: String,
+    pub content: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Generate {
+    pub id: String,
+    pub messages: Vec<Message>,
+    pub temperature: f32,
+    pub max_tokens: u32,
+}
+impl Generate {
+    pub fn validate(&self) -> Result<()> {
+        if !(0.0..=2.0).contains(&self.temperature)
+            || !(1..=4096).contains(&self.max_tokens)
+            || self.messages.is_empty()
+            || self.messages.len() > 80
+            || self.messages.last().is_none_or(|m| m.role != "user")
+            || self.messages.iter().enumerate().any(|(i, m)| {
+                m.content.trim().is_empty()
+                    || !(matches!(m.role.as_str(), "user" | "assistant")
+                        || (m.role == "system" && i == 0))
+            })
+        {
+            return Err("请检查对话内容和生成参数".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default, Serialize, Clone)]
+pub struct Output {
+    pub text: String,
+    pub reasoning: String,
+    pub tokens: u64,
+    pub prompt: u64,
+    pub cached: u64,
+    pub first_us: u64,
+    pub last_us: u64,
+    pub elapsed: u64,
+    pub first_ms: u64,
+    pub done: bool,
+    pub error: Option<String>,
+    pub finish: String,
+}
+impl Output {
+    fn add(&mut self, v: &Value, micros: u64) {
+        let delta = &v["choices"][0]["delta"];
+        for (dest, field) in [
+            (&mut self.text, "content"),
+            (&mut self.reasoning, "reasoning_content"),
+        ] {
+            if let Some(piece) = delta[field].as_str().filter(|s| !s.is_empty()) {
+                if self.first_us == 0 {
+                    self.first_us = micros.max(1);
+                    self.first_ms = (micros / 1000).max(1)
+                }
+                self.last_us = micros;
+                dest.push_str(piece);
+            }
+        }
+        self.elapsed = micros / 1000;
+        if let Some(tokens) = v["usage"]["completion_tokens"].as_u64() {
+            self.tokens = tokens;
+            self.prompt = v["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+            self.cached = v["usage"]["prompt_tokens_details"]["cached_tokens"]
+                .as_u64()
+                .unwrap_or(0);
+        }
+        if let Some(reason) = v["choices"][0]["finish_reason"].as_str() {
+            self.finish = reason.into()
+        }
+    }
+}
+pub struct Generation {
+    pub key: String,
+    pub data: Arc<Mutex<Output>>,
+    pub cancel: Arc<AtomicBool>,
+}
+impl Generation {
+    pub fn new(request: Generate, port: u16, history: Arc<Mutex<History>>) -> Self {
+        let data = Arc::new(Mutex::new(Output::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let dst = data.clone();
+        let stop = cancel.clone();
+        thread::spawn(move || {
+            let started = Instant::now();
+            let model = request.id.clone();
+            let result = stream(request, port, &dst, &stop, started);
+            let mut out = dst.lock().unwrap();
+            out.elapsed = started.elapsed().as_millis() as u64;
+            if !stop.load(Ordering::Relaxed) {
+                out.error = result.err();
+                history.lock().unwrap().record(model, &out);
+            }
+            out.done = true;
+        });
+        Self {
+            key: uuid::Uuid::new_v4().to_string(),
+            data,
+            cancel,
+        }
+    }
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        let mut o = self.data.lock().unwrap();
+        if !o.done {
+            o.done = true;
+            o.finish = "cancelled".into()
+        }
+    }
+}
+fn stream(
+    req: Generate,
+    port: u16,
+    output: &Mutex<Output>,
+    cancel: &AtomicBool,
+    started: Instant,
+) -> Result<()> {
+    let body = json!({"model":req.id,"messages":req.messages,"temperature":req.temperature,"max_tokens":req.max_tokens,"stream":true,"stream_options":{"include_usage":true}});
+    let request = client(600)
+        .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+        .header("Content-Type", "application/json");
+    let mut resp = request
+        .send(body.to_string().as_bytes())
+        .map_err(|e| format!("模型请求失败：{e}。请尝试缩短对话或调整上下文。"))?;
+    let reader = BufReader::new(resp.body_mut().as_reader().take(8 * 1024 * 1024));
+    for line in reader.lines() {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let line = line.map_err(err)?;
+        let Some(s) = line.strip_prefix("data:").map(str::trim) else {
+            continue;
+        };
+        if s == "[DONE]" {
+            break;
+        }
+        let item: Value = serde_json::from_str(s).map_err(err)?;
+        if let Some(e) = item.get("error") {
+            return Err(e["message"].as_str().unwrap_or("推理失败").into());
+        }
+        let mut o = output.lock().unwrap();
+        if o.done {
+            return Ok(());
+        }
+        o.add(&item, started.elapsed().as_micros() as u64);
+        if o.text.len() + o.reasoning.len() > 200_000 {
+            return Err("回复已达到显示上限".into());
+        }
+    }
+    let out = output.lock().unwrap();
+    if out.text.is_empty() && out.reasoning.is_empty() {
+        return Err("模型没有返回内容，请重试".into());
+    }
+    if out.finish.is_empty() {
+        return Err("推理连接意外中断，已保留部分回复".into());
+    }
+    Ok(())
+}

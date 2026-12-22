@@ -1,0 +1,12 @@
+{
+  "target": {
+    "os": "linux",
+    "arch": "x86_64",
+    "backend": "cuda",
+    "sm": 75,
+    "driver": 570,
+    "cpu": "baseline"
+  },
+  "protocol": 1,
+  "installed": {}
+}

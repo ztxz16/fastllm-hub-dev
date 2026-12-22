@@ -1,0 +1,42 @@
+[workspace]
+members = [".", "desktop"]
+default-members = ["."]
+resolver = "2"
+
+[package]
+name = "fastllm-hub"
+version = "0.1.0"
+description = "FastLLM Hub · Local AI & Agent Workspace"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false }
+hex = { version = "0.4", optional = true }
+ed25519-dalek = { version = "2", optional = true }
+tiny_http = "0.12"
+rust-embed = {version = "8",features=["debug-embed"],optional=true}
+zstd = { version = "0.13", default-features = false, optional = true }
+uuid = {version = "1", features = ["v4"]}
+
+[features]
+default = ["release-tools"]
+release-tools = ["dep:hex", "dep:ed25519-dalek", "dep:zstd"]
+web = ["dep:rust-embed"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+lto = "thin"

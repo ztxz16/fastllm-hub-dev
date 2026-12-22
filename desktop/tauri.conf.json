@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FastLLM Hub",
+  "mainBinaryName": "FastLLM Hub",
+  "version": "0.1.0",
+  "identifier": "dev.fastllm.hub",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [{"label":"main","title":"FastLLM Hub","width":1230,"height":840,"minWidth":760,"minHeight":600}],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'",
+      "capabilities": [{"identifier":"main-view","windows":["main"],"permissions":[]}]
+    }
+  },
+  "bundle": {"active":false, "icon":["icons/icon.ico","icons/icon.png"]}
+}

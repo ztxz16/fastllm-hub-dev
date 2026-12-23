@@ -714,6 +714,32 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
   const [cached, cache] = useState(() => lastProject.get(id) || '')
   const thread = book.threads.find((t) => t.id === threadId)
   const project = thread?.project ?? cached
+  const [chosen, choose] = useState('')
+  const workspace = thread ? thread.workspace || '' : chosen
+  const workspaces = id === 'dsh' ? null : state?.workspaces
+  function selectWorkspace(name: string) {
+    if (name === workspace) {
+      change()
+      return
+    }
+    choose(name)
+    if (thread) open(undefined, '')
+    else change()
+  }
+  async function createWorkspace() {
+    const name = query.trim()
+    if (!name || pending) return
+    lock(true)
+    try {
+      await call('agent.workspace.create', { name })
+      refresh()
+      selectWorkspace(name)
+    } catch (e) {
+      fail(errorMessage(e))
+    } finally {
+      lock(false)
+    }
+  }
   const draftKey = keyFor(id, thread?.id ?? '', project)
   const [, redraw] = useState(0)
   const draft = drafts.get(draftKey) ?? empty()
@@ -887,6 +913,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
             text: r?.text ?? '',
             usage: r?.usage,
             thread: r?.thread,
+            tools: r?.tools,
             tokens: r?.tokens ?? 0,
             elapsed: r?.elapsed ?? 0,
             error: r ? r.error : '节点已重启或任务记录已过期，请重试。',
@@ -931,6 +958,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
         version: agent.current,
         model: active.id,
         prompt: text,
+        workspace: workspace || undefined,
         ...(nativeThread ? { thread: nativeThread } : { history: turns }),
       })
       const step: Step = {
@@ -947,6 +975,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
       const next: Thread = {
         id: thread?.id ?? crypto.randomUUID(),
         project,
+        workspace: workspace || undefined,
         title: draft.prompt.trim().split('\n')[0].slice(0, 52),
         ...thread,
         at: Date.now(),
@@ -1158,9 +1187,19 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
               >
                 <Paperclip />
               </button>
-              <button className="ag-mode" onClick={() => change('access')} title="访问权限">
-                <ShieldCheck />
-                只读
+              <button
+                className="ag-mode"
+                onClick={() => change('access')}
+                title={workspace ? '可读写 /workspace/' + workspace : '访问权限'}
+              >
+                {workspace ? <FolderOpen /> : <ShieldCheck />}
+                {workspace
+                  ? workspace.length > 14
+                    ? workspace.slice(0, 12) + '…'
+                    : workspace
+                  : workspaces
+                    ? '选择工作区'
+                    : '只读'}
                 <ChevronDown />
               </button>
             </div>
@@ -1418,9 +1457,17 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
                     ? '在 ' + project + ' 中开始'
                     : '今天想做些什么？'}
               </h1>
-              <button onClick={() => change(id === 'codex' ? 'project' : 'folder')}>
+              <button onClick={() => change(workspaces ? 'access' : id === 'codex' ? 'project' : 'folder')}>
                 <FolderPlus />
-                {id === 'codex' ? project || '选择项目' : project ? '打开其他项目' : '打开项目文件夹'}
+                {workspaces
+                  ? workspace
+                    ? '/workspace/' + workspace
+                    : '打开节点工作区'
+                  : id === 'codex'
+                    ? project || '选择项目'
+                    : project
+                      ? '打开其他项目'
+                      : '打开项目文件夹'}
                 <ChevronDown />
               </button>
             </div>
@@ -1496,10 +1543,13 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
                           )}
                         </small>
                       </div>
+                      {!!(processing ? live?.tools : step.tools)?.length && (
+                        <small>{(processing ? live?.tools : step.tools)?.join(' → ')}</small>
+                      )}
                       {answer && <Answer text={answer} />}
                       {!processing &&
                         /<(invoke\s+name=|tool_call>)/i.test(answer) &&
-                        problem('上文包含模型生成的工具调用文本。当前会话为只读，未执行这些操作。')}
+                        problem('回复中包含工具调用文本，请以实际工具记录和项目文件为准。')}
                       {!processing && <ModelUsage usage={step.usage} />}
                       {problem(step.error ?? '')}
                       {!processing && (
@@ -1654,6 +1704,12 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
       )}
       {panel === 'folder' && (
         <Modal title="添加项目" close={() => change()}>
+          {workspaces && (
+            <button className="ag-option" onClick={() => change('access')}>
+              <FolderOpen />
+              打开节点工作区
+            </button>
+          )}
           <p>
             选择本地文件夹来组织会话。只在本机列出可选文件，发送时仅附上你选择的文本。刷新后引用新文件需重新选择文件夹。
           </p>
@@ -1683,6 +1739,12 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
       )}
       {panel === 'project' && (
         <Modal title="选择项目" close={() => change()}>
+          {workspaces && (
+            <button className="ag-option" onClick={() => change('access')}>
+              <FolderOpen />
+              打开节点工作区
+            </button>
+          )}
           {groups.map((g) => (
             <button
               key={g}
@@ -1745,13 +1807,47 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
         </Modal>
       )}
       {panel === 'access' && (
-        <Modal title="访问权限" close={() => change()}>
-          <div className="ag-option">
+        <Modal title={workspaces ? '选择工作区' : '访问权限'} close={() => change()}>
+          {workspaces && (
+            <>
+              <p>
+                项目保存在推理节点的 /workspace 下，三个 Agent 共用。选中后可直接读写文件，无法执行终端命令。
+                {thread && '切换工作区将新建会话。'}
+              </p>
+              <form
+                className="ag-form"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void createWorkspace()
+                }}
+              >
+                <input
+                  value={query}
+                  maxLength={100}
+                  placeholder="新工作区名称"
+                  aria-label="新工作区名称"
+                  onChange={(e) => search(e.target.value)}
+                />
+                <button className="fh-btn primary" disabled={!query.trim() || pending}>
+                  新建
+                </button>
+              </form>
+              {problem(error)}
+              {workspaces.map((name) => (
+                <button key={name} className="ag-option" onClick={() => selectWorkspace(name)}>
+                  <FolderOpen />
+                  {name}
+                  {workspace === name && <Check />}
+                </button>
+              ))}
+            </>
+          )}
+          <button className="ag-option" onClick={() => selectWorkspace('')}>
             <ShieldCheck />
             只读分析
-            <Check />
-          </div>
-          <p>可以分析附件、编写代码和生成补丁。不会自动读取整个目录、执行终端命令或写入项目文件。</p>
+            {!workspace && <Check />}
+          </button>
+          <p>只读模式只分析消息和附件，不会直接改写项目文件。</p>
         </Modal>
       )}
       {panel === 'recent' && (

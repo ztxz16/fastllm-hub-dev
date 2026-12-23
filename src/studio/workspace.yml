@@ -1,0 +1,23 @@
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js process.cwd()
+- id: preset-standard
+  config:
+    id: standard
+    order: 1
+    plugins:
+      - id: persona
+        name: '@deepseek-ai/dsh-persona'
+        config:
+          prefix: You are a coding assistant. Inspect project files with tools before editing. Use relative file paths, verify changes and reply in the user's language.
+          complete: true
+          includeRuntimeContext: true
+      - id: tool-fs
+        name: '@deepseek-ai/dsh-tool-fs'
+        config:
+          readImage: false
+          applyPatch: false
+      - id: tool-fs-search
+        name: '@deepseek-ai/dsh-tool-fs-search'
+        config:
+          sampleOverCapGlobResults: false

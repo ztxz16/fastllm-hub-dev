@@ -51,13 +51,25 @@ ln -s /opt/node-v24.24.0-linux-x64 "$FASTLLM_HUB_AGENT_HOME/node"
 
 在同一环境下按上文启动服务。打开「Agent → 版本管理」，安装所需版本。安装时节点需可访问 npm 官方仓库。首次安装自动启用，后续安装保留当前选择。切换对所有连接生效，服务重启后仍保留。安装与任务串行。建议使用 16K 上下文，最低 4096。通过 agent.run 发送时正文和附件合计上限 32 KiB，仍需为模型和 Agent 的提示词预留空间。
 
-打开 [Harness](http://127.0.0.1:17861/#agents/dsh) 会自动启动所选版本的官方 Web 工作区。FastLLM Hub 托管进程，通过同一回环端口转发页面、接口和 WebSocket。桌面版从本机临时回环端口加载工作区。只有模型生成期间占用推理名额。返回 FastLLM Hub 可继续保留工作区，停止工作区、切换 Harness 版本或停止模型会关闭对应进程。工作区由同一节点的客户端共享，数据保存在 `$FASTLLM_HUB_AGENT_HOME/harness`。以前的本地会话仍从「旧版会话」进入。
+打开 [Harness](http://127.0.0.1:17861/#agents/dsh) 会自动启动所选版本的官方 Web 工作区。FastLLM Hub 托管进程，通过同一回环端口转发页面、接口和 WebSocket。桌面版从本机临时回环端口加载工作区。只有模型生成期间占用推理名额。返回 FastLLM Hub 可继续保留工作区，停止工作区、切换 Harness 版本或停止模型会关闭对应进程。工作区由同一节点的客户端共享，只读配置的数据保存在 `$FASTLLM_HUB_AGENT_HOME/harness`。以前的本地会话仍从「旧版会话」进入。
 
 [Codex](http://127.0.0.1:17861/#agents/codex) 每轮通过标准输入输出启动官方 app-server。线程与索引按版本和模型保存在 `$FASTLLM_HUB_AGENT_HOME/codex-<版本>-<模型>/profile`。删除本机会话不会清理服务器记录。分支、切换模型或版本后，首次发送会用最近的本地上下文建立新线程。
 
 服务使用[内置版本清单](../src/studio/agents.json)，关闭 npm 安装脚本，核对主包的锁文件版本、完整性字段和入口。传递依赖由 npm 解析。各进程使用独立的运行环境和当前模型的回环接口。只读配置关闭命令与项目文件工具。任务输入包含正文、主动选择的附件以及当前会话的最近消息。Codex 使用 [本地配置模板](../src/studio/codex.toml) 和 [只读提示](../src/studio/codex-instructions.md)，不需要 OpenAI API Key。普通用户启动时进程沿用服务用户身份，这些设置不提供系统级沙箱。仅用于可信的单用户节点。浏览器模式下官方工作区和控制台同源，请只使用受信任的 Agent 发行包。
 
-在独立测试节点启动模型、安装 Harness 和 Codex 并关闭工作区后，可运行 `FASTLLM_HUB_AGENT_TEST_PORT=17861 node --test tests/agent-native.mjs`。测试会生成真实会话并验证模型响应、工作区重启、线程恢复及取消。
+在独立测试节点启动模型、安装 Harness 和 Codex 并关闭工作区后，可运行 `FASTLLM_HUB_AGENT_TEST_PORT=17861 node --test tests/agent-native.mjs`。测试会生成真实会话并验证模型响应、工作区重启、线程恢复及取消。启用节点工作区并安装 OpenCode 后，还会创建两个测试目录，验证三方接力编辑和跨项目线程隔离。
+
+### 节点工作区
+
+可选，适用于独占的 Linux x86_64 推理节点。当前部署脚本按 Ubuntu 24.04 和官方 Node.js 24 的目录布局编写。需要 root 启动服务并允许 chroot，安装和任务分别使用专用 UID/GID 61329 和 61330，请确认没有与现有用户冲突。管理员须控制 Agent 根目录和上级目录，允许这两个 UID 穿越目录，jobs 可穿越，cache 由 61329 独占。普通用户配置默认保留只读模式。
+
+安装所需版本后，暂停 Agent 服务，以 root 在仓库根目录执行 `FASTLLM_HUB_AGENT_HOME=/绝对路径 sh examples/prepare-workspaces.sh`，再启动服务。新增 Harness 版本后需再次执行。脚本不迁移旧版会话。运行环境位于 `$FASTLLM_HUB_AGENT_HOME/workspace-runtime`，包括以下目录。
+
+- `home/.dsh` 保存官方 Harness 工作区与会话。Harness 在独立文件系统根下运行，目录选择器默认打开 `/workspace`，侧栏可查看项目文件。
+- `workspace/<项目名>` 由三个 Agent 共用。新建一级目录，或将可信项目副本放入这里，确保 61330 能够读写。项目名支持中英文、数字、空格、连字符、点、下划线和括号。隐藏目录、符号链接和嵌套目录不会出现在 FastLLM Hub 列表中。
+- Codex、OpenCode 在新会话中点击「打开节点工作区」。选择项目后可直接写文件，切换项目新开会话。Codex 的项目线程按项目独立保存。未选工作区时只处理对话上下文和用户添加的附件。选择浏览器本地文件夹只提供附件，不同步目录。
+
+Harness 和 Codex 文件工具使用 chroot，OpenCode 需要 procfs，使用低权限账户和 OpenCode 自身的目录权限。仅启用文件工具，未启用终端命令。工作区和会话由节点用户共用，没有多租户隔离或网络隔离。请选择可信的单用户环境，不要放入密钥或不受信任的项目。
 
 若由 root 运行，先核实 61329、61330 两组 UID/GID 均未被其他服务占用。安装进程降权到 61329，运行进程降权到 61330。此时使用独立目录，确保两者能穿过所有父目录并读取 Node.js 和软件包。根目录和 jobs 由 root 持有，权限分别为 0755、0711，cache 由 61329 持有，权限为 0700。不要放宽用户家目录的权限。
 

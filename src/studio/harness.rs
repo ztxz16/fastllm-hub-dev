@@ -157,21 +157,19 @@ impl Agents {
         let prefix = format!("/_dsh/{id}");
         let session = Temp(root.join("jobs").join(&id));
         private_dir(&session.0, 0, 0o711)?;
-        let home = root.join("harness");
-        if !home.is_dir() {
-            private_dir(&home, RUNNER, 0o700)?
-        }
-        let workspace = home.join("workspace");
-        if !workspace.is_dir() {
-            private_dir(&workspace, RUNNER, 0o700)?
-        }
-        let patch = session.0.join("web.yml");
+        let runtime = workspace::runtime(&root);
+        let patch = runtime.as_ref().unwrap_or(&session.0).join("web.yml");
         write_policy(
             &patch,
-            concat!(
+            &format!(
+                "{}\n{}\n{}",
                 include_str!("agent-policy.yml"),
-                "\n",
-                include_str!("harness.yml")
+                include_str!("harness.yml"),
+                if runtime.is_some() {
+                    include_str!("workspace.yml")
+                } else {
+                    include_str!("harness-readonly.yml")
+                }
             ),
         )?;
         let bridge = Bridge::launch(
@@ -186,19 +184,45 @@ impl Agents {
                 source: "dsh".into(),
             },
             Some(self.slot.clone()),
+            runtime.is_some(),
         )?;
-        let mut cmd = command(&root, RUNNER, &home)?;
-        configure(
-            &mut cmd,
-            &root,
-            &home,
-            a.bin(&dir),
-            &bridge.endpoint,
-            "web",
-            &patch,
-        );
+        let mut cmd = if let Some(dir) = runtime {
+            let pkg = Path::new("agents/dsh").join(&open.version);
+            if !a.bin(&dir.join(&pkg)).is_file() {
+                return Err("请先为此 Harness 版本更新工作区运行环境".into());
+            }
+            let mut cmd = workspace::isolated(&dir, Path::new("/workspace"));
+            cmd.env("DSH_HOME", "/home/.dsh")
+                .env("DEEPSEEK_API_KEY", "local")
+                .env("DEEPSEEK_BASE_URL", &bridge.endpoint)
+                .env("DSH_PERMISSION_MODE", "workspace-write")
+                .arg("/bin/node")
+                .arg(a.bin(&Path::new("/").join(pkg)))
+                .args(["--profile", "web", "--patch", "/web.yml"]);
+            cmd
+        } else {
+            let home = root.join("harness");
+            if !home.is_dir() {
+                private_dir(&home, RUNNER, 0o700)?
+            }
+            let workspace = home.join("workspace");
+            if !workspace.is_dir() {
+                private_dir(&workspace, RUNNER, 0o700)?
+            }
+            let mut cmd = command(&root, RUNNER, &home)?;
+            configure(
+                &mut cmd,
+                &root,
+                &home,
+                a.bin(&dir),
+                &bridge.endpoint,
+                "web",
+                &patch,
+            );
+            cmd.current_dir(&workspace);
+            cmd
+        };
         let mut child = cmd
-            .current_dir(&workspace)
             .args(["--no-open", "--host", "127.0.0.1", "--port", "0"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

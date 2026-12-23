@@ -596,6 +596,41 @@
           "$ref": "#/definitions/id"
         },
         "method": {
+          "const": "agent.workspace.create"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
           "const": "agent.run"
         },
         "params": {
@@ -627,6 +662,7 @@
               "maxLength": 32768,
               "pattern": "\\S"
             },
+            "workspace": {"type":"string","minLength":1,"maxLength":160},
             "history": {
               "type": "array",
               "maxItems": 32,

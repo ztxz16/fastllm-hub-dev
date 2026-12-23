@@ -67,7 +67,11 @@ impl Job {
         write_policy(&home.join("config.toml"), &config)?;
         write_policy(
             &home.join("INSTRUCTIONS.md"),
-            include_str!("codex-instructions.md"),
+            if self.project.is_some() {
+                "You are Codex in FastLLM Hub. Use the provided file tools on relative paths in the selected project. Read relevant files before changing them, save requested edits, and check the result. You cannot execute commands. Never claim to have run tests. Respond in the user's language."
+            } else {
+                include_str!("codex-instructions.md")
+            },
         )?;
         cmd.arg(bin)
             .args(["app-server", "--strict-config", "--listen", "stdio://"]);
@@ -77,13 +81,24 @@ impl Job {
         if !data.is_dir() {
             private_dir(&data, 0, 0o711)?;
         }
-        let work = data.join("workspace");
-        if !work.is_dir() {
+        let work = self
+            .project
+            .clone()
+            .unwrap_or_else(|| data.join("workspace"));
+        if self.project.is_none() && !work.is_dir() {
             private_dir(&work, 0, 0o755)?;
         }
         // The Codex index stores absolute rollout paths. Keep CODEX_HOME stable
         // across jobs and replace policy files atomically from the staging dir.
-        let profile = data.join("profile");
+        let profile = if self.project.is_some() {
+            use sha2::{Digest, Sha256};
+            data.join(format!(
+                "profile-{:x}",
+                Sha256::digest(work.as_os_str().as_encoded_bytes())
+            ))
+        } else {
+            data.join("profile")
+        };
         if !profile.is_dir() {
             private_dir(&profile, RUNNER, 0o700)?;
         }
@@ -125,6 +140,7 @@ impl Job {
         send(
             &mut input,
             json!({"id":1,"method":"initialize","params":{
+                "capabilities":{"experimentalApi":true},
                 "clientInfo":{"name":"fastllm-hub","title":"FastLLM Hub","version":env!("CARGO_PKG_VERSION")}
             }}),
         )?;
@@ -161,6 +177,27 @@ impl Job {
             let p = &msg["params"];
             if !method.is_empty() {
                 if msg.get("id").is_some() {
+                    if method == "item/tool/call"
+                        && !id.is_empty()
+                        && p["threadId"] == id
+                        && self.project.is_some()
+                    {
+                        let result = workspace::call(&self.root, &work, p);
+                        let ok = result.is_ok();
+                        let text = result.unwrap_or_else(|e| e);
+                        {
+                            let mut r = self.report.lock().unwrap();
+                            if r.tools.len() < 64 {
+                                r.tools
+                                    .push(p["tool"].as_str().unwrap_or_default().to_owned());
+                            }
+                        }
+                        send(
+                            &mut input,
+                            json!({"id":msg["id"],"result":{"success":ok,"contentItems":[{"type":"inputText","text":text}]}}),
+                        )?;
+                        continue;
+                    }
                     send(
                         &mut input,
                         json!({"id":msg["id"],"error":{"code":-32601,"message":"Unavailable in read-only mode"}}),
@@ -205,6 +242,9 @@ impl Job {
                         params["threadId"] = json!(prev);
                         "thread/resume"
                     } else {
+                        if self.project.is_some() {
+                            params["dynamicTools"] = workspace::tools();
+                        }
                         "thread/start"
                     };
                     send(&mut input, json!({"id":2,"method":method,"params":params}))?;

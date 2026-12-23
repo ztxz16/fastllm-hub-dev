@@ -175,6 +175,8 @@ export type TaskUsage = {
   elapsed_ms: number
 }
 export type AgentReport = {
+  workspace?: string
+  tools?: string[]
   thread?: string
   phase?: string
   usage?: TaskUsage | null
@@ -192,6 +194,7 @@ export type AgentReport = {
 }
 export type HarnessWeb = { id: string; version: string; model: string; path: string | null }
 export type AgentState = {
+  workspaces?: string[] | null
   web?: HarnessWeb | null
   surface_port?: number
   enabled: boolean
@@ -207,12 +210,19 @@ type Routes = {
   'api.key': [null, { key: string }]
   'bench.run': [{ id: string }, { id: string }]
   'agent.state': [null, AgentState]
+  'agent.workspace.create': [{ name: string }, AgentState]
   'agent.web.open': [{ version: string; model: string }, HarnessWeb]
   'agent.web.close': [{ id: string }, AgentState]
   'agent.install': [AgentChoice, { id: string }]
   'agent.select': [AgentChoice, AgentState]
   'agent.run': [
-    AgentChoice & { model: string; prompt: string; history?: AgentTurn[]; thread?: string },
+    AgentChoice & {
+      model: string
+      prompt: string
+      history?: AgentTurn[]
+      thread?: string
+      workspace?: string
+    },
     { id: string },
   ]
   'agent.cancel': [{ id: string }, AgentReport]

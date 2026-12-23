@@ -7,16 +7,6 @@
   disabled: true
 - id: ui-sidebar-terminal
   disabled: true
-- id: workspace-files
-  disabled: true
-- id: ui-sidebar-files
-  disabled: true
-- id: directory-picker
-  disabled: true
-- id: ui-directory-picker-browse
-  disabled: true
-- id: ui-directory-picker-native
-  disabled: true
 - id: ui-plugin-manager
   disabled: true
 - id: tool-plugin-manager
@@ -47,8 +37,6 @@
 - id: open-in-app
   disabled: true
 - id: ui-open-in-app
-  disabled: true
-- id: ui-file-actions
   disabled: true
 - id: ui-sidebar-documentpreview
   disabled: true
@@ -88,8 +76,6 @@
   disabled: true
 - id: skill-office
   disabled: true
-- id: file-reference-local
-  disabled: true
 - id: preset-ptc
   disabled: true
 - id: preset-minimal
@@ -98,14 +84,3 @@
   disabled: true
 - id: preset-chat
   disabled: true
-- id: preset-standard
-  config:
-    id: standard
-    order: 1
-    plugins:
-      - id: persona
-        name: '@deepseek-ai/dsh-persona'
-        config:
-          prefix: You are a helpful read-only coding assistant. Respond in the user's language. Answer using the supplied text.
-          complete: true
-          includeRuntimeContext: false

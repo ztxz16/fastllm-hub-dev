@@ -4,6 +4,8 @@
 mod codex;
 #[path = "harness.rs"]
 mod harness;
+#[path = "workspace.rs"]
+mod workspace;
 use super::{
     bridge::{Bridge, Turn},
     engine::Engine,
@@ -28,7 +30,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const METHODS: [&str; 8] = [
+pub const METHODS: [&str; 9] = [
+    "agent.workspace.create",
     "agent.web.open",
     "agent.web.close",
     "agent.state",
@@ -63,11 +66,16 @@ struct Run {
     model: String,
     prompt: String,
     thread: Option<String>,
+    workspace: Option<String>,
     #[serde(default)]
     history: Vec<Turn>,
 }
 #[derive(Serialize, Clone, Default)]
 struct Report {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thread: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -237,7 +245,12 @@ impl Agents {
             .as_ref()
             .map(|w| summary(&w.report.lock().unwrap()));
         let past: Vec<_> = self.history.iter().map(summary).collect();
-        json!({"web":self.web.as_ref().map(|w|w.state()),"enabled":self.root.is_some(),"agents":entries,"current":current,"history":past})
+        let workspaces = self
+            .root
+            .as_deref()
+            .and_then(workspace::runtime)
+            .map(|r| workspace::list(&r.join("workspace")));
+        json!({"workspaces":workspaces,"web":self.web.as_ref().map(|w|w.state()),"enabled":self.root.is_some(),"agents":entries,"current":current,"history":past})
     }
     pub fn call(
         &mut self,
@@ -295,6 +308,12 @@ impl Agents {
         if method == "agent.web.open" {
             return self.open_web(p, engine, root, metrics);
         }
+        if method == "agent.workspace.create" {
+            let name = parse::<workspace::Create>(p)?.name;
+            workspace::project(&root, &name, true)?;
+            return Ok(self.state());
+        }
+        let mut project = None;
         let mut resume = None;
         let (adapter, version, prompt, model, port, context, past) = match method {
             "agent.install" | "agent.select" => {
@@ -316,6 +335,12 @@ impl Agents {
             }
             "agent.run" => {
                 let run = parse::<Run>(p)?;
+                if let Some(name) = run.workspace {
+                    if run.agent == "dsh" {
+                        return Err("请在 Harness 页面选择项目".into());
+                    }
+                    project = Some(workspace::project(&root, &name, false)?);
+                }
                 if run.history.len() > 32
                     || run
                         .history
@@ -386,6 +411,11 @@ impl Agents {
                 .collect()
         };
         let report = Arc::new(Mutex::new(Report {
+            workspace: project
+                .as_ref()
+                .and_then(|p| p.file_name()?.to_str())
+                .map(String::from),
+            tools: vec![],
             thread: None,
             phase: None,
             usage: None,
@@ -407,6 +437,7 @@ impl Agents {
         let preview = (!install && adapter.id != "codex").then(super::bridge::Preview::default);
         let stream = preview.clone();
         let job = Job {
+            project,
             totals: Default::default(),
             metrics,
             root,
@@ -461,6 +492,7 @@ impl Drop for Agents {
 }
 
 struct Job {
+    project: Option<PathBuf>,
     totals: super::metrics::Totals,
     metrics: super::metrics::Shared,
     root: PathBuf,
@@ -561,15 +593,22 @@ impl Job {
                 source: self.adapter.id.clone(),
             },
             None,
+            self.project.is_some(),
         )?;
         let endpoint = &bridge.endpoint;
         let bin = self.adapter.bin(&dir);
         if self.adapter.id == "codex" {
             return self.codex(cmd, &home, bin, endpoint, &prompt, resume);
         }
-        let workspace = temp.0.join("workspace");
-        private_dir(&workspace, 0, 0o755)?;
-        cmd.current_dir(&workspace);
+        if let Some(path) = &self.project {
+            // Bun's realpath uses procfs. Use the regular unprivileged CLI
+            // with its project permissions, no plugins, shell or external paths.
+            cmd.current_dir(path);
+        } else {
+            let workspace = temp.0.join("workspace");
+            private_dir(&workspace, 0, 0o755)?;
+            cmd.current_dir(&workspace);
+        }
         if self.adapter.id == "dsh" {
             let patch = temp.0.join("policy.yml");
             write_policy(&patch, include_str!("agent-policy.yml"))?;
@@ -579,16 +618,34 @@ impl Job {
             cmd.args(["--permission-mode", "read-only", "--json", "-"]);
         } else {
             let model = format!("fastllm-hub/{}", self.model);
-            let config = json!({
+            let permission = if let Some(project) = &self.project {
+                let tools = project
+                    .parent()
+                    .and_then(Path::parent)
+                    .ok_or("未知工作区")?
+                    .join("bin");
+                if !tools.join("rg").is_file() {
+                    return Err("工作区缺少本地 ripgrep，请更新节点运行环境".into());
+                }
+                cmd.env("PATH", format!("{}:/usr/bin:/bin", tools.display()));
+                json!({"*":"deny","read":"allow","edit":"allow","glob":"allow","grep":"allow","list":"allow","external_directory":"deny"})
+            } else {
+                json!({"*":"deny"})
+            };
+            let mut config = json!({
               "enabled_providers":["fastllm-hub"], "share":"disabled", "autoupdate":false,"plugin":[],
-              "permission":{"*":"deny"},"compaction":{"auto":false},"model":model,"small_model":model,
+              "permission":permission,"compaction":{"auto":false},"model":model,"small_model":model,
               "provider":{"fastllm-hub":{"name":"FastLLM Hub","npm":"@ai-sdk/openai-compatible",
                    "options":{"baseURL":format!("{endpoint}/v1"),"apiKey":"local"},
                    "models":{(self.model.clone()):{"name":self.model,"limit":{"context":self.context,"output":2048}}}
               }}
             });
+            if self.project.is_some() {
+                config["agent"] = json!({"build":{"prompt":"You are OpenCode, a local coding agent. Complete tasks using exactly the provided tools: glob and grep to locate files, read to inspect, edit and write to save. Use absolute paths within the working directory. Use only the named tools. No command execution. Act now, inspect existing files before editing and report the result in the language of the user."}});
+            }
             for key in [
                 "OPENCODE_DISABLE_AUTOUPDATE",
+                "OPENCODE_DISABLE_LSP_DOWNLOAD",
                 "OPENCODE_DISABLE_MODELS_FETCH",
                 "OPENCODE_DISABLE_DEFAULT_PLUGINS",
                 "OPENCODE_DISABLE_PROJECT_CONFIG",
@@ -742,6 +799,11 @@ fn consume(out: &mut Report, v: &Value, adapter: &str) {
     if kind == "error" || (dsh && kind == "final" && v["reason"]["kind"] != "completed") {
         out.error = Some("任务出错".into());
         return;
+    }
+    if !dsh && kind == "tool_use" && out.tools.len() < 64 {
+        if let Some(tool) = v["part"]["tool"].as_str() {
+            out.tools.push(tool.to_owned());
+        }
     }
     if dsh && kind == "final" {
         out.text = v["text"]

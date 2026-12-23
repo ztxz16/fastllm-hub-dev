@@ -92,21 +92,7 @@ test(
       }
       assert.equal(await websocket(page), 101)
     }
-    async function invoke(mount, method, request) {
-      const result = await fetch(base + mount.path + 'api/' + method, {
-        method: 'POST',
-        headers: { Origin: base, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'client-request',
-          rpcId: crypto.randomUUID(),
-          method,
-          payload: { args: { request } },
-        }),
-      })
-      const v = await result.json()
-      assert(v.result?.ok, method)
-      return v.result.value
-    }
+    const invoke = (mount, method, request) => harness(mount, method, { request })
     const { sessionId } = await invoke(web, 'session/create', {})
     const log = async (w) =>
       (await invoke(w, 'session/page', { address: { kind: 'session', sessionId } })).records
@@ -157,5 +143,120 @@ test(
     const metrics = await rpc('metrics.recent')
     for (const source of ['dsh', 'codex'])
       assert(metrics.samples.some((s) => s.model === model && s.source === source && s.status === 200))
+  },
+)
+
+async function harness(mount, method, args) {
+  const result = await fetch(base + mount.path + 'api/' + method, {
+    method: 'POST',
+    headers: { Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: 'client-request',
+      rpcId: crypto.randomUUID(),
+      method,
+      payload: { args },
+    }),
+  })
+  const v = await result.json()
+  assert(v.result?.ok, method)
+  return v.result.value
+}
+
+test(
+  'Harness, Codex and OpenCode share a real node workspace',
+  { skip: !port, timeout: 180000 },
+  async (t) => {
+    const s = await rpc('agent.state')
+    if (!s.workspaces || !s.agents.find((a) => a.id === 'opencode')?.current)
+      return t.skip('Requires workspace runtime and all three agents')
+    const { engine } = await rpc('studio.state')
+    const model = engine.id
+    const version = (id) => s.agents.find((a) => a.id === id).current
+    assert(!s.current && !s.web)
+    const { id } = await rpc('agent.web.open', { model, version: version('dsh') })
+    t.after(async () => {
+      if ((await rpc('agent.state')).web?.id === id) await rpc('agent.web.close', { id })
+    })
+    const web = await until(async () => {
+      const { web } = await rpc('agent.state')
+      return web?.path && web
+    })
+    const workspace = 'agent-test-' + Date.now()
+    const path = '/workspace'
+    const invoke = (method, args) => harness(web, method, args)
+    await invoke('workspace/initializeDefault', {})
+    await invoke('directoryPicker/createDirectory', { path, name: workspace })
+    const dirs = await invoke('directoryPicker/list', { path })
+    assert(dirs.entries.some((e) => e.name === workspace))
+    const chosen = await invoke('workspace/create', { request: { path: path + '/' + workspace } })
+    const { sessionId } = await invoke('session/create', {
+      request: { workspaceId: chosen.workspace.workspaceId },
+    })
+    assert((await rpc('agent.state')).workspaces.includes(workspace))
+    await assert.rejects(rpc('agent.workspace.create', { name: '../outside' }))
+    await assert.rejects(rpc('agent.workspace.create', { name: workspace }))
+    const extra = workspace + '-other'
+    assert((await rpc('agent.workspace.create', { name: extra })).workspaces.includes(extra))
+    const code = randomBytes(4).toString('hex')
+    await invoke('session/prompt', {
+      request: {
+        sessionId,
+        requestId: crypto.randomUUID(),
+        mode: 'queue',
+        content: [
+          {
+            type: 'text',
+            text:
+              'Use the write tool to create note.txt in this workspace containing exactly Ice' +
+              code +
+              '. Save it, then reply briefly.',
+          },
+        ],
+      },
+    })
+    await until(async () => {
+      const { records } = await invoke('session/page', {
+        request: { address: { kind: 'session', sessionId } },
+      })
+      return records.some((r) => r.event?.type === 'turn/end' && r.event.data.reason.kind === 'completed')
+    })
+    const files = await invoke('workspaceFiles/list', { workspaceFileScopeId: sessionId, path: '.' })
+    assert(files.entries.some((e) => e.name === 'note.txt'))
+    async function run(agent, prompt, thread, project = workspace) {
+      const { id } = await rpc('agent.run', {
+        agent,
+        version: version(agent),
+        model,
+        prompt,
+        workspace: project,
+        thread,
+      })
+      return until(async () => {
+        const r = await rpc('agent.read', { id })
+        return !['running', 'cancelling'].includes(r.status) && r
+      })
+    }
+    const first = await run(
+      'codex',
+      'Read note.txt from disk using read_file. Reply with its exact contents.',
+    )
+    assert.equal(first.status, 'done', first.error)
+    assert(first.thread && first.tools?.includes('read_file'))
+    assert(first.text.includes('Ice' + code))
+    const edit = await run(
+      'opencode',
+      'Use glob to find note.txt in the project, then read it. Change the prefix Ice to Snow preserving the suffix, then save it with the file tools.',
+    )
+    assert.equal(edit.status, 'done', edit.error)
+    assert(edit.tools?.some((t) => ['edit', 'write'].includes(t)))
+    const next = await run(
+      'codex',
+      'Read note.txt from disk again using read_file. Another process changed the file. Reply with the current contents.',
+      first.thread,
+    )
+    assert.equal(next.thread, first.thread)
+    assert(next.tools?.includes('read_file'))
+    assert(next.text.includes('Snow' + code))
+    assert.equal((await run('codex', 'Hi', first.thread, extra)).status, 'failed')
   },
 )

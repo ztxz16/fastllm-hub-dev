@@ -2,7 +2,7 @@
 
 [入口](../README.md) · [请求 Schema](request.v1.schema.json) · [Agent 演练](../examples/agent.json) · [CUA 演练](../examples/cua.json)
 
-桌面、浏览器和外接前端共用同一份消息结构。以 `hello` 返回的能力为准。`agent.*` 接口提供真实的版本管理和只读推理。`job.submit` 中的 Agent 和 CUA 动作仅用于开发者演练。**演练批准不具备任何真实授权效力。**
+桌面、浏览器和外接前端共用同一份消息结构。以 `hello` 返回的能力为准。`agent.*` 接口提供真实的版本管理、会话和可选文件读写。`job.submit` 中的 Agent 和 CUA 动作仅用于开发者演练。**演练批准不具备任何真实授权效力。**
 
 ## 传输
 
@@ -74,16 +74,17 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 
 已结束的推理任务通过 usage 汇总 calls、failed、prompt、cached、tokens、elapsed_ms。调用数和累计耗时包括失败调用，token 合计只含成功调用。CLI 自身报告的 tokens 和任务总耗时 elapsed 独立保留。
 
-先按[节点说明](HEADLESS.md#启用-agent)配置运行环境。适配器使用 [Codex app-server](https://developers.openai.com/codex/app-server/)、[DeepSeek Harness Web](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/web-app/README.md) 和 [OpenCode CLI](https://opencode.ai/docs/cli/)，保留 Harness headless 兼容入口。模型由平台选择，调用者无法设置 CLI 参数、目录、软件源、工具或远端推理地址。
+先按[节点说明](HEADLESS.md#启用-agent)配置运行环境。适配器使用 [Codex app-server](https://developers.openai.com/codex/app-server/)、[DeepSeek Harness Web](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/web-app/README.md) 和 [OpenCode CLI](https://opencode.ai/docs/cli/)，保留 Harness headless 兼容入口。模型由平台选择，调用者只能选择节点提供的项目名，不能设置 CLI 参数、任意主机路径、软件源、工具或远端推理地址。
 
 | 方法 | params | 返回内容 |
 | --- | --- | --- |
 | agent.state | 空对象 | enabled、三个 Agent 的当前版本和安装状态、current 任务、history 摘要与 web 工作区 |
+| agent.workspace.create | name | 在节点的 `/workspace` 下创建一级项目目录，返回更新后的 agent.state。未启用时 workspaces 为 null |
 | agent.web.open | version、model | 在所选模型上启动或复用 Harness 工作区，返回 id、version、model、path |
 | agent.web.close | id | 关闭匹配的工作区并返回 Agent 状态 |
 | agent.install | agent、version | 异步安装任务 id。仅接受内置版本 |
 | agent.select | agent、version | 切换后的 Agent 状态，可选择旧版本 |
-| agent.run | agent、version、model、prompt、可选的 history 或 Codex thread | 异步任务 id。必须匹配当前版本和正在运行的模型 |
+| agent.run | agent、version、model、prompt、可选的 workspace、history 或 Codex thread | 异步任务 id。可传 workspaces 中的项目名，仅支持 Codex 和 OpenCode。省略时只读。必须匹配当前版本和正在运行的模型 |
 | agent.read、agent.cancel | id | 任务状态、标题、版本、模型、结果 text、错误、耗时 elapsed（毫秒）与输出 tokens |
 
 例如，在已激活相应版本并启动模型的节点调用

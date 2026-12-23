@@ -29,6 +29,7 @@ export function agentRoute() {
 export type FileData = { name: string; text: string }
 export type Draft = { prompt: string; files: FileData[] }
 export type Step = Draft & {
+  tools?: string[]
   thread?: string
   usage?: AgentReport['usage']
   job: string
@@ -44,6 +45,7 @@ export type Thread = {
   id: string
   title: string
   project: string
+  workspace?: string
   pin?: boolean
   archived?: boolean
   at: number

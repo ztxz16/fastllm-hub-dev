@@ -1,0 +1,25 @@
+- id: workspace-files
+  disabled: true
+- id: ui-sidebar-files
+  disabled: true
+- id: directory-picker
+  disabled: true
+- id: ui-directory-picker-browse
+  disabled: true
+- id: ui-directory-picker-native
+  disabled: true
+- id: ui-file-actions
+  disabled: true
+- id: file-reference-local
+  disabled: true
+- id: preset-standard
+  config:
+    id: standard
+    order: 1
+    plugins:
+      - id: persona
+        name: '@deepseek-ai/dsh-persona'
+        config:
+          prefix: You are a helpful read-only coding assistant. Respond in the user's language. Answer using the supplied text.
+          complete: true
+          includeRuntimeContext: false

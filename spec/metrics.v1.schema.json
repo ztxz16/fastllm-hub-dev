@@ -1,0 +1,91 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FastLLM Hub Metrics v1 native snapshot",
+  "type": "object",
+  "required": ["schema", "engine", "model", "instance", "requests", "tokens", "kv", "speculative", "graph", "batch", "expert_cache", "last"],
+  "properties": {
+    "schema": { "const": 1 },
+    "engine": { "type": "string", "minLength": 1 },
+    "model": { "type": "string", "minLength": 1 },
+    "instance": { "type": "string", "minLength": 1 },
+    "requests": {
+      "type": "object",
+      "required": ["started", "active", "succeeded", "failed", "rejected", "queued"],
+      "properties": {
+        "started": { "type": "integer", "minimum": 0 },
+        "active": { "type": "integer", "minimum": 0 },
+        "succeeded": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "rejected": { "type": "integer", "minimum": 0 },
+        "queued": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "required": ["input", "cached", "output"],
+      "properties": {
+        "input": { "type": "integer", "minimum": 0 },
+        "cached": { "type": "integer", "minimum": 0 },
+        "output": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "kv": {
+      "type": "object",
+      "required": ["capacity_tokens", "active_tokens", "retained_tokens"],
+      "properties": {
+        "capacity_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "active_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "retained_tokens": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "speculative": {
+      "type": "object",
+      "required": ["method", "proposed", "accepted"],
+      "oneOf": [
+        { "properties": { "proposed": { "type": "null" }, "accepted": { "type": "null" } } },
+        { "properties": { "proposed": { "type": "integer" }, "accepted": { "type": "integer" } } }
+      ],
+      "properties": {
+        "method": { "type": "string", "minLength": 1 },
+        "proposed": { "type": ["integer", "null"], "minimum": 0 },
+        "accepted": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "graph": {
+      "type": "object",
+      "required": ["batch_replays", "prefill_rows"],
+      "properties": {
+        "batch_replays": { "type": ["integer", "null"], "minimum": 0 },
+        "prefill_rows": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "batch": {
+      "type": "object",
+      "required": ["last_decode"],
+      "properties": {
+        "last_decode": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "expert_cache": {
+      "type": "object",
+      "required": ["hits", "lookups"],
+      "oneOf": [
+        { "properties": { "hits": { "type": "null" }, "lookups": { "type": "null" } } },
+        { "properties": { "hits": { "type": "integer" }, "lookups": { "type": "integer" } } }
+      ],
+      "properties": {
+        "hits": { "type": ["integer", "null"], "minimum": 0 },
+        "lookups": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "last": {
+      "type": "object",
+      "required": ["first_us", "decode_us", "output"],
+      "properties": {
+        "first_us": { "type": ["integer", "null"], "minimum": 0 },
+        "decode_us": { "type": ["integer", "null"], "minimum": 0 },
+        "output": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    }
+  }
+}

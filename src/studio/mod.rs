@@ -1,8 +1,14 @@
 //! Real model operations share the same contract in the desktop and web clients.
 //! The legacy planner and tool exercises remain isolated and never receive launch data.
+mod agents;
+mod bridge;
 mod engine;
+pub mod gateway;
+mod hardware;
 mod metrics;
 mod models;
+mod native;
+pub mod surface;
 use crate::{
     catalog::{token, Result},
     control::{Request, Service},
@@ -114,12 +120,31 @@ struct Start {
     context: u32,
 }
 
+const METHODS: [&str; 14] = [
+    "studio.state",
+    "metrics.recent",
+    "api.state",
+    "api.configure",
+    "api.key",
+    "api.rotate",
+    "bench.run",
+    "model.download",
+    "model.pause",
+    "engine.start",
+    "engine.stop",
+    "chat.send",
+    "chat.read",
+    "chat.cancel",
+];
 pub struct Studio {
     demo: Service,
+    hardware: hardware::Probe,
+    gateway: gateway::Gateway,
+    agents: agents::Agents,
     home: PathBuf,
     dir: PathBuf,
     models: Vec<Model>,
-    q4: Option<PathBuf>,
+    programs: std::collections::BTreeMap<&'static str, PathBuf>,
     history: Arc<Mutex<History>>,
     download: Option<Task<()>>,
     download_error: Option<(String, String)>,
@@ -132,15 +157,22 @@ impl Studio {
     pub fn new() -> Result<Self> {
         let home = models::data_home()?;
         let dir = home.join("models");
-        let q4 = models::fastq4(&home);
+        let programs = ["fastq4", "fastnano", "fastdsv41"]
+            .into_iter()
+            .filter_map(|k| models::program(&home, k).map(|p| (k, p)))
+            .collect();
         let history = Arc::new(Mutex::new(History::load(home.join("metrics-v1.json"))));
+        let gateway = gateway::Gateway::default();
         Ok(Self {
             demo: Service::fixture()?,
+            hardware: Default::default(),
+            agents: agents::Agents::new(gateway.slot.clone())?,
+            gateway,
             home,
             dir,
             history,
-            q4,
-            models: serde_json::from_str(include_str!("models.json")).map_err(err)?,
+            programs,
+            models: Model::catalog()?,
             download: None,
             download_error: None,
             loading: None,
@@ -148,6 +180,12 @@ impl Studio {
             engine_error: None,
             chat: None,
         })
+    }
+    pub fn has_agents(&self) -> bool {
+        self.agents.enabled()
+    }
+    pub fn surface_route(&self) -> surface::Route {
+        self.agents.route.clone()
     }
     fn tick(&mut self) {
         if self
@@ -179,6 +217,7 @@ impl Studio {
         }
         if let Some(eng) = self.engine.as_mut() {
             if !matches!(eng.child.0.try_wait(), Ok(None)) {
+                self.agents.close_web();
                 self.engine = None;
                 self.engine_error = Some("引擎进程已退出，请重新启动。".into());
             }
@@ -198,7 +237,7 @@ impl Studio {
                 .map(|(_, msg)| msg.as_str());
             let status = if installed {
                 "installed"
-            } else if file.exists() {
+            } else if m.local() || file.exists() {
                 "invalid"
             } else if let Some(t) = active {
                 if t.cancelled() {
@@ -223,17 +262,17 @@ impl Studio {
                 "id":m.id, "name":m.name, "file":file.display().to_string(),
                 "repo":m.repo, "size":m.size(), "quant":m.quant, "intro":m.intro,
                 "status":status, "bytes":if installed {m.size()} else {offset}, "speed":speed,
-                "error":error, "engine":"fastq4", "supported":self.q4.is_some()
+                "error":error, "engine":m.kind(), "supported":self.programs.contains_key(m.kind()), "local":m.local()
             }));
         }
         let running = if let Some(e) = &self.engine {
-            json!({"id":e.launch.id,"status":"ready","context":e.launch.context,"pid":e.child.0.id(),"device":e.device,"loaded_ms":e.loaded_ms})
+            json!({"id":e.launch.id,"status":"ready","protocols":self.protocols(),"context":e.launch.context,"pid":e.child.0.id(),"device":e.device,"loaded_ms":e.loaded_ms})
         } else if let Some(t) = &self.loading {
             json!({"id":t.id,"status":if t.cancelled(){"stopping"}else{"loading"},"elapsed":t.started.elapsed().as_millis()})
         } else {
             json!({"status":"idle"})
         };
-        json!({"models":list,"engine":running,"error":self.engine_error,"directory":self.dir.display().to_string(),"runtime":self.q4.as_ref().map(|p|p.display().to_string()),"os":env::consts::OS,"version":env!("CARGO_PKG_VERSION")})
+        json!({"models":list,"engine":running,"error":self.engine_error,"directory":self.dir.display().to_string(),"runtime":self.programs.get("fastq4"),"runtimes":self.programs,"os":env::consts::OS,"version":env!("CARGO_PKG_VERSION")})
     }
     fn start_download(&mut self, id: String) -> Result<()> {
         if self.download.is_some() {
@@ -246,6 +285,9 @@ impl Studio {
             .ok_or("未找到模型")?
             .clone();
         let dir = self.dir.clone();
+        if m.local() {
+            return Err("该模型由节点管理员配置，仅支持本地加载".into());
+        }
         if m.path(&dir).exists() {
             return Err("本地已有同名文件，请检查模型目录".into());
         }
@@ -281,12 +323,15 @@ impl Studio {
         if !model.installed(&path) {
             return Err("模型不完整，请检查分片或完成下载".into());
         }
+        let kind = model.kind();
         let program = self
-            .q4
-            .clone()
-            .ok_or("未配置 fastq4，请在 Linux 推理节点设置 FASTLLM_HUB_FASTQ4")?;
+            .programs
+            .get(kind)
+            .cloned()
+            .ok_or_else(|| format!("请在推理节点设置 FASTLLM_HUB_{}", kind.to_ascii_uppercase()))?;
         fs::create_dir_all(&self.home).map_err(err)?;
         let launch = Launch {
+            kind,
             id: s.id.clone(),
             program,
             path,
@@ -306,23 +351,52 @@ impl Studio {
         });
         Ok(())
     }
+    fn metrics(&mut self) -> Value {
+        let phase = self.chat.as_ref().and_then(|g| {
+            let o = g.data.lock().unwrap();
+            if o.done {
+                None
+            } else if o.first_us > 0 {
+                Some("decode")
+            } else {
+                Some("prefill")
+            }
+        });
+        let mut view = self.history.lock().unwrap().view(phase);
+        view["hardware"] = self.hardware.view();
+        view["schema"] = json!(1);
+        if let Some(g) = self.chat.as_ref().filter(|_| phase.is_some()) {
+            view["source"] = json!(g.source)
+        }
+        view["busy_rejections"] = json!(self.gateway.rejected());
+        view["engine"] = Value::Null;
+        view["native"] = Value::Null;
+        view["native_at"] = Value::Null;
+        if let Some(e) = &mut self.engine {
+            if let Some(caps) = &e.caps {
+                view["native_at"] = json!(e.native.refresh(e.port, caps));
+                view["native"] = e.native.current().cloned().unwrap_or_default();
+            }
+            view["engine"] = json!({"id":e.launch.kind,"model":e.launch.id,"context":e.launch.context,
+                "kv":e.kv,"prefix_cache":e.caps.as_ref().is_some_and(|c|c.prefix_cache),
+                "metrics_schema":e.caps.as_ref().map(|_|1)});
+        }
+        view
+    }
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         self.tick();
+        if method.starts_with("api.") {
+            let protocols = self.protocols();
+            return self.gateway.manage(method, params, protocols);
+        }
+        if agents::METHODS.contains(&method) {
+            return self
+                .agents
+                .call(method, params, self.engine.as_ref(), self.history.clone());
+        }
         match method {
             "studio.state" if params == json!({}) => {}
-            "metrics.recent" if params == json!({}) => {
-                let phase = self.chat.as_ref().and_then(|g| {
-                    let o = g.data.lock().unwrap();
-                    if o.done {
-                        None
-                    } else if o.first_us > 0 {
-                        Some("decode")
-                    } else {
-                        Some("prefill")
-                    }
-                });
-                return Ok(self.history.lock().unwrap().view(phase));
-            }
+            "metrics.recent" if params == json!({}) => return Ok(self.metrics()),
             "model.download" => self.start_download(parse::<Id>(params)?.id)?,
             "model.pause" => {
                 let id = parse::<Id>(params)?.id;
@@ -338,16 +412,42 @@ impl Studio {
                 if let Some(t) = self.loading.as_ref().filter(|t| t.id == id) {
                     t.stop()
                 } else if self.engine.as_ref().is_some_and(|e| e.launch.id == id) {
-                    if let Some(chat) = &self.chat {
-                        chat.stop()
-                    }
+                    // Stop may interrupt our own chat, but must not race a new
+                    // request from the independently supervised Harness.
+                    let _permit = if let Some(chat) =
+                        self.chat.as_ref().filter(|c| !c.data.lock().unwrap().done)
+                    {
+                        chat.stop();
+                        None
+                    } else {
+                        Some(self.gateway.slot.acquire().ok_or("模型忙，请先停止生成")?)
+                    };
+                    self.agents.close_web();
                     self.engine = None;
                 } else {
                     return Err("引擎状态已改变".into());
                 }
             }
-            "chat.send" => {
-                let p: Generate = parse(params)?;
+            "chat.send" | "bench.run" => {
+                let bench = method == "bench.run";
+                let p: Generate = if bench {
+                    let id = parse::<Id>(params)?.id;
+                    let context =
+                        "A server processes the input and generates a sequence of tokens. "
+                            .repeat(64);
+                    let content=format!("{context}\nList the integers from 1 to 300 in order, separated by spaces. Only return the numbers.");
+                    Generate {
+                        id,
+                        messages: vec![engine::Message {
+                            role: "user".into(),
+                            content,
+                        }],
+                        temperature: 0.,
+                        max_tokens: 128,
+                    }
+                } else {
+                    parse(params)?
+                };
                 p.validate()?;
                 let engine = self
                     .engine
@@ -361,7 +461,15 @@ impl Studio {
                 {
                     return Err("当前模型正在生成回复，请稍后再试".into());
                 }
-                let chat = Generation::new(p, engine.port, self.history.clone());
+                let permit = self.gateway.slot.acquire().ok_or("模型忙，请稍后重试")?;
+                let chat = Generation::new(
+                    permit,
+                    p,
+                    engine.port,
+                    self.history.clone(),
+                    engine.launch.context,
+                    if bench { "benchmark" } else { "chat" },
+                );
                 let key = chat.key.clone();
                 self.chat = Some(chat);
                 return Ok(json!({"id":key}));
@@ -383,38 +491,23 @@ impl Studio {
         Ok(self.state())
     }
     pub fn reply(&mut self, req: Request) -> Value {
-        if !matches!(
-            req.method.as_str(),
-            "studio.state"
-                | "metrics.recent"
-                | "model.download"
-                | "model.pause"
-                | "engine.start"
-                | "engine.stop"
-                | "chat.send"
-                | "chat.read"
-                | "chat.cancel"
-        ) {
+        if !agents::METHODS.contains(&req.method.as_str())
+            && !METHODS.contains(&req.method.as_str())
+        {
             let hello = req.method == "hello";
             let mut result = self.demo.reply(req);
             if hello && result.get("result").is_some() {
                 let r = &mut result["result"];
                 r["mode"] = json!("studio");
                 r["inference"] = json!(true);
-                r["capabilities"].as_array_mut().unwrap().extend(
-                    [
-                        "studio.state",
-                        "metrics.recent",
-                        "model.download",
-                        "model.pause",
-                        "engine.start",
-                        "engine.stop",
-                        "chat.send",
-                        "chat.read",
-                        "chat.cancel",
-                    ]
-                    .map(|s| json!(s)),
-                );
+                r["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(agents::METHODS.map(|s| json!(s)));
+                r["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(METHODS.map(|s| json!(s)));
             }
             return result;
         }
@@ -434,6 +527,7 @@ impl Drop for Studio {
         if let Some(c) = &self.chat {
             c.stop()
         }
+        self.agents.close_web();
         self.engine.take();
         if let Some(t) = self.download.take() {
             t.stop();

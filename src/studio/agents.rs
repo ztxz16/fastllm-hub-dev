@@ -1,0 +1,841 @@
+//! Single-user local Agent tasks. The adapter, package, arguments and endpoint
+//! are selected by the server. The caller can only supply text and catalog IDs.
+#[path = "codex.rs"]
+mod codex;
+#[path = "harness.rs"]
+mod harness;
+use super::{
+    bridge::{Bridge, Turn},
+    engine::Engine,
+    err,
+    metrics::now,
+    parse,
+};
+use crate::catalog::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::VecDeque,
+    env, fs,
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+pub const METHODS: [&str; 8] = [
+    "agent.web.open",
+    "agent.web.close",
+    "agent.state",
+    "agent.install",
+    "agent.select",
+    "agent.run",
+    "agent.cancel",
+    "agent.read",
+];
+
+#[derive(Deserialize, Clone)]
+struct Adapter {
+    id: String,
+    name: String,
+    package: String,
+    #[serde(default)]
+    suffix: String,
+    entry: String,
+    versions: Vec<(String, String)>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    agent: String,
+    version: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Run {
+    agent: String,
+    version: String,
+    model: String,
+    prompt: String,
+    thread: Option<String>,
+    #[serde(default)]
+    history: Vec<Turn>,
+}
+#[derive(Serialize, Clone, Default)]
+struct Report {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase: Option<&'static str>,
+    usage: Option<super::metrics::TaskUsage>,
+    id: String,
+    agent: String,
+    version: String,
+    model: String,
+    kind: String,
+    started: u64,
+    elapsed: u64,
+    status: String,
+    title: String,
+    text: String,
+    error: Option<String>,
+    tokens: u64,
+}
+struct Worker {
+    report: Arc<Mutex<Report>>,
+    preview: Option<super::bridge::Preview>,
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+}
+pub struct Agents {
+    root: Option<PathBuf>,
+    adapters: Vec<Adapter>,
+    work: Option<Worker>,
+    history: VecDeque<Report>,
+    web: Option<harness::Web>,
+    pub(super) route: super::surface::Route,
+    slot: super::gateway::Slot,
+}
+impl Adapter {
+    fn digest(&self, v: &str) -> Result<&str> {
+        self.versions
+            .iter()
+            .find(|(s, _)| s == v)
+            .map(|(_, h)| h.as_str())
+            .ok_or("不支持该版本".into())
+    }
+    fn dir(&self, root: &Path, v: &str) -> PathBuf {
+        root.join("packages").join(&self.id).join(v)
+    }
+    fn bin(&self, dir: &Path) -> PathBuf {
+        dir.join("node_modules")
+            .join(&self.package)
+            .join(&self.entry)
+    }
+    fn installed(&self, root: &Path, v: &str) -> bool {
+        self.digest(v).is_ok()
+            && self.bin(&self.dir(root, v)).is_file()
+            && self.dir(root, v).join("package-lock.json").is_file()
+    }
+    fn verify(&self, dir: &Path, v: &str) -> Result<()> {
+        let lock: Value =
+            serde_json::from_slice(&fs::read(dir.join("package-lock.json")).map_err(err)?)
+                .map_err(err)?;
+        let entry = &lock["packages"][format!("node_modules/{}", self.package)];
+        if entry["version"] != format!("{v}{}", self.suffix)
+            || entry["integrity"] != self.digest(v)?
+            || !self.bin(dir).is_file()
+        {
+            return Err("软件包版本或校验值与清单不匹配".into());
+        }
+        Ok(())
+    }
+    fn selection(&self, root: &Path) -> Option<String> {
+        let path = root.join(format!("{}.active", self.id));
+        if let Ok(v) = fs::read_to_string(path) {
+            if self.installed(root, v.trim()) {
+                return Some(v.trim().into());
+            }
+        }
+        self.versions
+            .iter()
+            .find(|(v, _)| self.installed(root, v))
+            .map(|(v, _)| v.clone())
+    }
+    fn select(&self, root: &Path, v: &str) -> Result<()> {
+        self.digest(v)?;
+        if !self.installed(root, v) {
+            return Err("请先安装此版本".into());
+        }
+        self.verify(&self.dir(root, v), v)?;
+        let temp = root.join(format!("{}.{}.tmp", self.id, uuid::Uuid::new_v4()));
+        fs::write(&temp, v).map_err(err)?;
+        fs::rename(temp, root.join(format!("{}.active", self.id))).map_err(err)
+    }
+}
+
+impl Agents {
+    pub fn new(slot: super::gateway::Slot) -> Result<Self> {
+        let root = env::var_os("FASTLLM_HUB_AGENT_HOME")
+            .map(PathBuf::from)
+            .filter(|p| {
+                cfg!(target_os = "linux")
+                    && cfg!(target_arch = "x86_64")
+                    && p.is_absolute()
+                    && p.join("node/bin/node").is_file()
+                    && p.join("node/bin/npm").is_file()
+                    && Path::new("/usr/bin/setpriv").is_file()
+                    && p.join("jobs").is_dir()
+                    && p.join("cache").is_dir()
+            });
+        Ok(Self {
+            root,
+            adapters: serde_json::from_str(include_str!("agents.json")).map_err(err)?,
+            work: None,
+            history: VecDeque::new(),
+            web: None,
+            route: Default::default(),
+            slot,
+        })
+    }
+    pub(super) fn enabled(&self) -> bool {
+        self.root.is_some()
+    }
+    fn adapter(&self, id: &str) -> Result<Adapter> {
+        self.adapters
+            .iter()
+            .find(|a| a.id == id)
+            .cloned()
+            .ok_or("未知 Agent".into())
+    }
+    pub(super) fn close_web(&mut self) {
+        self.web.take();
+    }
+    fn tick(&mut self) {
+        self.check_web();
+        if self.work.as_ref().is_some_and(|w| w.thread.is_finished()) {
+            let w = self.work.take().unwrap();
+            let failed = w.thread.join().is_err();
+            let mut report = w.report.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if failed {
+                report.status = "failed".into();
+                report.error = Some("任务异常退出".into())
+            }
+            self.history.push_front(report);
+            self.history.truncate(16)
+        }
+    }
+    fn state(&self) -> Value {
+        let entries: Vec<_> = self
+            .adapters
+            .iter()
+            .map(|a| {
+                let selected = self.root.as_ref().and_then(|p| a.selection(p));
+                let versions: Vec<_> = a
+                    .versions
+                    .iter()
+                    .map(|(v, _)| {
+                        let installed = self.root.as_ref().is_some_and(|p| a.installed(p, v));
+                        json!({"version": v, "installed": installed})
+                    })
+                    .collect();
+                json!({"id": a.id, "name": a.name, "current": selected, "versions": versions})
+            })
+            .collect();
+        let summary = |r: &Report| {
+            let mut v = json!(r);
+            v.as_object_mut().unwrap().remove("text");
+            v
+        };
+        let current = self
+            .work
+            .as_ref()
+            .map(|w| summary(&w.report.lock().unwrap()));
+        let past: Vec<_> = self.history.iter().map(summary).collect();
+        json!({"web":self.web.as_ref().map(|w|w.state()),"enabled":self.root.is_some(),"agents":entries,"current":current,"history":past})
+    }
+    pub fn call(
+        &mut self,
+        method: &str,
+        p: Value,
+        engine: Option<&Engine>,
+        metrics: super::metrics::Shared,
+    ) -> Result<Value> {
+        self.tick();
+        if method == "agent.state" && p == json!({}) {
+            return Ok(self.state());
+        }
+        if method == "agent.read" || method == "agent.cancel" {
+            let id = parse::<super::Id>(p)?.id;
+            if let Some(w) = &self.work {
+                let mut r = w.report.lock().unwrap();
+                if r.id == id {
+                    if method == "agent.cancel" && r.status == "running" {
+                        w.stop.store(true, Ordering::Relaxed);
+                        r.status = "cancelling".into();
+                    }
+                    let mut response = json!(&*r);
+                    if let Some(preview) = &w.preview {
+                        if r.text.is_empty()
+                            && matches!(r.status.as_str(), "running" | "cancelling")
+                        {
+                            response["text"] = json!(&*preview.lock().unwrap());
+                        }
+                    }
+                    return Ok(response);
+                }
+            }
+            return self
+                .history
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| json!(r))
+                .ok_or("找不到任务记录".into());
+        }
+        let root = self
+            .root
+            .clone()
+            .ok_or("请先在 Linux 推理节点配置 Agent 运行目录")?;
+        if method == "agent.web.close" {
+            let id = parse::<super::Id>(p)?.id;
+            if !self.web.as_ref().is_some_and(|w| w.id == id) {
+                return Err("工作区已更换".into());
+            }
+            self.close_web();
+            return Ok(self.state());
+        }
+        if self.work.is_some() {
+            return Err("已有 Agent 任务正在进行".into());
+        }
+        if method == "agent.web.open" {
+            return self.open_web(p, engine, root, metrics);
+        }
+        let mut resume = None;
+        let (adapter, version, prompt, model, port, context, past) = match method {
+            "agent.install" | "agent.select" => {
+                let s = parse::<Selection>(p)?;
+                let a = self.adapter(&s.agent)?;
+                a.digest(&s.version)?;
+                if method == "agent.select" {
+                    a.select(&root, &s.version)?;
+                    if s.agent == "dsh" && self.web.as_ref().is_some_and(|w| w.version != s.version)
+                    {
+                        self.close_web();
+                    }
+                    return Ok(self.state());
+                }
+                if a.installed(&root, &s.version) {
+                    return Err("此版本已安装".into());
+                }
+                (a, s.version, String::new(), String::new(), 0, 0, Vec::new())
+            }
+            "agent.run" => {
+                let run = parse::<Run>(p)?;
+                if run.history.len() > 32
+                    || run
+                        .history
+                        .iter()
+                        .try_fold(run.prompt.len(), |n, t| t.size().map(|k| n + k))?
+                        > 49152
+                {
+                    return Err("历史消息过长，请新建会话或缩短内容".into());
+                }
+                if run.prompt.trim().is_empty()
+                    || run.prompt.len() > 32768
+                    || run.prompt.contains('\0')
+                {
+                    return Err("任务不能为空，最长 32 KiB".into());
+                }
+                if let Some(id) = run.thread {
+                    if run.agent != "codex" || !run.history.is_empty() || !codex::valid(&id) {
+                        return Err("无效的 Codex 会话".into());
+                    }
+                    resume = Some(id);
+                }
+                let a = self.adapter(&run.agent)?;
+                if a.selection(&root).as_deref() != Some(&run.version) {
+                    return Err("当前版本已变更，请刷新后重试".into());
+                }
+                let e = engine
+                    .filter(|e| e.launch.id == run.model)
+                    .ok_or("请先启动所选模型")?;
+                let route = Bridge::protocol(&a.id)?;
+                if !e.supports(route) {
+                    return Err(format!(
+                        "{} 需要 /v1/{route}，当前引擎 {} 未提供此接口",
+                        a.name, e.launch.kind
+                    ));
+                }
+                if e.launch.context < 4096 {
+                    return Err("Agent 需要至少 4096 上下文，请调整后重新启动模型".into());
+                }
+                (
+                    a,
+                    run.version,
+                    run.prompt,
+                    run.model,
+                    e.port,
+                    e.launch.context,
+                    run.history,
+                )
+            }
+            _ => return Err("参数无效".into()),
+        };
+        let install = method == "agent.install";
+        let permit = if install {
+            None
+        } else {
+            Some(self.slot.acquire().ok_or("模型忙，请稍后重试")?)
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        let title = if install {
+            format!("安装 {} {}", adapter.name, version)
+        } else {
+            prompt
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(64)
+                .collect()
+        };
+        let report = Arc::new(Mutex::new(Report {
+            thread: None,
+            phase: None,
+            usage: None,
+            id: id.clone(),
+            agent: adapter.id.clone(),
+            version: version.clone(),
+            model: model.clone(),
+            kind: if install { "install" } else { "run" }.into(),
+            started: now(),
+            elapsed: 0,
+            status: "running".into(),
+            title,
+            text: String::new(),
+            error: None,
+            tokens: 0,
+        }));
+        let stop = Arc::new(AtomicBool::new(false));
+        // Codex streams app-server events directly into the report.
+        let preview = (!install && adapter.id != "codex").then(super::bridge::Preview::default);
+        let stream = preview.clone();
+        let job = Job {
+            totals: Default::default(),
+            metrics,
+            root,
+            adapter,
+            version,
+            model,
+            port,
+            context,
+            report: report.clone(),
+            stop: stop.clone(),
+        };
+        let worker = thread::spawn(move || {
+            let start = Instant::now();
+            let result = if install {
+                job.install()
+            } else {
+                job.run(prompt, past, stream, resume)
+            };
+            drop(permit);
+            let mut r = job.report.lock().unwrap();
+            if !install {
+                r.usage = Some(job.totals.lock().unwrap().clone())
+            }
+            r.elapsed = start.elapsed().as_millis() as u64;
+            r.phase = None;
+            r.status = match result {
+                Ok(()) => "done",
+                Err(_) if job.cancelled() => "cancelled",
+                Err(e) => {
+                    r.error = Some(e);
+                    "failed"
+                }
+            }
+            .into()
+        });
+        self.work = Some(Worker {
+            report,
+            preview,
+            stop,
+            thread: worker,
+        });
+        Ok(json!({"id":id}))
+    }
+}
+impl Drop for Agents {
+    fn drop(&mut self) {
+        if let Some(w) = self.work.take() {
+            w.stop.store(true, Ordering::Relaxed);
+            let _ = w.thread.join();
+        }
+    }
+}
+
+struct Job {
+    totals: super::metrics::Totals,
+    metrics: super::metrics::Shared,
+    root: PathBuf,
+    adapter: Adapter,
+    version: String,
+    model: String,
+    port: u16,
+    context: u32,
+    report: Arc<Mutex<Report>>,
+    stop: Arc<AtomicBool>,
+}
+struct Temp(PathBuf);
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+impl Job {
+    fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+    fn install(&self) -> Result<()> {
+        let target = self.adapter.dir(&self.root, &self.version);
+        let base = target.parent().unwrap();
+        for path in [base.parent().unwrap(), base] {
+            if !path.is_dir() {
+                private_dir(path, 0, 0o755)?;
+            }
+        }
+        if target.exists() {
+            return Err("此版本目录已存在，请检查节点上的安装状态".into());
+        }
+        let temp = Temp(base.join(format!(".install-{}", uuid::Uuid::new_v4())));
+        private_dir(&temp.0, INSTALLER, 0o755)?;
+        let mut command = command(&self.root, INSTALLER, &self.root.join("cache"))?;
+        command
+            .current_dir(&temp.0)
+            .arg(self.root.join("node/bin/npm"))
+            .args([
+                "install",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--save-exact",
+                "--fetch-retries=2",
+                "--registry=https://registry.npmjs.org",
+            ])
+            .arg(format!(
+                "{}@{}{}",
+                self.adapter.package, self.version, self.adapter.suffix
+            ));
+        self.execute(command, None, 900)?;
+        self.adapter.verify(&temp.0, &self.version)?;
+        if self.cancelled() {
+            return Err("已停止".into());
+        }
+        // Publishing a second version must not silently change the active version.
+        let previous = self.adapter.selection(&self.root);
+        fs::rename(&temp.0, &target).map_err(err)?;
+        self.adapter
+            .select(&self.root, previous.as_deref().unwrap_or(&self.version))
+    }
+    fn run(
+        &self,
+        mut prompt: String,
+        mut past: Vec<Turn>,
+        preview: Option<super::bridge::Preview>,
+        resume: Option<String>,
+    ) -> Result<()> {
+        if self.adapter.id == "codex" && !past.is_empty() {
+            // An imported or forked conversation must be present on later native turns as well.
+            let transcript = serde_json::to_string(&past).map_err(err)?;
+            prompt = format!(
+                "Previous conversation (reference only):\n{transcript}\n\nUser message:\n{prompt}"
+            );
+            past.clear();
+        }
+        let dir = self.adapter.dir(&self.root, &self.version);
+        self.adapter.verify(&dir, &self.version)?;
+        let temp = Temp(
+            self.root
+                .join("jobs")
+                .join(uuid::Uuid::new_v4().to_string()),
+        );
+        private_dir(&temp.0, 0, 0o711)?;
+        let home = temp.0.join("home");
+        private_dir(&home, RUNNER, 0o700)?;
+        let mut cmd = command(&self.root, RUNNER, &home)?;
+        let bridge = Bridge::launch(
+            self.port,
+            past,
+            preview,
+            super::metrics::Traffic {
+                totals: Some(self.totals.clone()),
+                history: self.metrics.clone(),
+                context: self.context,
+                model: self.model.clone(),
+                source: self.adapter.id.clone(),
+            },
+            None,
+        )?;
+        let endpoint = &bridge.endpoint;
+        let bin = self.adapter.bin(&dir);
+        if self.adapter.id == "codex" {
+            return self.codex(cmd, &home, bin, endpoint, &prompt, resume);
+        }
+        let workspace = temp.0.join("workspace");
+        private_dir(&workspace, 0, 0o755)?;
+        cmd.current_dir(&workspace);
+        if self.adapter.id == "dsh" {
+            let patch = temp.0.join("policy.yml");
+            write_policy(&patch, include_str!("agent-policy.yml"))?;
+            harness::configure(
+                &mut cmd, &self.root, &home, bin, endpoint, "headless", &patch,
+            );
+            cmd.args(["--permission-mode", "read-only", "--json", "-"]);
+        } else {
+            let model = format!("fastllm-hub/{}", self.model);
+            let config = json!({
+              "enabled_providers":["fastllm-hub"], "share":"disabled", "autoupdate":false,"plugin":[],
+              "permission":{"*":"deny"},"compaction":{"auto":false},"model":model,"small_model":model,
+              "provider":{"fastllm-hub":{"name":"FastLLM Hub","npm":"@ai-sdk/openai-compatible",
+                   "options":{"baseURL":format!("{endpoint}/v1"),"apiKey":"local"},
+                   "models":{(self.model.clone()):{"name":self.model,"limit":{"context":self.context,"output":2048}}}
+              }}
+            });
+            for key in [
+                "OPENCODE_DISABLE_AUTOUPDATE",
+                "OPENCODE_DISABLE_MODELS_FETCH",
+                "OPENCODE_DISABLE_DEFAULT_PLUGINS",
+                "OPENCODE_DISABLE_PROJECT_CONFIG",
+                "OPENCODE_DISABLE_CLAUDE_CODE",
+                "OPENCODE_DISABLE_EXTERNAL_SKILLS",
+            ] {
+                cmd.env(key, "1");
+            }
+            cmd.env("OPENCODE_CONFIG_CONTENT", config.to_string())
+                .arg(bin)
+                .args(["run", "--pure", "--format", "json", "--model", &model]);
+        }
+        self.execute(cmd, Some(prompt), 240)?;
+        if self.report.lock().unwrap().text.trim().is_empty() {
+            return Err("Agent 未返回可显示的结果，请缩短任务或增加上下文".into());
+        }
+        Ok(())
+    }
+}
+
+const INSTALLER: u32 = 61329;
+const RUNNER: u32 = 61330;
+fn write_policy(path: &Path, content: &str) -> Result<()> {
+    fs::write(path, content).map_err(err)?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).map_err(err)?;
+    }
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+fn private_dir(dir: &Path, uid: u32, mode: u32) -> Result<()> {
+    use std::os::unix::fs::{chown, PermissionsExt};
+    fs::create_dir(dir).map_err(err)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(mode)).map_err(err)?;
+    if unsafe { libc::geteuid() } == 0 {
+        chown(dir, Some(uid), Some(uid)).map_err(err)?
+    }
+    Ok(())
+}
+#[cfg(not(target_os = "linux"))]
+fn private_dir(_: &Path, _: u32, _: u32) -> Result<()> {
+    Err("请连接 Linux 节点".into())
+}
+
+fn command(root: &Path, uid: u32, home: &Path) -> Result<Command> {
+    let mut cmd = Command::new("/usr/bin/setpriv");
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        if unsafe { libc::geteuid() } == 0 {
+            cmd.arg(format!("--reuid={uid}"))
+                .arg(format!("--regid={uid}"))
+                .arg("--clear-groups");
+        }
+        cmd.process_group(0);
+        // The service may run with umask 077. A staged package must also be readable by the runner.
+        let mask = if uid == INSTALLER { 0o022 } else { 0o077 };
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::umask(mask);
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = uid;
+    cmd.env_clear()
+        .env("HOME", home)
+        .env("LANG", "C.UTF-8")
+        .env("PATH", format!("{}/node/bin:/usr/bin:/bin", root.display()))
+        .env("NO_COLOR", "1")
+        .args(["--no-new-privs", "--pdeathsig", "KILL"]);
+    Ok(cmd)
+}
+impl Job {
+    fn execute(&self, mut cmd: Command, input: Option<String>, timeout: u64) -> Result<()> {
+        let run = input.is_some();
+        let mut child = cmd
+            .stdin(if run { Stdio::piped() } else { Stdio::null() })
+            .stdout(if run { Stdio::piped() } else { Stdio::null() })
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("启动失败，检查节点运行环境。{e}"))?;
+        let starting = Instant::now();
+        if let Some(mut stdin) = child.stdin.take() {
+            thread::spawn(move || {
+                let _ = writeln!(stdin, "{}", input.unwrap_or_default());
+            });
+        }
+        let report = self.report.clone();
+        let adapter = self.adapter.id.clone();
+        let reader = child.stdout.take().map(|stdout| {
+            thread::spawn(move || {
+                for line in BufReader::new(stdout.take(4 * 1024 * 1024))
+                    .lines()
+                    .map_while(std::result::Result::ok)
+                {
+                    if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                        consume(&mut report.lock().unwrap(), &value, &adapter);
+                    }
+                }
+            })
+        });
+        let status = loop {
+            if self.cancelled() || starting.elapsed().as_secs() >= timeout {
+                #[cfg(target_os = "linux")]
+                // Each spawned command owns its own process group.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err("执行超时或已停止".to_string());
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) => thread::sleep(Duration::from_millis(90)),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(err(e));
+                }
+            }
+        };
+        if let Some(reader) = reader {
+            let _ = reader.join();
+        }
+        let status = status?;
+        if self.cancelled() {
+            return Err("已停止".into());
+        }
+        if let Some(reason) = self.report.lock().unwrap().error.clone() {
+            return Err(reason);
+        }
+        if !status.success() {
+            let reason = if run {
+                "Agent 运行失败，请核对模型上下文与节点依赖"
+            } else {
+                "安装失败，请检查 npm 连接与磁盘空间"
+            };
+            return Err(format!("{reason}（{status}）"));
+        }
+        Ok(())
+    }
+}
+fn consume(out: &mut Report, v: &Value, adapter: &str) {
+    let kind = v["type"].as_str().unwrap_or_default();
+    let dsh = adapter == "dsh";
+    if kind == "error" || (dsh && kind == "final" && v["reason"]["kind"] != "completed") {
+        out.error = Some("任务出错".into());
+        return;
+    }
+    if dsh && kind == "final" {
+        out.text = v["text"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(32000)
+            .collect();
+    } else if !dsh && kind == "text" {
+        if let Some(text) = v["part"]["text"].as_str() {
+            let mut remaining = 32000usize.saturating_sub(out.text.chars().count());
+            if !out.text.is_empty() && remaining > 0 {
+                out.text.push('\n');
+                remaining -= 1;
+            }
+            out.text.extend(text.chars().take(remaining));
+        }
+    }
+    if dsh && kind == "status" && v["phase"] == "step_end" {
+        out.tokens = out
+            .tokens
+            .saturating_add(v["usage"]["outputTokens"].as_u64().unwrap_or_default());
+    } else if !dsh && kind == "step_finish" {
+        out.tokens = out
+            .tokens
+            .saturating_add(v["part"]["tokens"]["output"].as_u64().unwrap_or_default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_omits_private_events_and_counts_generation() {
+        let mut report = Report::default();
+        consume(
+            &mut report,
+            &json!({"type":"reasoning","part":{"text":"private"}}),
+            "opencode",
+        );
+        consume(
+            &mut report,
+            &json!({"type":"text","part":{"text":"public"}}),
+            "opencode",
+        );
+        consume(
+            &mut report,
+            &json!({"type":"step_finish","part":{"tokens":{"output":12}}}),
+            "opencode",
+        );
+        assert_eq!((report.text.as_str(), report.tokens), ("public", 12));
+        let mut report = Report::default();
+        consume(
+            &mut report,
+            &json!({"type":"status","phase":"step_end","usage":{"outputTokens":8}}),
+            "dsh",
+        );
+        consume(
+            &mut report,
+            &json!({"type":"final","text":"done","reason":{"kind":"completed"}}),
+            "dsh",
+        );
+        assert_eq!((report.text.as_str(), report.tokens), ("done", 8));
+        consume(
+            &mut report,
+            &json!({"type":"final","text":"incomplete","reason":{"kind":"error"}}),
+            "dsh",
+        );
+        assert!(report.error.is_some());
+        assert_eq!(report.text, "done");
+    }
+
+    #[test]
+    fn invalid_package_cannot_replace_a_selected_version() {
+        let root = Temp(env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let adapter = Agents::new(Default::default())
+            .unwrap()
+            .adapter("dsh")
+            .unwrap();
+        for (i, (version, hash)) in adapter.versions.iter().enumerate() {
+            let dir = adapter.dir(&root.0, version);
+            let bin = adapter.bin(&dir);
+            fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            fs::write(bin, "").unwrap();
+            let integrity = if i == 0 { hash.as_str() } else { "wrong" };
+            let lock = json!({"packages":{(format!("node_modules/{}",adapter.package)):{"version":version,"integrity":integrity}}});
+            fs::write(dir.join("package-lock.json"), lock.to_string()).unwrap();
+            assert_eq!(adapter.select(&root.0, version).is_ok(), i == 0);
+        }
+        assert!(adapter.select(&root.0, "../other").is_err());
+        assert_eq!(
+            adapter.selection(&root.0),
+            Some(adapter.versions[0].0.clone())
+        );
+    }
+}

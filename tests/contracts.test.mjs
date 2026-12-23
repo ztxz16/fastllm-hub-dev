@@ -8,13 +8,53 @@ const ajv = new Ajv()
 const catalog = ajv.compile(json('spec/catalog.v1.schema.json'))
 const request = ajv.compile(json('spec/request.v1.schema.json'))
 
+test('agent tasks accept catalog IDs and text only', () => {
+  const valid = (method, params) => request({ version: 1, request_id: 'agent-test', method, params })
+  const adapters = json('src/studio/agents.json')
+  assert.deepEqual(
+    adapters.map((a) => a.id),
+    ['codex', 'dsh', 'opencode'],
+  )
+  assert.ok(valid('agent.state', {}))
+  assert.ok(valid('agent.web.open', { model: 'fastq4', version: '0.3.0-rc.4' }))
+  assert.ok(!valid('agent.web.open', { model: 'fastq4', version: '0.3.0-rc.4', port: 1234 }))
+  assert.ok(valid('agent.web.close', { id: 'test' }))
+  assert.ok(valid('agent.cancel', { id: 'job-1' }))
+  assert.ok(valid('agent.read', { id: 'job-1' }))
+  for (const a of adapters) {
+    for (const [version, hash] of a.versions) {
+      assert.match(hash, /^sha512-[A-Za-z0-9+/]{86}==$/)
+      const choice = { agent: a.id, version }
+      assert.ok(valid('agent.install', choice))
+      assert.ok(valid('agent.select', choice))
+      assert.ok(!valid('agent.install', { ...choice, url: 'other' }))
+      const run = { ...choice, model: 'fastq4', prompt: 'review' }
+      assert.ok(valid('agent.run', run))
+      const thread = '01a2a234-28bb-7ae1-8175-6715fafcab21'
+      assert.equal(valid('agent.run', { ...run, thread }), a.id === 'codex')
+      assert.ok(!valid('agent.run', { ...run, thread, history: [{ user: 'one', assistant: 'two' }] }))
+      assert.ok(!valid('agent.run', { ...run, thread: 'other' }))
+      assert.ok(valid('agent.run', { ...run, history: [{ user: 'first', assistant: 'answer' }] }))
+      assert.ok(!valid('agent.run', { ...run, history: [{ system: 'bad', assistant: 'answer' }] }))
+      for (const extra of [{ agent: 'other' }, { prompt: ' ' }, { cwd: 'src' }, { args: [] }]) {
+        assert.ok(!valid('agent.run', { ...run, ...extra }))
+      }
+    }
+  }
+})
+
 test('local model, engine and chat controls share the v1 envelope', () => {
   const valid = (method, params) => request({ version: 1, request_id: 'studio', method, params })
   const id = 'fastq4'
   assert.ok(valid('studio.state', {}))
   assert.ok(valid('metrics.recent', {}))
-  assert.ok(!valid('engine.start', {id,context:4096,cpu:true}))
-  for (const method of ['model.download','model.pause','engine.stop','chat.read','chat.cancel']) {
+  for (const m of ['api.state', 'api.rotate', 'api.key']) assert.ok(valid(m, {}))
+  assert.ok(valid('api.configure', { enabled: true }))
+  assert.ok(!valid('api.configure', { enabled: true, url: 'other' }))
+  assert.ok(valid('bench.run', { id: 'fastq4' }))
+  assert.ok(!valid('bench.run', { id: 'fastq4', prompt: 'other' }))
+  assert.ok(!valid('engine.start', { id, context: 4096, cpu: true }))
+  for (const method of ['model.download', 'model.pause', 'engine.stop', 'chat.read', 'chat.cancel']) {
     assert.ok(valid(method, { id }))
     assert.ok(!valid(method, { id, path: 'other' }))
   }

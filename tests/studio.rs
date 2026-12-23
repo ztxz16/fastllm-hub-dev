@@ -37,6 +37,39 @@ fn model_inventory_pins_files_and_download_sources() {
 }
 
 #[test]
+fn agent_catalog_and_rejected_requests_do_not_launch_jobs() {
+    let mut s = Studio::new().unwrap();
+    let before = rpc(&mut s, "agent.state", json!({}));
+    let agents = before["result"]["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 3);
+    for agent in agents {
+        let versions = agent["versions"].as_array().unwrap();
+        assert!(versions.len() >= 2);
+        let choice = json!({"agent":agent["id"],"version":versions[0]["version"],"url":"other"});
+        assert!(rpc(&mut s, "agent.install", choice)["error"].is_string());
+    }
+    for (method, params) in [
+        ("agent.state", json!({"path":"other"})),
+        (
+            "agent.web.open",
+            json!({"version":"0.3.0-rc.4","model":"fastq4","port":1111}),
+        ),
+        ("agent.web.close", json!({"id":"stale"})),
+        ("agent.select", json!({"agent":"dsh","version":"../other"})),
+        ("agent.install", json!({"agent":"unknown","version":"1"})),
+        (
+            "agent.run",
+            json!({"agent":"opencode","version":"1.19.6","model":"fastq4","prompt":"review"}),
+        ),
+        ("agent.read", json!({"id":"missing"})),
+        ("agent.cancel", json!({"id":"missing"})),
+    ] {
+        assert!(rpc(&mut s, method, params)["error"].is_string(), "{method}");
+    }
+    assert_eq!(before, rpc(&mut s, "agent.state", json!({})));
+}
+
+#[test]
 fn invalid_operations_leave_the_runtime_idle() {
     let mut s = Studio::new().unwrap();
     for (method, params) in [

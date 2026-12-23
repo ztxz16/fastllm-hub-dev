@@ -1,0 +1,58 @@
+# FastLLM Hub 推理接口与节点指标 v1
+
+## 接入本地应用
+
+在「API 服务」开启服务，复制 Base URL、模型 ID 和密钥。需要运行 `fastllm-hub serve [PORT]`。默认端口为 17861，推理 API 与工作台共用端口，支持一层 `--connect` 转发。桌面端使用 `--connect` 连接同一个服务。内嵌桌面模式不对外提供推理 API。桌面端为 Harness 创建的回环端口仅用于工作区页面。
+
+服务初始关闭。每次启用生成新的会话密钥。重置、关闭或重启使原密钥失效，已进入引擎的请求会继续完成。所有下列接口都要求 `Authorization: Bearer <key>` 或 `x-api-key: <key>`。管理接口 `/api/v1` 依赖可信单用户回环环境，同机程序可以读取或重置密钥。不要直接暴露端口。
+
+```bash
+# 从工作台复制密钥并在终端内交互输入，避免写入命令历史
+read -rs FASTLLM_HUB_API_KEY
+base=http://127.0.0.1:17861
+curl -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" "$base/v1/capabilities"
+curl -N -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" -H 'Content-Type: application/json' \
+  "$base/v1/chat/completions" -d '{"model":"fastq4","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"Hello"}],"max_tokens":64}'
+```
+
+| 请求 | 语义 |
+| --- | --- |
+| GET /health | 工作台管理的引擎已就绪返回 200，未加载时返回 503 |
+| GET /v1/models | 当前已就绪模型列表，模型 ID 随量化版本变化 |
+| GET /v1/capabilities | 当前适配器、模型、是否就绪、推理路径、并发上限、计量能力以及指标版本 |
+| GET /v1/metrics | 和工作台 metrics.recent 对应的节点快照，版本字段 schema 为 1 |
+| POST /v1/chat/completions | messages 输入。可选择 SSE 并请求 usage |
+| POST /v1/completions | 传统 prompt 补全 |
+| POST /v1/responses | 无状态 input 请求。需要携带先前上下文 |
+| POST /v1/messages | Messages 兼容子集，支持流式输出 |
+
+请求使用 JSON 和 Content-Length，网关限制 8 MiB，引擎另有自身限制。当前引擎通过[Engine API v1](ENGINE_V1.md)声明可用路径，具体字段以引擎实现为准。缺少模型 ID 时补入当前模型，指定其他模型返回 404。未启用返回 403，密钥不符返回 401，模型未就绪返回 503。当前工作台一次仅允许一路推理，冲突返回 429 与 Retry-After。流开始后仍可能收到错误事件。网关按协议转发有效载荷，Agent 专有的工具限制仅在内部适配器上执行。
+
+## 引擎接入范围
+
+三个引擎均有本地启动适配器。网关在模型就绪后按实际声明过滤路径。未加载时 ready=false，protocols 列出网关可识别的协议。网关并发仍为 1，engine_max_concurrent_requests 表示底层服务能力。
+
+| 能力 | fastq4 | fastnano | fastdsv41 |
+| --- | --- | --- | --- |
+| health、models、Chat JSON 与 SSE | 有 | 有 | 有 |
+| Chat 输入、输出、命中 token | 有 | 有 | 有 |
+| Chat 流式 usage | include_usage 选项，独立尾包 | 尾包与结束原因合并 | include_usage 选项，尾包与结束原因合并 |
+| Responses | 子集 | 子集 | 无 |
+| Messages | 子集 | 无 | 无 |
+| 传统 Completions | 有 | 无 | 有 |
+| 原生能力、活跃请求、累计用量、末次耗时 | 有 | 有 | 有 |
+| 逻辑 KV 占用 | 严格模式 | 有 | 调度边界，锁忙时缺失 |
+| 空闲槽保留前缀 | 严格模式 | 有 | 未上报 |
+| 推测提议、接受 | 严格模式 MTP / DFlash2 | MTP | DSpark |
+| 批量图回放、预填充回放行数 | 严格模式 | 未上报 | 未上报 |
+
+OpenCode 使用 Chat，Codex 使用 Responses，DeepSeek Harness 使用 Messages。缺少相应路径时客户端和服务端都会阻止执行。支持路由不能保证适配所有 CLI 版本和工具事件。fastdsv41 带工具的请求可能集中发出结果，不能由一个输出片段推算 Decode。
+
+## 指标与缺失值
+
+- at 为节点 Unix 毫秒时间。phase 取 prefill、decode、running 或 null。source 标明活动来源。busy_rejections 为当前服务进程拒绝的冲突请求数。
+- samples 按完成顺序记录对话、外部 API、各 Agent 和性能测试。包含 source、protocol、model、context、prompt、cached、tokens、first_us、decode_us、elapsed_ms、finish 和 status。旧样本缺少 context 时返回 null。模型外部拒绝如鉴权失败、未加载、错误 ID 和 429 不进入推理样本。
+- Chat 使用 prompt_tokens、completion_tokens 和 prompt_tokens_details.cached_tokens。Responses 从 response.usage 或 usage 读取 input_tokens、output_tokens 和 input_tokens_details.cached_tokens。Messages 将 input_tokens 加上 cache_read_input_tokens 与 cache_creation_input_tokens 得到总输入。缓存只计读取命中。
+- first_us 从请求开始至首个非空输出片段，decode_us 从首片段至末片段。非流式或片段不足时对应时长为 0，界面显示缺失并从对应速率分母和分子中同时排除。计时可能包含分词、调度、缓冲与客户端反压。前缀复用和实时 KV 占用是不同指标。
+- hardware 是异步采样的节点资源，首轮可能为 null。Linux 通过 /proc 读取主机负载，GPU 来自 nvidia-smi，按数字形式的 CUDA_VISIBLE_DEVICES 筛选。内存和显存单位为 MiB，功率为 W，温度为摄氏度。资源值覆盖对应主机或显卡上全部进程。
+- engine.kv 由 fastq4 启动日志中的容量、分页及预留空间构成。无法解析时返回 null。used_tokens 为 null 表示未上报。原生指标从 native 读取，逻辑 KV 含义及缺失值规则见 [Metrics v1](ENGINE_V1.md#metrics-v1)。原生计数涵盖同一引擎实例收到的全部生成请求，网关历史仅包含经由 FastLLM Hub 的请求。

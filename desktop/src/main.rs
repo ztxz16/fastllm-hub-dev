@@ -2,10 +2,15 @@
 use fastllm_hub::{
     control::{Request, MAX_REQUEST},
     relay::Relay,
-    studio::Studio,
+    studio::{surface::Surface, Studio},
 };
 use serde_json::Value;
 use std::{sync::Mutex, time::Duration};
+
+struct Workspace {
+    transport: Transport,
+    surface: Option<Surface>,
+}
 
 enum Transport {
     Embedded(Box<Mutex<Studio>>),
@@ -15,7 +20,7 @@ enum Transport {
 #[tauri::command(async)]
 fn rpc(
     message: Value,
-    state: tauri::State<'_, Transport>,
+    state: tauri::State<'_, Workspace>,
     app: tauri::AppHandle,
 ) -> Result<Value, String> {
     let body = message.to_string();
@@ -24,10 +29,16 @@ fn rpc(
     }
     let req: Request = serde_json::from_value(message).map_err(|e| e.to_string())?;
     let probe = req.method == "studio.state" && std::env::args().any(|arg| arg == "--smoke-test");
-    let reply: Value = match state.inner() {
+    let overview = req.method == "agent.state";
+    let mut reply: Value = match &state.transport {
         Transport::Embedded(s) => s.lock().map_err(|_| "unavailable")?.reply(req),
         Transport::Local(client) => client.reply(&req, body.as_bytes(), false)?,
     };
+    if overview && reply["result"]["web"].is_object() {
+        if let Some(surface) = &state.surface {
+            reply["result"]["surface_port"] = surface.port.into();
+        }
+    }
     if probe {
         app.exit(
             if reply["result"]["models"]
@@ -43,17 +54,22 @@ fn rpc(
     Ok(reply)
 }
 fn main() {
-    let transport = if let Some(index) = std::env::args().position(|x| x == "--connect") {
+    let (transport, surface) = if let Some(index) = std::env::args().position(|x| x == "--connect")
+    {
         let port = std::env::args()
             .nth(index + 1)
             .filter(|v| !v.starts_with('-'))
             .map(|v| v.parse::<u16>().expect("expected local port"))
             .unwrap_or(17861);
-        Transport::Local(Relay::new(port))
+        let surface =
+            Surface::listen(0, None, Some(port), Default::default()).expect("agent web relay");
+        (Transport::Local(Relay::new(port)), Some(surface))
     } else {
-        Transport::Embedded(Box::new(Mutex::new(
-            Studio::new().expect("initialise FastLLM Hub"),
-        )))
+        let svc = Studio::new().expect("initialise FastLLM Hub");
+        let surface = svc.has_agents().then(|| {
+            Surface::listen(0, None, None, svc.surface_route()).expect("agent web surface")
+        });
+        (Transport::Embedded(Box::new(Mutex::new(svc))), surface)
     };
     let mut context = tauri::generate_context!();
     let smoke = std::env::args().any(|arg| arg == "--smoke-test");
@@ -71,7 +87,7 @@ fn main() {
             }
             Ok(())
         })
-        .manage(transport)
+        .manage(Workspace { transport, surface })
         .invoke_handler(tauri::generate_handler![rpc])
         .run(context)
         .expect("start FastLLM Hub");

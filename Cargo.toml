@@ -19,6 +19,7 @@ ureq = { version = "3", default-features = false }
 hex = { version = "0.4", optional = true }
 ed25519-dalek = { version = "2", optional = true }
 tiny_http = "0.12"
+httparse = {version = "1", default-features = false}
 rust-embed = {version = "8",features=["debug-embed"],optional=true}
 zstd = { version = "0.13", default-features = false, optional = true }
 uuid = {version = "1", features = ["v4"]}

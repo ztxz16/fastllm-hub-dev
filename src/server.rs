@@ -53,19 +53,32 @@ extern "C" fn on_stop(_: libc::c_int) {
 }
 
 pub fn serve(port: u16, peer: Option<u16>) -> Result<()> {
-    let server = Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;
-    let port = server.server_addr().to_ip().ok_or("no TCP port")?.port();
-    let host = format!("127.0.0.1:{port}");
-    let localhost = format!("localhost:{port}");
-    if peer == Some(port) || peer == Some(0) {
-        return Err("expected a different local port".into());
-    }
     let relay = peer.map(Relay::new);
     let mut svc = if relay.is_none() {
         Some(Studio::new()?)
     } else {
         None
     };
+    let multiplex = peer.is_some() || svc.as_ref().is_some_and(Studio::has_agents);
+    let server =
+        Server::http(("127.0.0.1", if multiplex { 0 } else { port })).map_err(|e| e.to_string())?;
+    let inner = server.server_addr().to_ip().ok_or("no TCP port")?.port();
+    let surface = if multiplex {
+        Some(fastllm_hub::studio::surface::Surface::listen(
+            port,
+            Some(inner),
+            peer,
+            svc.as_ref().map(Studio::surface_route).unwrap_or_default(),
+        )?)
+    } else {
+        None
+    };
+    let port = surface.as_ref().map_or(inner, |s| s.port);
+    let host = format!("127.0.0.1:{port}");
+    let localhost = format!("localhost:{port}");
+    if let Some(studio) = svc.as_mut() {
+        studio.listen(port)
+    }
     println!("FastLLM Hub {MODE} http://{host}/ (loopback only)");
     #[cfg(target_os = "linux")]
     // Only signal the main thread here. It owns Studio and reaps its children.
@@ -97,6 +110,14 @@ pub fn serve(port: u16, peer: Option<u16>) -> Result<()> {
             (name == host || name == localhost)
                 && header("Origin").is_none_or(|v| v.strip_prefix("http://") == Some(name))
         });
+        if ok && (req.url().starts_with("/v1/") || req.url() == "/health") {
+            if let Some(peer) = peer {
+                fastllm_hub::studio::gateway::relay(req, peer)
+            } else {
+                svc.as_mut().unwrap().handle_http(req)
+            }
+            continue;
+        }
         let plain = |text: &str, status: u16| Response::from_string(text).with_status_code(status);
         let mut response = if !ok {
             plain("Only the local origin is accepted", 403)

@@ -1,0 +1,28 @@
+model_provider = "fastllm-hub"
+model = "{model}"
+model_context_window = {context}
+web_search = "disabled"
+approval_policy = "never"
+sandbox_mode = "read-only"
+check_for_update_on_startup = false
+model_instructions_file = "INSTRUCTIONS.md"
+[agents]
+enabled = false
+[analytics]
+enabled = false
+[features]
+shell_tool = false
+unified_exec = false
+shell_snapshot = false
+apps = false
+plugins = false
+hooks = false
+image_generation = false
+[model_providers.fastllm-hub]
+name = "FastLLM Hub"
+base_url = "{endpoint}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0

@@ -1,4 +1,9 @@
-use super::{err, hidden, metrics::History, ChildGuard};
+use super::{
+    err, hidden,
+    metrics::History,
+    native::{Capabilities, Probe, ROUTES},
+    ChildGuard,
+};
 use crate::catalog::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -18,6 +23,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct Launch {
+    pub kind: &'static str,
     pub id: String,
     pub program: PathBuf,
     pub path: PathBuf,
@@ -25,14 +31,17 @@ pub struct Launch {
     pub log: PathBuf,
 }
 pub struct Engine {
+    pub caps: Option<Capabilities>,
+    pub native: Probe,
     pub child: ChildGuard,
     pub port: u16,
     pub launch: Launch,
     pub loaded_ms: u64,
     pub device: String,
+    pub kv: Option<serde_json::Value>,
 }
 
-fn client(seconds: u64) -> ureq::Agent {
+pub(super) fn client(seconds: u64) -> ureq::Agent {
     ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
@@ -41,6 +50,14 @@ fn client(seconds: u64) -> ureq::Agent {
         .timeout_per_read(Some(Duration::from_secs(seconds.min(90))))
         .build()
         .into()
+}
+impl Engine {
+    pub fn supports(&self, route: &str) -> bool {
+        self.caps.as_ref().map_or_else(
+            || ROUTES.contains(&route),
+            |c| c.protocols.iter().any(|s| s == route),
+        )
+    }
 }
 impl Launch {
     pub fn start(self, cancel: Arc<AtomicBool>) -> Result<Engine> {
@@ -61,21 +78,44 @@ impl Launch {
         cmd.stdin(Stdio::null())
             .stdout(log.try_clone().map_err(err)?)
             .stderr(log);
-        cmd.arg(&self.path).args([
-            "--serve",
-            &port.to_string(),
-            "--model-name",
-            &self.id,
-            "--context",
-            &self.context.to_string(),
-            "--effort",
-            "off",
-        ]);
+        cmd.arg(&self.path)
+            .arg("--context")
+            .arg(self.context.to_string());
+        match self.kind {
+            "fastq4" => {
+                cmd.arg("--serve").arg(port.to_string()).args([
+                    "--model-name",
+                    &self.id,
+                    "--effort",
+                    "off",
+                ]);
+            }
+            "fastnano" => {
+                cmd.arg("--port").arg(port.to_string()).args([
+                    "--model-name",
+                    &self.id,
+                    "--batch",
+                    "1",
+                ]);
+            }
+            "fastdsv41" => {
+                cmd.arg("--port").arg(port.to_string()).args([
+                    "--engram",
+                    "mmap",
+                    "--host-mb",
+                    "8192",
+                    "--device-mb",
+                    "6144",
+                ]);
+            }
+            _ => return Err("没有匹配的启动适配器".into()),
+        }
         drop(listener);
         let mut child = ChildGuard::launch(&mut cmd).map_err(|e| format!("无法启动引擎：{e}"))?;
         let http = client(2);
         let health = format!("http://127.0.0.1:{port}/health");
-        while started.elapsed() < Duration::from_secs(300) {
+        let timeout = if self.kind == "fastdsv41" { 3600 } else { 300 };
+        while started.elapsed() < Duration::from_secs(timeout) {
             if cancel.load(Ordering::Relaxed) {
                 return Err("已取消".into());
             }
@@ -94,11 +134,25 @@ impl Launch {
                     self.log.display()
                 ));
             }
-            if http.get(&health).call().is_ok() {
+            if http
+                .get(&health)
+                .config()
+                .max_redirects(0)
+                .build()
+                .call()
+                .is_ok_and(|r| r.status() == 200)
+            {
+                let caps = Capabilities::discover(port, self.kind, &self.id, self.context)?;
+                let native = Probe::initial(port, caps.as_ref());
                 return Ok(Engine {
+                    caps,
+                    native,
                     child,
                     port,
                     device,
+                    kv: fs::read_to_string(&self.log)
+                        .ok()
+                        .and_then(|s| super::hardware::kv_capacity(&s)),
                     launch: self,
                     loaded_ms: started.elapsed().as_millis() as u64,
                 });
@@ -186,12 +240,20 @@ impl Output {
     }
 }
 pub struct Generation {
+    pub source: &'static str,
     pub key: String,
     pub data: Arc<Mutex<Output>>,
     pub cancel: Arc<AtomicBool>,
 }
 impl Generation {
-    pub fn new(request: Generate, port: u16, history: Arc<Mutex<History>>) -> Self {
+    pub fn new(
+        permit: super::gateway::Permit,
+        request: Generate,
+        port: u16,
+        history: Arc<Mutex<History>>,
+        context: u32,
+        source: &'static str,
+    ) -> Self {
         let data = Arc::new(Mutex::new(Output::default()));
         let cancel = Arc::new(AtomicBool::new(false));
         let dst = data.clone();
@@ -204,11 +266,16 @@ impl Generation {
             out.elapsed = started.elapsed().as_millis() as u64;
             if !stop.load(Ordering::Relaxed) {
                 out.error = result.err();
-                history.lock().unwrap().record(model, &out);
             }
+            history
+                .lock()
+                .unwrap()
+                .record(model, source.into(), context, &out);
+            drop(permit);
             out.done = true;
         });
         Self {
+            source,
             key: uuid::Uuid::new_v4().to_string(),
             data,
             cancel,

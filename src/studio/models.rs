@@ -25,6 +25,8 @@ pub struct Model {
     pub quant: String,
     pub intro: String,
     pub files: Vec<Part>,
+    #[serde(skip)]
+    local: Option<PathBuf>,
 }
 #[derive(Clone, Deserialize)]
 pub struct Part {
@@ -33,6 +35,51 @@ pub struct Part {
     size: u64,
 }
 impl Model {
+    pub fn kind(&self) -> &'static str {
+        match self.id.as_str() {
+            "fastnano" => "fastnano",
+            "fastdsv41" => "fastdsv41",
+            _ => "fastq4",
+        }
+    }
+    pub fn local(&self) -> bool {
+        self.local.is_some()
+    }
+    pub fn catalog() -> Result<Vec<Model>> {
+        let mut models: Vec<Model> =
+            serde_json::from_str(include_str!("models.json")).map_err(err)?;
+        for (id, name, index, required) in [
+            (
+                "fastnano",
+                "NemoChonk Nano 95B A7B Preview",
+                "consolidated.safetensors.index.json",
+                &["params.json", "tekken.json"][..],
+            ),
+            (
+                "fastdsv41",
+                "DeepSeek V4.1 Flash",
+                "model.safetensors.index.json",
+                &["config.json", "tokenizer.json"][..],
+            ),
+        ] {
+            let var = format!("FASTLLM_HUB_{}_DIR", id.to_ascii_uppercase());
+            let Some(path) = env::var_os(&var).map(PathBuf::from) else {
+                continue;
+            };
+            let files = local_parts(&path, index, required).unwrap_or_default();
+            models.push(Model {
+                id: id.into(),
+                name: name.into(),
+                file: id.into(),
+                repo: String::new(),
+                quant: "Safetensors".into(),
+                intro: format!("由 {id} 运行，使用节点上配置的本地权重。"),
+                files,
+                local: Some(path),
+            });
+        }
+        Ok(models)
+    }
     pub fn size(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
@@ -40,6 +87,9 @@ impl Model {
         dir.join(format!("{}.part", self.file))
     }
     pub fn progress(&self, dir: &Path) -> u64 {
+        if self.local() {
+            return 0;
+        }
         let staging = self.staged(dir);
         if !staging.is_dir() {
             return 0;
@@ -50,7 +100,8 @@ impl Model {
             .sum()
     }
     pub fn installed(&self, path: &Path) -> bool {
-        path.is_dir()
+        !self.files.is_empty()
+            && path.is_dir()
             && self
                 .files
                 .iter()
@@ -58,6 +109,9 @@ impl Model {
     }
     // Only preconfigured local directories and verified downloads are launchable.
     pub fn path(&self, dir: &Path) -> PathBuf {
+        if let Some(p) = &self.local {
+            return p.clone();
+        }
         let var = if self.id == "fastq4" {
             "FASTLLM_HUB_QWEN4_DIR"
         } else {
@@ -68,6 +122,44 @@ impl Model {
             .filter(|p| p.is_absolute() && p.exists())
             .unwrap_or_else(|| dir.join(&self.file))
     }
+}
+// Operator-provided directories are read-only. Inspect their index once, and
+// recheck file sizes on launch. No user-supplied paths in the control API.
+fn local_parts(path: &Path, index: &str, required: &[&str]) -> Option<Vec<Part>> {
+    if !path.is_absolute() || bytes(&path.join(index)) > 64 * 1024 * 1024 {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct Index {
+        weight_map: std::collections::HashMap<String, String>,
+    }
+    let manifest: Index =
+        serde_json::from_reader(std::io::BufReader::new(File::open(path.join(index)).ok()?))
+            .ok()?;
+    let mut names = manifest
+        .weight_map
+        .into_values()
+        .collect::<std::collections::BTreeSet<_>>();
+    if names.is_empty()
+        || names
+            .iter()
+            .any(|n| !n.ends_with(".safetensors") || n.contains(['/', '\\', ':']))
+    {
+        return None;
+    }
+    names.extend(required.iter().map(|s| s.to_string()));
+    names.insert(index.to_string());
+    names
+        .into_iter()
+        .map(|name| {
+            let size = bytes(&path.join(&name));
+            (size > 0).then_some(Part {
+                name,
+                size,
+                sha256: String::new(),
+            })
+        })
+        .collect()
 }
 impl Part {
     pub fn check(&self, path: &Path, cancel: &AtomicBool) -> Result<()> {
@@ -109,14 +201,14 @@ pub fn data_home() -> Result<PathBuf> {
         .map(|p| PathBuf::from(p).join(".local/share/fastllm-hub"))
         .ok_or("未找到用户数据目录".into())
 }
-pub fn fastq4(home: &Path) -> Option<PathBuf> {
-    if let Some(p) = env::var_os("FASTLLM_HUB_FASTQ4") {
+pub fn program(home: &Path, kind: &str) -> Option<PathBuf> {
+    if let Some(p) = env::var_os(format!("FASTLLM_HUB_{}", kind.to_ascii_uppercase())) {
         return Some(PathBuf::from(p)).filter(|p| p.is_absolute() && p.is_file());
     }
-    let mut candidates = vec![home.join("engines/fastq4/fastq4")];
+    let mut candidates = vec![home.join("engines").join(kind).join(kind)];
     if let Ok(p) = env::current_exe() {
         if let Some(d) = p.parent() {
-            candidates.push(d.join("engines/fastq4/fastq4"));
+            candidates.push(d.join("engines").join(kind).join(kind));
         }
     }
     candidates.into_iter().find(|p| p.is_file())
@@ -233,4 +325,31 @@ fn fetch(url: &str, temp: &Path, size: u64, cancel: &AtomicBool) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_index_requires_files_and_rejects_paths_outside_model_dir() {
+        let dir = env::temp_dir().join(format!("fh-model-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let index = "weights.index.json";
+        let read = || local_parts(&dir, index, &["config.json"]);
+        let set = |part: &str| {
+            fs::write(
+                dir.join(index),
+                serde_json::json!({"weight_map":{"one":part,"two":part}}).to_string(),
+            )
+            .unwrap()
+        };
+        set("part.safetensors");
+        assert!(read().is_none());
+        fs::write(dir.join("config.json"), "{}").unwrap();
+        fs::write(dir.join("part.safetensors"), "data").unwrap();
+        assert_eq!(read().unwrap().len(), 3);
+        set("./part.safetensors");
+        assert!(read().is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

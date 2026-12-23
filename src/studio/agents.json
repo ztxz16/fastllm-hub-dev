@@ -1,0 +1,51 @@
+[
+  {
+    "id": "codex",
+    "name": "Codex",
+    "package": "@openai/codex",
+    "suffix": "-linux-x64",
+    "entry": "vendor/x86_64-unknown-linux-musl/bin/codex",
+    "versions": [
+      [
+        "0.179.0",
+        "sha512-4+3scHuHLyLkwveuIEifTvBeNJq+P66Y1S/e/b6DhJ07egobs0yjfLqDt4eLgrKHqGjjZOZGPC7D6ExlGWBMqA=="
+      ],
+      [
+        "0.178.0",
+        "sha512-B/+rnXGqC65TJO29PE38R2W/q+fdUe3l/+EMtStML5l2+0RHWO++8U2nOYMz26CYIeXO4b/m6eQluGbi9Upb+g=="
+      ]
+    ]
+  },
+  {
+    "id": "dsh",
+    "name": "DeepSeek Harness",
+    "package": "@deepseek-ai/dsh",
+    "entry": "lib/bin.js",
+    "versions": [
+      [
+        "0.3.0-rc.4",
+        "sha512-oFCpk2UMNSwwVECCq7HIbOD7zwg7z9CXkaDKXhUd00AdsE7fG6WFd4P32AN+qmO+uwvloK5QqHMReu1823p37Q=="
+      ],
+      [
+        "0.3.0-rc.3",
+        "sha512-ASBp5S7iLwPiXq4F2ieQm7dxuXJllid2BcKgxkI2kkOUBIZBXbXblhIBP44Oes+Uq/j5189J6/nIPgcXTNPxUA=="
+      ]
+    ]
+  },
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "package": "opencode-linux-x64",
+    "entry": "bin/opencode",
+    "versions": [
+      [
+        "1.19.6",
+        "sha512-SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A=="
+      ],
+      [
+        "1.19.5",
+        "sha512-i1qh7VooLGML9xX6ud93y0JA8j/1aPeDYRKjsmYXrJX1TjIWHgBBMkEbEJPZthpWbsJg//XfBgR6Kb7+NPaJiQ=="
+      ]
+    ]
+  }
+]

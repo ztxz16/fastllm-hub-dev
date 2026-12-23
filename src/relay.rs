@@ -6,10 +6,12 @@ use std::time::Duration;
 pub struct Relay {
     client: ureq::Agent,
     endpoint: String,
+    port: u16,
 }
 impl Relay {
     pub fn new(port: u16) -> Self {
         Self {
+            port,
             client: ureq::Agent::config_builder()
                 .proxy(None)
                 .max_redirects(0)
@@ -35,9 +37,18 @@ impl Relay {
             .limit(1_048_576)
             .read_to_vec()
             .map_err(|e| e.to_string())?;
-        let reply: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut reply: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         if reply["request_id"] != request.request_id || reply["version"] != request.version {
             return Err("推理节点响应不匹配".into());
+        }
+        if !forwarded
+            && matches!(
+                request.method.as_str(),
+                "api.state" | "api.rotate" | "api.configure"
+            )
+            && reply["result"]["port"].is_number()
+        {
+            reply["result"]["port"] = self.port.into()
         }
         Ok(reply)
     }

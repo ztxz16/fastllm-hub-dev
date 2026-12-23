@@ -326,7 +326,11 @@
         "method": {
           "enum": [
             "studio.state",
-            "metrics.recent"
+            "metrics.recent",
+            "agent.state",
+            "api.state",
+            "api.rotate",
+            "api.key"
           ]
         },
         "params": {
@@ -359,7 +363,11 @@
             "model.pause",
             "engine.stop",
             "chat.read",
-            "chat.cancel"
+            "chat.cancel",
+            "agent.read",
+            "agent.cancel",
+            "agent.web.close",
+            "bench.run"
           ]
         },
         "params": {
@@ -485,6 +493,218 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 4096
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "enum": [
+            "agent.install",
+            "agent.select"
+          ]
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "agent",
+            "version"
+          ],
+          "properties": {
+            "agent": {
+              "enum": [
+                "codex",
+                "dsh",
+                "opencode"
+              ]
+            },
+            "version": {
+              "$ref": "#/definitions/id"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "agent.web.open"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "model"
+          ],
+          "properties": {
+            "version": {
+              "$ref": "#/definitions/id"
+            },
+            "model": {
+              "$ref": "#/definitions/id"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "agent.run"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "agent",
+            "version",
+            "model",
+            "prompt"
+          ],
+          "properties": {
+            "agent": {
+              "enum": [
+                "codex",
+                "dsh",
+                "opencode"
+              ]
+            },
+            "version": {
+              "$ref": "#/definitions/id"
+            },
+            "model": {
+              "$ref": "#/definitions/id"
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32768,
+              "pattern": "\\S"
+            },
+            "history": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "user",
+                  "assistant"
+                ],
+                "properties": {
+                  "user": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 49152,
+                    "pattern": "\\S"
+                  },
+                  "assistant": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 49152,
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            },
+            "thread": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "if": {
+            "required": [
+              "thread"
+            ]
+          },
+          "then": {
+            "properties": {
+              "agent": {
+                "const": "codex"
+              },
+              "history": {
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "api.configure"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
             }
           }
         }

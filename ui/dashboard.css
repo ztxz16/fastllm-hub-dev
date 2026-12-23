@@ -475,3 +475,65 @@
     margin-bottom: 12px;
   }
 }
+
+.db-monitor,
+.db-hw-grid {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.db-monitor {
+  justify-content: space-between;
+  color: #5c726d;
+  font-size: 13px;
+  gap: 6px;
+  margin: -7px 0;
+}
+.db-monitor b {
+  color: #164f45;
+}
+.db-monitor button {
+  font-size: 13px;
+}
+.db-hw {
+  padding: 18px 22px;
+}
+.db-hw-grid {
+  margin-top: 16px;
+  gap: 16px;
+}
+.db-hw-grid > div {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  flex: 1 1 200px;
+  color: #647471;
+}
+.db-native {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #e6edea;
+  color: #647471;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.db-hw-grid strong {
+  color: #223d36;
+}
+.db-bench {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #206857;
+}
+.db .db-filters {
+  flex-wrap: wrap;
+}
+.db .db-table {
+  overflow-x: auto;
+}
+.db .db-table td,
+.db .db-table th {
+  padding: 12px 10px;
+  white-space: nowrap;
+}

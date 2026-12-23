@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
   Activity,
+  Cpu,
+  Gauge,
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
@@ -14,7 +16,7 @@ import {
   ChartNoAxesColumn,
 } from 'lucide-react'
 import { call, type Metrics, type StudioState } from './api'
-import { summarize, type Row, peakMin } from './metrics'
+import { modelLabel, toRow, summarize, type Row, peakMin, sources, success } from './metrics'
 import './dashboard.css'
 
 const number = (n: number | null, digits = 0) =>
@@ -150,11 +152,7 @@ function Trends({ rows }: { rows: Row[] }) {
           aria-valuemax={rows.length}
           aria-valuenow={i + 1}
           aria-valuetext={
-            clock(current.at) +
-            ' Prefill ' +
-            number(current.prefill) +
-            ' Decode ' +
-            number(current.decode, 1)
+            clock(current.at) + ' Prefill ' + number(current.prefill) + ' Decode ' + number(current.decode, 1)
           }
           onKeyDown={(e) => {
             if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -164,9 +162,7 @@ function Trends({ rows }: { rows: Row[] }) {
           }}
           onPointerMove={(e) => {
             const box = e.currentTarget.getBoundingClientRect()
-            pick(
-              Math.round(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * (rows.length - 1)),
-            )
+            pick(Math.round(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * (rows.length - 1)))
           }}
           onPointerLeave={(e) => {
             if (e.pointerType === 'mouse') pick(undefined)
@@ -192,6 +188,115 @@ function Trends({ rows }: { rows: Row[] }) {
   )
 }
 
+function Hardware({ data }: { data?: Metrics }) {
+  const hw = data?.hardware
+  const kv = data?.engine?.kv
+  const native = data?.native
+  const spec = native?.speculative
+  const pct = (n: number | null, d: number | null) => (n != null && d ? number((n * 100) / d, 1) + '%' : '—')
+  const memory = (used: number | null, total: number | null) =>
+    used != null && total ? number(used / 1024, 1) + ' / ' + number(total / 1024, 1) + ' GiB' : '—'
+  const metric = (n: number | null | undefined, unit: string) => (n != null ? number(n) + unit : '—')
+  return (
+    <div className="db-panel db-hw">
+      <div className="db-title">
+        <h2>
+          <Cpu />
+          推理节点
+        </h2>
+        <span>{hw ? '采样于 ' + clock(hw.at) : '正在采样'}</span>
+      </div>
+      <div className="db-hw-grid">
+        {hw?.gpus.length ? (
+          hw.gpus.map((g) => (
+            <div key={g.index}>
+              <strong>
+                GPU {g.index} · {g.name.replace('NVIDIA ', '').replace(' Blackwell', '')}
+              </strong>
+              <span>
+                利用率 {metric(g.util, '%')}　{metric(g.power, ' W')}　{metric(g.temp, ' °C')}
+              </span>
+              <span>显存 {memory(g.used, g.total)}</span>
+            </div>
+          ))
+        ) : (
+          <div>
+            <strong>GPU</strong>
+            <span>{hw ? '未获取设备指标' : '采集中'}</span>
+          </div>
+        )}
+        <div>
+          <strong>系统资源</strong>
+          <span>CPU {metric(hw?.cpu, '%')}</span>
+          <span>内存 {hw ? memory(hw.used, hw.total) : '—'}</span>
+        </div>
+        <div>
+          <strong>KV Cache{data?.engine?.prefix_cache === false ? ' · 前缀复用已关闭' : ''}</strong>
+          <span>
+            {native?.kv.capacity_tokens != null
+              ? '逻辑容量 ' + number(native.kv.capacity_tokens) + ' tokens'
+              : kv
+                ? number(kv.capacity) + ' tokens · 每页 ' + kv.page_size
+                : data?.engine
+                  ? '容量未上报'
+                  : '等待模型'}
+          </span>
+          <span>
+            {native?.kv.active_tokens != null
+              ? '活跃 ' +
+                number(native.kv.active_tokens) +
+                ' · 空闲槽前缀 ' +
+                number(native.kv.retained_tokens)
+              : kv
+                ? '已预留 ' + number(kv.allocated_mib, 1) + ' MiB'
+                : '实时占用未上报'}
+          </span>
+        </div>
+      </div>
+      {native ? (
+        <div className="db-hw-grid db-native">
+          <div>
+            <strong>{native.engine} · 本次启动累计</strong>
+            <span>
+              运行 {number(native.requests.active)}　成功 {number(native.requests.succeeded)}
+            </span>
+            <span>
+              失败 {number(native.requests.failed)}　拒绝 {number(native.requests.rejected)}
+            </span>
+          </div>
+          <div>
+            <strong>前缀命中 {pct(native.tokens.cached, native.tokens.input)}</strong>
+            <span>
+              命中 {number(native.tokens.cached)} / {number(native.tokens.input)}
+            </span>
+            <span>输出 {number(native.tokens.output)} tokens</span>
+          </div>
+          {spec && spec.method !== 'none' && (
+            <div>
+              <strong>
+                {spec.method.toUpperCase()} 接受率 {pct(spec.accepted, spec.proposed)}
+              </strong>
+              <span>
+                接受 {number(spec.accepted)} / {number(spec.proposed)}
+              </span>
+              <span>最近解码批量 {number(native.batch.last_decode)}</span>
+            </div>
+          )}
+          {(native.graph.batch_replays != null || native.graph.prefill_rows != null) && (
+            <div>
+              <strong>CUDA Graph</strong>
+              <span>批量回放 {number(native.graph.batch_replays)} 次</span>
+              <span>预填充回放 {number(native.graph.prefill_rows)} 行</span>
+            </div>
+          )}
+        </div>
+      ) : data?.engine?.metrics_schema === 1 ? (
+        <div className="db-native">暂未取得引擎快照</div>
+      ) : null}
+    </div>
+  )
+}
+
 export function Dashboard({
   info,
   go,
@@ -199,7 +304,36 @@ export function Dashboard({
   info: StudioState
   go: (page: 'chat' | 'library' | 'runtime') => void
 }) {
-  const [minutes, setRange] = useState(60)
+  const [minutes, setRange] = useState(1440)
+  const [source, filter] = useState('')
+  const [testing, test] = useState(false)
+  const [notice, report] = useState('')
+  async function run() {
+    test(true)
+    report('')
+    try {
+      const job = await call('bench.run', { id: info.engine.id! })
+      for (let i = 0; i < 600; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 350))
+        const reply = await call('chat.read', job)
+        if (reply.done) {
+          if (reply.error) throw Error(reply.error)
+          if (reply.finish === 'cancelled') throw Error('测试已取消')
+          filter('benchmark')
+          setModel(info.engine.id!)
+          setRange(1440)
+          move(0)
+          setRefresh((v) => v + 1)
+          return
+        }
+      }
+      report('测试仍在运行，完成后可在性能测试中查看。')
+    } catch (e) {
+      report(String(e))
+    } finally {
+      test(false)
+    }
+  }
   const [model, setModel] = useState('')
   const [data, update] = useState<Metrics>()
   const [error, fail] = useState(false)
@@ -229,13 +363,21 @@ export function Dashboard({
     }
   }, [refresh])
   const window =
-    data?.samples.filter((r) => r.at >= data.at - minutes * 60000 && (!model || r.model === model)) ?? []
-  const { rows, input, output, cached, ttft, peak, prefill, decode } = summarize(window)
+    data?.samples.filter(
+      (r) =>
+        r.at >= data.at - minutes * 60000 &&
+        (!model || r.model === model) &&
+        (!source || r.source === source),
+    ) ?? []
+  const { rows, input, output, cached, ttft, peak, prefill, decode, p50, p95, timed } = summarize(window)
+  const errors = window.filter((r) => !success(r))
+  const cancelled = errors.filter((r) => r.finish === 'cancelled').length
+  const byTime = window.map(toRow)
   const active = info.models.find((m) => m.id === info.engine.id)
   const ready = info.engine.status === 'ready'
-  const pages = Math.max(1, Math.ceil(rows.length / count)),
+  const pages = Math.max(1, Math.ceil(byTime.length / count)),
     current = Math.min(pages - 1, page)
-  const rowList = rows
+  const rowList = byTime
     .slice()
     .reverse()
     .slice(current * count, (current + 1) * count)
@@ -255,7 +397,13 @@ export function Dashboard({
       hint: '新输入 ' + number(input - cached) + ' tokens',
     },
     { title: '峰值 Decode', value: peak, digits: 1, Icon: Zap, hint: '单轮输出 ≥ ' + peakMin + ' tokens' },
-    { title: '首字延迟', value: ttft, digits: 0, Icon: Timer, hint: '平均 TTFT · ' + rows.length + ' 轮' },
+    {
+      title: '首字延迟',
+      value: ttft,
+      digits: 0,
+      Icon: Timer,
+      hint: 'P50 ' + number(p50) + ' / P95 ' + number(p95) + ' ms',
+    },
   ]
   return (
     <section className="db">
@@ -265,11 +413,18 @@ export function Dashboard({
           <button className="db-node" onClick={() => go('runtime')}>
             <span className={ready ? 'on' : ''} />
             {active?.name ?? '暂无运行模型'}
+            {data?.phase && data.source && ' · ' + sources[data.source]}
             {ready
               ? ' · ' +
                 info.engine.device +
                 ' · ' +
-                (data?.phase === 'decode' ? '生成中' : data?.phase === 'prefill' ? '读取中' : '就绪')
+                (data?.phase === 'decode'
+                  ? '生成中'
+                  : data?.phase === 'prefill'
+                    ? '读取中'
+                    : data?.phase
+                      ? '推理中'
+                      : '就绪')
               : active
                 ? ' · 加载中'
                 : ''}
@@ -277,6 +432,21 @@ export function Dashboard({
           </button>
         </div>
         <div className="db-filters">
+          <select
+            aria-label="按来源筛选"
+            value={source}
+            onChange={(e) => {
+              filter(e.target.value)
+              move(0)
+            }}
+          >
+            <option value="">全部来源</option>
+            {Object.entries(sources).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
           <select
             aria-label="按模型筛选"
             value={model}
@@ -288,7 +458,7 @@ export function Dashboard({
             <option value="">全部模型</option>
             {info.models.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.quant}
+                {modelLabel(m)}
               </option>
             ))}
           </select>
@@ -331,45 +501,80 @@ export function Dashboard({
           </div>
         ))}
       </div>
-      {rows.length ? (
+      <div className="db-monitor">
+        <span>
+          {`共 ${window.length} 次　成功 ${rows.length}　失败 ${errors.length - cancelled}　取消 ${cancelled}　有效 TTFT ${timed}`}
+        </span>
+        <button
+          className="fh-btn"
+          disabled={!ready || testing || !!data?.phase}
+          onClick={run}
+          title="固定提示词，温度 0，最多生成 128 tokens"
+        >
+          <Gauge />
+          {testing ? '测试中…' : '性能测试'}
+        </button>
+      </div>
+      {notice && <div className="fh-error">{notice}</div>}
+      {source === 'benchmark' && (
+        <div className="db-bench">
+          固定英文提示词 · 温度 0 · 输出上限 128 tokens。请对照实际输入、命中量与上下文比较同模型多次测试。
+          {rows.length > 1 &&
+          rows.at(-1)?.model === rows.at(-2)?.model &&
+          rows.at(-1)?.context === rows.at(-2)?.context &&
+          rows.at(-1)?.cached === rows.at(-2)?.cached &&
+          rows.at(-1)?.prompt === rows.at(-2)?.prompt &&
+          rows.at(-1)?.tokens === rows.at(-2)?.tokens &&
+          rows.at(-1)?.decode &&
+          rows.at(-2)?.decode
+            ? ' 最近两次 Decode 变化 ' +
+              ((rows.at(-1)!.decode! / rows.at(-2)!.decode! - 1) * 100).toFixed(1) +
+              '%'
+            : ''}
+        </div>
+      )}
+      {byTime.length ? (
         <>
-          <div className="db-panel db-summary">
-            <Trends key={minutes + model} rows={rows} />
-            <div className="db-usage">
-              <h2>
-                <ChartNoAxesColumn />
-                用量统计
-              </h2>
-              <div className="db-total">
-                {number(input + output)} <small>tokens</small>
-              </div>
-              <div className="db-bar">
-                <i style={{ width: (input / (input + output)) * 100 + '%' }} />
-              </div>
-              <div className="db-detail">
-                <span>
-                  <i />
-                  输入
-                </span>
-                <b>{number(input)}</b>
-              </div>
-              <div className="db-detail">
-                <span>
-                  <i />
-                  输出
-                </span>
-                <b>{number(output)}</b>
-              </div>
-              <div className="db-detail">
-                <span>缓存命中</span>
-                <b>{number((cached / input) * 100, 1)}%</b>
-              </div>
-              <div className="db-detail">
-                <span>累计耗时</span>
-                <b>{time(rows.reduce((r, s) => r + s.elapsed_ms, 0))}</b>
+          {rows.length > 0 && (
+            <div className="db-panel db-summary">
+              <Trends key={minutes + model + source} rows={rows} />
+              <div className="db-usage">
+                <h2>
+                  <ChartNoAxesColumn />
+                  用量统计
+                </h2>
+                <div className="db-total">
+                  {number(input + output)} <small>tokens</small>
+                </div>
+                <div className="db-bar">
+                  <i style={{ width: (input / (input + output || 1)) * 100 + '%' }} />
+                </div>
+                <div className="db-detail">
+                  <span>
+                    <i />
+                    输入
+                  </span>
+                  <b>{number(input)}</b>
+                </div>
+                <div className="db-detail">
+                  <span>
+                    <i />
+                    输出
+                  </span>
+                  <b>{number(output)}</b>
+                </div>
+                <div className="db-detail">
+                  <span>缓存命中</span>
+                  <b>{input ? number((cached / input) * 100, 1) + '%' : '—'}</b>
+                </div>
+                <div className="db-detail">
+                  <span>累计耗时</span>
+                  <b>{time(rows.reduce((r, s) => r + s.elapsed_ms, 0))}</b>
+                </div>
               </div>
             </div>
-          </div>
+          )}
+          <Hardware data={data} />
           <div className="db-panel db-history">
             <div className="db-title">
               <h2>
@@ -381,11 +586,7 @@ export function Dashboard({
                   <ChevronLeft />
                 </button>
                 {current + 1} / {pages}
-                <button
-                  aria-label="下一页"
-                  disabled={current + 1 >= pages}
-                  onClick={() => move(current + 1)}
-                >
+                <button aria-label="下一页" disabled={current + 1 >= pages} onClick={() => move(current + 1)}>
                   <ChevronRight />
                 </button>
               </div>
@@ -396,12 +597,14 @@ export function Dashboard({
                   <tr>
                     {[
                       '完成时间',
-                      '模型',
-                      '输入 / 输出',
+                      '来源',
+                      '模型 / 上下文',
+                      '输入 / 命中 / 输出',
                       '首字延迟',
                       'Prefill (tok/s)',
                       'Decode (tok/s)',
                       '总耗时',
+                      '状态',
                     ].map((t) => (
                       <th key={t}>{t}</th>
                     ))}
@@ -411,14 +614,27 @@ export function Dashboard({
                   {rowList.map((r, i) => (
                     <tr key={r.at + '-' + i}>
                       <td>{clock(r.at)}</td>
-                      <td>Qwen4 · {info.models.find((m) => m.id === r.model)?.quant ?? r.model}</td>
+                      <td title={'/v1/' + r.protocol}>{sources[r.source] ?? r.source}</td>
                       <td>
-                        {number(r.prompt)} / {number(r.tokens)}
+                        {modelLabel(info.models.find((m) => m.id === r.model)) ?? r.model}
+                        {r.context ? ' · ' + r.context / 1024 + 'K' : ''}
                       </td>
-                      <td>{number(r.first, 1)} ms</td>
+                      <td>
+                        {number(r.prompt)} / {number(r.cached)} / {number(r.tokens)}
+                      </td>
+                      <td>{r.first ? number(r.first, 1) + ' ms' : '—'}</td>
                       <td>{number(r.prefill)}</td>
                       <td>{number(r.decode, 1)}</td>
                       <td>{time(r.elapsed_ms)}</td>
+                      <td>
+                        {success(r)
+                          ? r.finish === 'length'
+                            ? '达上限'
+                            : '完成'
+                          : r.finish === 'cancelled'
+                            ? '取消'
+                            : '错误 ' + r.status}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -427,22 +643,25 @@ export function Dashboard({
           </div>
         </>
       ) : (
-        <div className="db-panel db-empty">
-          <LineChart />
-          <h2>{data ? '这个时间段还没有对话' : '正在获取推理数据'}</h2>
-          <p>{data ? '每轮回复完成后，吞吐趋势和请求明细会自动更新。' : '正在连接推理节点。'}</p>
-          {data && (
-            <button className="fh-btn primary" onClick={() => go(ready ? 'chat' : 'library')}>
-              {ready ? '开始对话' : '前往模型库'}
-              <ArrowUpRight />
-            </button>
-          )}
-        </div>
+        <>
+          <Hardware data={data} />
+          <div className="db-panel db-empty">
+            <LineChart />
+            <h2>{data ? '当前条件下暂无请求' : '正在获取推理数据'}</h2>
+            <p>{data ? '每轮回复完成后，吞吐趋势和请求明细会自动更新。' : '正在连接推理节点。'}</p>
+            {data && (
+              <button className="fh-btn primary" onClick={() => go(ready ? 'chat' : 'library')}>
+                {ready ? '开始对话' : '前往模型库'}
+                <ArrowUpRight />
+              </button>
+            )}
+          </div>
+        </>
       )}
       <details className="db-info">
         <summary>
           <Info />
-          统计口径 · 最近 24 小时最多 512 轮 · 仅记录成功请求
+          统计口径 · 最近 24 小时最多 512 轮 · 速度统计仅含成功且可测的请求
         </summary>
         <p>
           有效 Prefill = 未缓存输入 token 总数 ÷
@@ -453,8 +672,8 @@ export function Dashboard({
           {peakMin} 个 token 的单轮最高值。过短或无有效时间的样本显示为 —。图中每个点代表一次请求。
         </p>
         <p>
-          指标在 FastLLM Hub
-          后台采集，覆盖该节点的工作台对话，排除已取消和出错的请求。时间按当前浏览器所在时区显示。
+          覆盖通过本节点发起的聊天、Agent 模型调用、测试和 API
+          推理。非流式调用仅统计用量和总耗时。缓存命中表示输入 token 复用比例。时间按当前浏览器所在时区显示。
         </p>
       </details>
     </section>

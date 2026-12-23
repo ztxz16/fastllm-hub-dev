@@ -1,6 +1,6 @@
 # 在无桌面服务器上运行 FastLLM Hub
 
-`fastllm-hub` 单文件内嵌页面和 API。下载需要系统 curl。运行模型需要单独部署 fastq4 和相应 CUDA 运行库。在自己的电脑上打开浏览器。服务器无需显示器、桌面会话、WebView、浏览器、Node.js 或 Python。Linux 包面向 x86-64，Windows x64 包使用 `fastllm-hub.exe`。
+`fastllm-hub` 单文件内嵌页面和 API。下载需要系统 curl。运行模型需要单独部署选用的引擎和对应 CUDA 运行库。在自己的电脑上打开浏览器。基础服务无需显示器、桌面会话、WebView、浏览器、Node.js 或 Python。可选的 Agent 功能需要在推理节点配置 Node.js 和 npm。Linux 包面向 x86-64，Windows x64 包使用 `fastllm-hub.exe`。
 
 ## 启动和访问
 
@@ -15,10 +15,15 @@ export CUDA_VISIBLE_DEVICES=0
 export FASTLLM_HUB_FASTQ4=/opt/fastq4/bin/fastq4
 export FASTLLM_HUB_QWEN4_DIR=/data/models/Qwen4-35B-A3B-NVFP4
 export FASTLLM_HUB_QWEN4_FP8_DIR=/data/models/Qwen4-35B-A3B-FP8
+# 以下两组可选，程序和权重分别配置
+export FASTLLM_HUB_FASTNANO=/opt/fastnano/fastnano
+export FASTLLM_HUB_FASTNANO_DIR=/data/models/Nano
+export FASTLLM_HUB_FASTDSV41=/opt/fastdsv41/fastdsv41
+export FASTLLM_HUB_FASTDSV41_DIR=/data/models/DeepSeek-V4.1-Flash
 ./fastllm-hub serve
 ```
 
-fastq4 和 libfastq4core.so 放在一起。下载、校验和模型推理都在服务器端执行。已有权重可用环境变量配置，无对应模型时省略该变量，见[运行环境](../README.md#运行环境)。
+fastq4 和 libfastq4core.so 放在一起。fastdsv41 应保留 libdsv41_engine.so 的运行时搜索路径。FastLLM Hub 以单实例启动，fastq4 关闭思考，fastnano 限制一个槽位，fastdsv41 采用混推与 mmap Engram、8192 MiB 主机池和 6144 MiB 补充设备池，保留引擎默认的前缀缓存设置。大模型冷加载最长等待一小时，期间可取消。各引擎所需主存、显存和权重大小不同，请先确认节点容量。下载、校验和模型推理都在服务器端执行。已有权重可用环境变量配置，无对应模型时省略该变量，见[运行环境](../README.md#运行环境)。
 
 直接下载单个二进制文件时，将它命名为 `fastllm-hub` 并执行 `chmod +x ./fastllm-hub`。Windows 在解压目录的 PowerShell 中执行 `.\fastllm-hub.exe serve`。
 
@@ -32,11 +37,35 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17861:127.0.0.1:17861 user@serve
 
 桌面版也可以执行 `fastllm-hub-desktop --connect 17861` 接入本机端口的后台，包括上述隧道。此时浏览器和桌面共享下载、模型进程、审批与事件。对话记录保存在各自的客户端。桌面版默认独立运行，使用进程内状态。选择的设备、当前页、勾选项等属于各窗口的本地状态。
 
+## 启用 Agent
+
+可选功能。Windows 桌面和 Web 共用 Linux x86_64 推理节点上的版本与任务。只需在运行 FastLLM Hub 的节点配置，普通对话无需 Node.js。节点需要 glibc、/usr/bin/setpriv、带 npm 的 Node.js 24。下例假定已将校验过的 Node.js 发行包解压到 /opt/node-v24.24.0-linux-x64，用专用普通用户首次配置。
+
+```sh
+export FASTLLM_HUB_AGENT_HOME="$HOME/.local/share/fastllm-hub-agents"
+mkdir -p "$FASTLLM_HUB_AGENT_HOME/jobs" "$FASTLLM_HUB_AGENT_HOME/cache"
+chmod 700 "$FASTLLM_HUB_AGENT_HOME"
+ln -s /opt/node-v24.24.0-linux-x64 "$FASTLLM_HUB_AGENT_HOME/node"
+"$FASTLLM_HUB_AGENT_HOME/node/bin/node" --version
+```
+
+在同一环境下按上文启动服务。打开「Agent → 版本管理」，安装所需版本。安装时节点需可访问 npm 官方仓库。首次安装自动启用，后续安装保留当前选择。切换对所有连接生效，服务重启后仍保留。安装与任务串行。建议使用 16K 上下文，最低 4096。通过 agent.run 发送时正文和附件合计上限 32 KiB，仍需为模型和 Agent 的提示词预留空间。
+
+打开 [Harness](http://127.0.0.1:17861/#agents/dsh) 会自动启动所选版本的官方 Web 工作区。FastLLM Hub 托管进程，通过同一回环端口转发页面、接口和 WebSocket。桌面版从本机临时回环端口加载工作区。只有模型生成期间占用推理名额。返回 FastLLM Hub 可继续保留工作区，停止工作区、切换 Harness 版本或停止模型会关闭对应进程。工作区由同一节点的客户端共享，数据保存在 `$FASTLLM_HUB_AGENT_HOME/harness`。以前的本地会话仍从「旧版会话」进入。
+
+[Codex](http://127.0.0.1:17861/#agents/codex) 每轮通过标准输入输出启动官方 app-server。线程与索引按版本和模型保存在 `$FASTLLM_HUB_AGENT_HOME/codex-<版本>-<模型>/profile`。删除本机会话不会清理服务器记录。分支、切换模型或版本后，首次发送会用最近的本地上下文建立新线程。
+
+服务使用[内置版本清单](../src/studio/agents.json)，关闭 npm 安装脚本，核对主包的锁文件版本、完整性字段和入口。传递依赖由 npm 解析。各进程使用独立的运行环境和当前模型的回环接口。只读配置关闭命令与项目文件工具。任务输入包含正文、主动选择的附件以及当前会话的最近消息。Codex 使用 [本地配置模板](../src/studio/codex.toml) 和 [只读提示](../src/studio/codex-instructions.md)，不需要 OpenAI API Key。普通用户启动时进程沿用服务用户身份，这些设置不提供系统级沙箱。仅用于可信的单用户节点。浏览器模式下官方工作区和控制台同源，请只使用受信任的 Agent 发行包。
+
+在独立测试节点启动模型、安装 Harness 和 Codex 并关闭工作区后，可运行 `FASTLLM_HUB_AGENT_TEST_PORT=17861 node --test tests/agent-native.mjs`。测试会生成真实会话并验证模型响应、工作区重启、线程恢复及取消。
+
+若由 root 运行，先核实 61329、61330 两组 UID/GID 均未被其他服务占用。安装进程降权到 61329，运行进程降权到 61330。此时使用独立目录，确保两者能穿过所有父目录并读取 Node.js 和软件包。根目录和 jobs 由 root 持有，权限分别为 0755、0711，cache 由 61329 持有，权限为 0700。不要放宽用户家目录的权限。
+
 ## 行为与边界
 
-- 两端使用同一份 React、TypeScript 与 CSS 构建产物。桌面使用 Tauri IPC，浏览器同源访问 `/api/v1`。相同版本提供相同的对话、模型库、运行管理和开发者演练，浏览器外框、系统字体、缩放、剪贴板权限和窗口宽度由访问端决定。
+- 两端使用同一份 React、TypeScript 与 CSS 构建产物。桌面使用 Tauri IPC，浏览器同源访问 `/api/v1`。相同版本提供相同的对话、Agent、仪表盘、[API 服务](ENGINE_API.md)、模型库、运行管理和开发者演练，浏览器外框、系统字体、缩放、剪贴板权限和窗口宽度由访问端决定。
 - 服务只绑定 IPv4 回环地址。Host 接受 127.0.0.1 或 localhost，端口必须与服务一致。浏览器的 Origin 必须与 Host 一致。请使用上面的本地隧道，避免将端口暴露给其他主机。
-- 仅适用于可信的单用户环境。同机能访问该端口的进程也能管理下载、启动和停止模型。当前没有账号认证。请勿映射至公网或不受信任的共享网络。
+- 仅适用于可信的单用户环境。同机能访问该端口的进程也能管理下载、启动和停止模型。管理接口没有账号认证。推理接口的密钥不能隔离本机其他用户。请勿映射至公网或不受信任的共享网络。
 - 关闭浏览器不影响独立后台。关闭隧道仅断开访问。Ctrl+C 结束服务后，已下载权重与未完成的 .part 文件保留。重新启动服务后可继续下载或重新加载模型。
 - 启动输出为 `API only` 时说明该程序没有嵌入页面。使用 server 包或按下文重新构建。
 

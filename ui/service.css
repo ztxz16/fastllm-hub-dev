@@ -1,0 +1,154 @@
+.svc {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.svc-head,
+.svc-title,
+.svc-line,
+.svc-copy,
+.svc-cluster,
+.svc-code > div,
+.svc h2,
+.svc-tabs {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.svc-head,
+.svc-title,
+.svc-code > div {
+  justify-content: space-between;
+}
+.svc-panel {
+  border: 1px solid #dee8e4;
+  border-radius: 16px;
+  padding: 20px 24px;
+  background: white;
+  min-width: 0;
+}
+.svc p {
+  font-size: 13px;
+  color: #657673;
+  line-height: 1.65;
+  margin: 8px 0 0;
+}
+.svc h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.svc h2 svg,
+.svc .svc-copy,
+.svc b {
+  color: #067861;
+}
+.svc .svc-copy {
+  font-size: 13px;
+  white-space: nowrap;
+  padding: 5px 6px;
+  border-radius: 6px;
+  gap: 4px;
+}
+.svc-copy:hover {
+  background: #edf6f4;
+}
+.svc .svc-copy svg {
+  width: 15px;
+  height: 15px;
+}
+.svc-title > span,
+.svc select {
+  font-size: 12px;
+  background: #f1f4f3;
+  color: #62716e;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: none;
+}
+.svc-title > span.online {
+  background: #e0f6ef;
+  color: #076756;
+}
+.svc-line {
+  border-bottom: 1px solid #edf1f0;
+  padding: 11px 0;
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+.svc-line label {
+  width: 92px;
+  color: #62716e;
+  font-size: 13px;
+}
+.svc-line code {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.svc-title {
+  margin-bottom: 8px;
+}
+.svc-tabs {
+  margin: 16px 0;
+  flex-wrap: wrap;
+}
+.svc-tabs button {
+  font-size: 13px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  color: #637774;
+}
+.svc-tabs button[aria-pressed='true'] {
+  background: #e4f5f0;
+  color: #05725f;
+  font-weight: 600;
+}
+.svc-code {
+  background: #142d2b;
+  border-radius: 11px;
+  color: #edf9f6;
+  font-size: 13px;
+  padding: 10px 16px;
+}
+.svc-code > div {
+  color: #9ed7c7;
+  border-bottom: 1px solid #2c4544;
+  padding-bottom: 6px;
+}
+.svc-code .svc-copy {
+  color: #c6e7de;
+}
+.svc-code .svc-copy:hover {
+  background: #ffffff11;
+}
+.svc-code pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.svc-log {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1.5fr 1fr auto;
+  padding: 12px 0 4px;
+  gap: 10px;
+  color: #455452;
+  font-size: 13px;
+}
+.svc .bad {
+  color: #b04a31;
+}
+@media (max-width: 720px) {
+  .svc-panel {
+    padding: 16px;
+  }
+  .svc-head {
+    flex-wrap: wrap;
+  }
+  .svc-line label {
+    width: 100%;
+  }
+  .svc-log {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}

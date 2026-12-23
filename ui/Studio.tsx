@@ -1,8 +1,9 @@
-import { useEffect, useState, useRef, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, useRef, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
   ArrowUp,
+  Server,
   Check,
   ChevronDown,
   CircleAlert,
@@ -32,23 +33,25 @@ import {
   Monitor,
   Box,
   ListFilter,
-  FlaskConical,
+  Blocks,
   ArrowRight,
   FileDown,
   CheckCheck,
   RotateCw,
 } from 'lucide-react'
 import { call, type StudioState, type LocalModel, type Answer, type ChatMessage } from './api'
+import { modelLabel } from './metrics'
 import './studio.css'
-import { Dashboard } from './Dashboard'
+const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
+const ModelFit = lazy(async () => ({ default: (await import('./ModelFit')).ModelFit }))
+import { Agents, AgentHome, agentRoute, UpdateCenter } from './Agents'
 
-type Page = 'chat' | 'library' | 'runtime' | 'dashboard'
+const ApiService = lazy(async () => ({ default: (await import('./ApiService')).ApiService }))
+type Page = 'chat' | 'library' | 'runtime' | 'dashboard' | 'agents' | 'api'
 type Turn = ChatMessage & { model?: string; output?: Answer }
 type Conversation = { id: string; title: string; turns: Turn[]; updated: number }
 const format = (n: number) =>
-  n > 1073741824
-    ? (n / 1073741824).toFixed(2) + ' GiB'
-    : (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MiB'
+  n > 1073741824 ? (n / 1073741824).toFixed(2) + ' GiB' : (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MiB'
 const duration = (ms: number) => (ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' 秒')
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const promptIdeas = [
@@ -251,7 +254,15 @@ function ChatTurn({ turn, inflight, retry }: { turn: Turn; inflight: boolean; re
   )
 }
 export function Studio() {
-  const [page, setPage] = useState<Page>(location.hash === '#dashboard' ? 'dashboard' : 'chat')
+  const [page, setPage] = useState<Page>(
+    agentRoute() || location.hash === '#agents'
+      ? 'agents'
+      : location.hash === '#api'
+        ? 'api'
+        : location.hash === '#dashboard'
+          ? 'dashboard'
+          : 'chat',
+  )
   const [info, setInfo] = useState<StudioState>()
   const [online, setOnline] = useState(true)
   const [chosen, choose] = useState('')
@@ -265,6 +276,26 @@ export function Studio() {
   const [pending, lock] = useState(false)
   const [error, alert] = useState('')
   const [draft, write] = useState('')
+  const [route, routeTo] = useState(agentRoute)
+  useEffect(() => {
+    const sync = () => {
+      const agent = agentRoute()
+      routeTo(agent)
+      setPage(
+        agent || location.hash === '#agents'
+          ? 'agents'
+          : location.hash === '#api'
+            ? 'api'
+            : location.hash === '#dashboard'
+              ? 'dashboard'
+              : 'chat',
+      )
+      showDrawer(false)
+      setPanel(null)
+    }
+    window.addEventListener('hashchange', sync)
+    return () => window.removeEventListener('hashchange', sync)
+  }, [])
   const [conversations, store] = useState<Conversation[]>(() => read('chats', []))
   const [current, select] = useState('')
   const [busy, generate] = useState(false)
@@ -281,7 +312,12 @@ export function Studio() {
   const active = list.find((m) => m.id === engine?.id)
   const installed = list.filter((m) => m.status === 'installed')
   const download = list.find(activeDownload)
-  const model = list.find((m) => m.id === chosen) ?? active ?? installed[0] ?? list[0]
+  const model =
+    list.find((m) => m.id === chosen) ??
+    active ??
+    installed.find((m) => m.supported) ??
+    installed[0] ??
+    list[0]
   const ready = engine?.status === 'ready',
     loading = engine?.status === 'loading' || engine?.status === 'stopping'
   const canChat = online && ready && active?.id === model?.id
@@ -291,12 +327,18 @@ export function Studio() {
     (m) =>
       (filter === 'all' ||
         (filter === 'local' ? m.status === 'installed' : activeDownload(m) || m.status === 'paused')) &&
-      (m.name + ' ' + m.file + ' ' + m.quant).toLowerCase().includes(query.toLowerCase()),
+      (m.engine + ' ' + m.name + ' ' + m.file + ' ' + m.quant).toLowerCase().includes(query.toLowerCase()),
   )
   function go(p: Page) {
     setPage(p)
-    if (location.protocol.startsWith('http'))
-      history.replaceState(null, '', p === 'dashboard' ? '#dashboard' : location.pathname + location.search)
+    if (route || location.protocol.startsWith('http')) {
+      const hash = p === 'agents' ? '#agents' : p === 'dashboard' ? '#dashboard' : p === 'api' ? '#api' : ''
+      if (location.hash !== hash) {
+        if (route) history.pushState(null, '', hash || location.pathname + location.search)
+        else history.replaceState(null, '', hash || location.pathname + location.search)
+      }
+    }
+    routeTo(null)
     showDrawer(false)
     setPanel(null)
     alert('')
@@ -608,7 +650,7 @@ export function Studio() {
       </div>
       <div className="fh-note">
         {canChat
-          ? 'fastq4 推理 · 对话保存在此客户端'
+          ? model.engine + ' 推理 · 对话保存在此客户端'
           : model?.status === 'installed'
             ? '选择上方的启动模型，即可开始对话'
             : '从模型库下载一个模型，或继续未完成的下载'}
@@ -618,6 +660,9 @@ export function Studio() {
   const errorMsg =
     error ||
     (!online ? '与 FastLLM Hub 后台连接中断，正在重连…' : info?.error || (page === 'chat' && model?.error))
+  if (page === 'agents' && route && info) {
+    return <Agents key={route.id} id={route.id} threadId={route.thread} go={go} info={info} chatBusy={busy} />
+  }
   return (
     <div className={'fh ' + (drawer ? 'drawer ' : '') + (collapse ? 'collapsed' : '')}>
       {drawer && <button aria-label="关闭侧栏" className="fh-scrim" onClick={() => showDrawer(false)} />}
@@ -644,9 +689,10 @@ export function Studio() {
           {(
             [
               ['chat', '对话', MessageSquare],
+              ['agents', 'Agent', Blocks],
               ['dashboard', '仪表盘', ChartNoAxesCombined],
+              ['api', 'API 服务', Server],
               ['library', '模型库', Box],
-              ['runtime', '运行管理', Cpu],
             ] as const
           ).map(([k, title, Icon]) => (
             <button key={k} className={page === k ? 'selected' : ''} onClick={() => go(k)}>
@@ -655,7 +701,6 @@ export function Studio() {
               {k === 'library' && (
                 <span>{download ? <LoaderCircle className="fh-spin" /> : installed.length}</span>
               )}
-              {k === 'runtime' && ready && <i />}
             </button>
           ))}
         </div>
@@ -697,19 +742,7 @@ export function Studio() {
           )}
         </div>
         <div className="fh-bottom">
-          <button
-            className="fh-lab"
-            disabled={busy}
-            onClick={() => {
-              location.hash = 'lab'
-              location.reload()
-            }}
-          >
-            <FlaskConical />
-            开发者演练
-            <ExternalLink />
-          </button>
-          <button className="fh-host" onClick={() => go('runtime')}>
+          <button className="fh-host" aria-label="运行管理" title="运行管理" onClick={() => go('runtime')}>
             <span>
               <Monitor />
             </span>
@@ -720,7 +753,7 @@ export function Studio() {
                   : info?.os === 'linux'
                     ? 'Linux'
                     : (info?.os ?? 'FastLLM Hub')}{' '}
-                · {info?.runtime ? 'fastq4' : 'FastLLM Hub'}
+                · {active?.engine ?? 'FastLLM Hub'}
               </strong>
               <small>
                 {online && info ? '已连接' : online ? '连接中' : '连接中断'} · v{info?.version ?? '—'}
@@ -747,7 +780,15 @@ export function Studio() {
               modelMenu
             ) : (
               <strong>
-                {page === 'dashboard' ? '仪表盘' : page === 'library' ? '模型库' : '运行管理'}
+                {page === 'agents'
+                  ? 'Agent'
+                  : page === 'api'
+                    ? 'API 服务'
+                    : page === 'dashboard'
+                      ? '仪表盘'
+                      : page === 'library'
+                        ? '模型库'
+                        : '运行管理'}
               </strong>
             )}
             {page === 'chat' && model?.id === active?.id && status}
@@ -762,9 +803,17 @@ export function Studio() {
                 切回 {active.name}
               </button>
             ) : null}
-            <button className="fh-icon" aria-label="参数设置" onClick={() => setPanel('options')}>
-              <Settings2 />
-            </button>
+            {page === 'agents' ? (
+              <button className="fh-btn" onClick={() => go('runtime')}>
+                <Cpu />
+                {modelLabel(active) ?? '运行管理'}
+                {ready ? ' · 运行中' : ''}
+              </button>
+            ) : (
+              <button className="fh-icon" aria-label="参数设置" onClick={() => setPanel('options')}>
+                <Settings2 />
+              </button>
+            )}
           </div>
         </div>
         {errorMsg && (
@@ -815,7 +864,7 @@ export function Studio() {
                       : loading
                         ? '正在加载模型并预热，已用 ' + duration(engine?.elapsed ?? 0)
                         : !model?.supported
-                          ? '需要 Linux 上的 fastq4 服务，请查看运行管理。'
+                          ? '需要配置 ' + (model?.engine ?? '推理引擎') + '，请查看运行管理。'
                           : model?.status === 'installed'
                             ? model.name + ' 已安装，启动后即可对话。'
                             : '选择并下载模型，即可开始对话。'}
@@ -864,14 +913,22 @@ export function Studio() {
         ) : (
           <div className="fh-scroll" key={page}>
             <div className="fh-container">
-              {page === 'dashboard' ? (
-                <Dashboard info={info} go={go} />
+              {page === 'agents' ? (
+                <AgentHome />
+              ) : page === 'api' ? (
+                <Suspense fallback={<p>正在加载 API 服务…</p>}>
+                  <ApiService info={info} go={go} />
+                </Suspense>
+              ) : page === 'dashboard' ? (
+                <Suspense fallback={<p>正在加载仪表盘…</p>}>
+                  <Dashboard info={info} go={go} />
+                </Suspense>
               ) : page === 'library' ? (
                 <>
                   <div className="fh-heading">
                     <div>
                       <h1>模型库</h1>
-                      <p>由 fastq4 加载和运行，权重保存在推理节点</p>
+                      <p>使用模型对应的本地引擎，权重保存在推理节点</p>
                     </div>
                     <label className="fh-search">
                       <Search />
@@ -883,6 +940,9 @@ export function Studio() {
                       />
                     </label>
                   </div>
+                  <Suspense fallback={null}>
+                    <ModelFit info={info} />
+                  </Suspense>
                   <div className="fh-tabs">
                     {(
                       [
@@ -895,11 +955,7 @@ export function Studio() {
                         ],
                       ] as const
                     ).map(([k, t, n]) => (
-                      <button
-                        className={filter === k ? 'selected' : ''}
-                        key={k}
-                        onClick={() => restrict(k)}
-                      >
+                      <button className={filter === k ? 'selected' : ''} key={k} onClick={() => restrict(k)}>
                         {t}
                         <small>{n}</small>
                       </button>
@@ -921,6 +977,8 @@ export function Studio() {
                           </div>
                           {m.id === engine?.id ? (
                             status
+                          ) : m.local ? (
+                            <small title={m.file}>本地权重</small>
                           ) : m.status === 'installed' ? (
                             <span className="fh-local">
                               <CheckCheck />
@@ -939,6 +997,8 @@ export function Studio() {
                             </button>
                           ) : m.status === 'installed' ? (
                             <small title={m.file}>服务端已就绪</small>
+                          ) : m.local ? (
+                            <small title={m.file}>请检查节点目录</small>
                           ) : (
                             <a
                               className="fh-source"
@@ -1045,21 +1105,25 @@ export function Studio() {
                       </div>
                     )}
                   </div>
+                  <UpdateCenter info={info} />
                   <div className="fh-card fh-run">
                     <h2>
                       <HardDrive />
                       运行环境
                     </h2>
-                    <div className="fh-detail">
-                      <b>fastq4</b>
-                      <span>
-                        {info.runtime ??
-                          '未配置。请在 Linux 节点设置 FASTLLM_HUB_FASTQ4，或连接已有的推理服务。'}
-                      </span>
-                    </div>
+                    {[...new Set(info.models.map((m) => m.engine))].map((name) => (
+                      <div key={name} className="fh-detail">
+                        <b>{name}</b>
+                        <span>
+                          {info.runtimes?.[name] ??
+                            (name === 'fastq4' ? info.runtime : null) ??
+                            '请在 Linux 节点设置 FASTLLM_HUB_' + name.toUpperCase()}
+                        </span>
+                      </div>
+                    ))}
                     {installed.map((m) => (
                       <div key={m.id} className="fh-detail">
-                        <b>{m.quant}</b>
+                        <b>{modelLabel(m)}</b>
                         <span>{m.file}</span>
                       </div>
                     ))}
@@ -1067,6 +1131,16 @@ export function Studio() {
                       <b>下载目录</b>
                       <span>{info.directory}</span>
                     </div>
+                    <button
+                      className="fh-text"
+                      disabled={busy}
+                      onClick={() => {
+                        location.hash = 'lab'
+                        location.reload()
+                      }}
+                    >
+                      开发者演练 <ExternalLink />
+                    </button>
                   </div>
                 </>
               )}

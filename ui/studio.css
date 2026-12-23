@@ -89,7 +89,6 @@
 .fh .fh-choice:hover,
 .fh .fh-nav button:hover,
 .fh-thread:hover,
-.fh .fh-lab:hover,
 .fh .fh-host:hover {
   background: #eaf0ee;
   color: #193b36;
@@ -160,8 +159,6 @@
 }
 .fh-side-top button,
 .fh-nav button span,
-.fh-nav button i,
-.fh-lab svg:last-child,
 .fh-running button,
 .fh-choice > svg:last-child,
 .fh-storage button {
@@ -180,7 +177,6 @@
   border-bottom: 1px solid var(--border);
 }
 .fh-nav button,
-.fh .fh-lab,
 .fh .fh-host {
   width: 100%;
   justify-content: flex-start;
@@ -205,7 +201,6 @@
 .fh-nav button.selected span {
   background: #ffffff90;
 }
-.fh-nav button i,
 .fh-host i,
 .fh-badge i {
   width: 7px;
@@ -259,14 +254,6 @@
 }
 .fh-bottom {
   padding-top: 10px;
-}
-.fh .fh-lab {
-  font-size: 12px;
-  color: #798684;
-  margin-bottom: 10px;
-}
-.fh .fh-lab svg:last-child {
-  width: 14px;
 }
 .fh .fh-host {
   background: #fff;
@@ -1042,3 +1029,7 @@
     min-height: 35px;
   }
 }
+
+.fh-fit{display:flex;gap:12px;align-items:flex-start;border:1px solid #d3e9e3;background:#f0f9f6;border-radius:12px;padding:14px 18px;margin-top:16px;font-size:14px;color:#17574c}
+.fh-fit svg{margin-top:3px;flex:none}
+.fh-fit small{display:block;color:#52726a;line-height:1.7;font-size:13px;margin-top:4px}

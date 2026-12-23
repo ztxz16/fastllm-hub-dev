@@ -50,6 +50,7 @@ export type LocalModel = {
   error?: string
   engine: string
   supported: boolean
+  local?: boolean
 }
 export type StudioState = {
   models: LocalModel[]
@@ -57,12 +58,14 @@ export type StudioState = {
     status: 'idle' | 'loading' | 'ready' | 'stopping'
     id?: string
     context?: number
+    protocols?: string[]
     pid?: number
     device?: string
     loaded_ms?: number
     elapsed?: number
   }
   directory: string
+  runtimes?: Record<string, string>
   runtime?: string
   os: string
   version: string
@@ -83,7 +86,19 @@ export type Answer = {
   finish: string
   error?: string
 }
+export type ServiceState = {
+  enabled: boolean
+  port: number | null
+  busy: boolean
+  hint: string | null
+  rejected: number
+  endpoints: string[]
+}
 export type Sample = {
+  source: string
+  status: number
+  context: number | null
+  protocol: string
   at: number
   model: string
   prompt: number
@@ -94,8 +109,114 @@ export type Sample = {
   elapsed_ms: number
   finish: string
 }
-export type Metrics = { at: number; phase: 'prefill' | 'decode' | null; samples: Sample[]; saved: boolean }
+type Gpu = {
+  index: string
+  name: string
+  util: number | null
+  used: number | null
+  total: number | null
+  power: number | null
+  temp: number | null
+}
+export type NativeMetrics = {
+  schema: 1
+  instance: string
+  engine: string
+  model: string
+  requests: {
+    started: number
+    active: number
+    succeeded: number
+    failed: number
+    rejected: number
+    queued: number | null
+  }
+  tokens: { input: number; cached: number; output: number }
+  kv: { capacity_tokens: number | null; active_tokens: number | null; retained_tokens: number | null }
+  speculative: { method: string; proposed: number | null; accepted: number | null }
+  graph: { batch_replays: number | null; prefill_rows: number | null }
+  batch: { last_decode: number | null }
+  expert_cache: { hits: number | null; lookups: number | null }
+  last: { first_us: number | null; decode_us: number | null; output: number | null }
+}
+export type Metrics = {
+  native?: NativeMetrics | null
+  native_at?: number | null
+  at: number
+  phase: 'prefill' | 'decode' | 'running' | null
+  source: string | null
+  hardware: {
+    at: number
+    cpu: number | null
+    used: number | null
+    total: number | null
+    gpus: Gpu[]
+  } | null
+  engine: {
+    model: string
+    context: number
+    metrics_schema?: number | null
+    prefix_cache: boolean
+    kv: { capacity: number; page_size: number; allocated_mib: number; used_tokens: number | null } | null
+  } | null
+  samples: Sample[]
+  saved: boolean
+}
+export type AgentId = 'codex' | 'dsh' | 'opencode'
+export type AgentTurn = { user: string; assistant: string }
+export type AgentVersion = { version: string; installed: boolean }
+export type AgentInfo = { id: AgentId; name: string; current: string | null; versions: AgentVersion[] }
+export type TaskUsage = {
+  calls: number
+  failed: number
+  prompt: number
+  cached: number
+  tokens: number
+  elapsed_ms: number
+}
+export type AgentReport = {
+  thread?: string
+  phase?: string
+  usage?: TaskUsage | null
+  id: string
+  agent: AgentId
+  version: string
+  model: string
+  kind: 'run' | 'install'
+  title: string
+  status: 'running' | 'cancelling' | 'cancelled' | 'done' | 'failed'
+  started: number
+  elapsed: number
+  error: string | null
+  tokens: number
+}
+export type HarnessWeb = { id: string; version: string; model: string; path: string | null }
+export type AgentState = {
+  web?: HarnessWeb | null
+  surface_port?: number
+  enabled: boolean
+  agents: AgentInfo[]
+  current: AgentReport | null
+  history: AgentReport[]
+}
+type AgentChoice = { agent: AgentId; version: string }
 type Routes = {
+  'api.state': [null, ServiceState]
+  'api.configure': [{ enabled: boolean }, ServiceState]
+  'api.rotate': [null, ServiceState]
+  'api.key': [null, { key: string }]
+  'bench.run': [{ id: string }, { id: string }]
+  'agent.state': [null, AgentState]
+  'agent.web.open': [{ version: string; model: string }, HarnessWeb]
+  'agent.web.close': [{ id: string }, AgentState]
+  'agent.install': [AgentChoice, { id: string }]
+  'agent.select': [AgentChoice, AgentState]
+  'agent.run': [
+    AgentChoice & { model: string; prompt: string; history?: AgentTurn[]; thread?: string },
+    { id: string },
+  ]
+  'agent.cancel': [{ id: string }, AgentReport]
+  'agent.read': [{ id: string }, AgentReport & { text: string }]
   'metrics.recent': [null, Metrics]
   'studio.state': [null, StudioState]
   'model.download': [{ id: string }, StudioState]

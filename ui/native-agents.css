@@ -1,0 +1,182 @@
+.fh.ag-harness {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: white;
+}
+.harness-bar {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.harness-bar strong {
+  margin: 0 auto 0 8px;
+}
+.harness-bar button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 7px 9px;
+  border-radius: 8px;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.harness-bar button:hover {
+  background: #f3f4f6;
+  color: var(--text);
+}
+.harness-bar .harness-model {
+  max-width: 27vw;
+  overflow: hidden;
+  display: block;
+  text-overflow: ellipsis;
+}
+.ag-harness iframe {
+  border: 0;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  background: white;
+}
+.harness-start {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 20px;
+  text-align: center;
+}
+.harness-start h2 {
+  margin: 0;
+}
+.harness-start [role='status'] {
+  font-size: 14px;
+  color: var(--secondary);
+}
+@media (max-width: 720px) {
+  .harness-bar strong,
+  .harness-bar .harness-model {
+    display: none;
+  }
+  .harness-bar {
+    padding: 5px 2px;
+    gap: 0;
+    justify-content: space-between;
+    overflow: auto;
+  }
+  .harness-bar button {
+    padding: 7px 5px;
+    font-size: 12px;
+  }
+}
+
+/* Codex keeps project navigation on the left and a quiet, centered work area. */
+.fh.ag-app.codex {
+  --text: #20201e;
+  --secondary: #767672;
+  --border: #e9e9e6;
+  --accent: #181817;
+}
+.codex .ag-side {
+  background: #f7f7f5;
+  border-color: #eeefec;
+}
+.codex .ag-switch {
+  margin: 0 0 5px;
+  padding: 5px 10px;
+}
+.codex .ag-switch .ag-logo {
+  width: 21px;
+  height: 21px;
+  border-radius: 7px;
+}
+.codex .ag-switch .ag-logo svg {
+  width: 17px;
+  height: 17px;
+}
+.codex .ag-group-label {
+  color: #888882;
+  font-size: 12px;
+  font-weight: 500;
+}
+.codex .ag-bar {
+  border-bottom: 0;
+}
+.codex .ag-welcome {
+  margin-bottom: 23px;
+}
+.codex .ag-welcome h1 {
+  font-size: clamp(25px, 2.4vw, 32px);
+  font-weight: 550;
+  letter-spacing: -0.03em;
+  margin: 0 0 4px;
+}
+.codex .ag-welcome button {
+  font-size: 16px;
+  color: #757571;
+}
+.codex .ag-intro .ag-compose-wrap,
+.codex .ag-intro .ag-suggestions {
+  width: min(calc(100% - 40px), 700px);
+}
+.codex .ag-composer {
+  border-radius: 20px;
+  border-color: #dededb;
+  box-shadow:
+    0 3px 14px #2222140b,
+    0 1px 3px #22221406;
+}
+.codex .ag-composer:focus-within {
+  border-color: #bcbcb7;
+  box-shadow: 0 4px 18px #2222140f;
+}
+.codex .ag-suggestions {
+  display: grid;
+  gap: 1px;
+  padding: 0;
+  margin: 20px 0 0;
+}
+.codex .ag-suggestions button {
+  border: 0;
+  border-radius: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 12px;
+  padding: 11px 14px;
+  font-size: 14px;
+  color: #585853;
+}
+.codex .ag-suggestions .suggestion-arrow {
+  margin-left: auto;
+  transform: rotate(45deg);
+  opacity: 0;
+}
+.codex .ag-suggestions button:is(:focus-visible, :hover) .suggestion-arrow {
+  opacity: 1;
+}
+.codex .ag-by :is(.ag-logo, strong) {
+  display: none;
+}
+.codex .ag-by:not(.working) small {
+  color: #868680;
+}
+.codex .ag-by.working small {
+  color: #50504c;
+}
+@media (max-width: 540px) {
+  .codex .ag-intro .ag-compose-wrap,
+  .codex .ag-intro .ag-suggestions {
+    width: calc(100% - 24px);
+  }
+  .codex .ag-suggestions {
+    margin-top: 10px;
+  }
+  .codex .ag-suggestions button {
+    padding: 9px;
+  }
+}

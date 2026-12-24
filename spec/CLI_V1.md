@@ -92,11 +92,3 @@ fastq4 /models/qwen4 --hub --kv fp16 --dry-run
 ```
 
 四个引擎接入统一 CLI 后均提供 `--hub-help` 和 `--describe-json`。出现 `--concurrency`、`--dry-run` 或带单位的上下文等统一写法时进入规划模式。仅使用重名参数（如纯数字的 `--context 4096`）时请在模型后加 `--hub`。旧版原生选项保持原入口，统一模式只接受统一选项。独立模式的 `--dry-run` 返回 JSON，请检查 plans 是否为空。启动时运行引擎原生 HTTP 服务，默认端口 8000，不提供 Hub 的密钥网关、工作台或节点预设。
-
-## 开发验证
-
-在已配置权重、引擎程序和可见 GPU 的空闲 Linux 节点执行。测试自行创建临时目录和端口，启动 Qwen4 NVFP4 并校验 CLI 与各已配置引擎的一致性。可指定额外模型实测切换。
-
-```sh
-FASTLLM_HUB_SERVER=./target/release/fastllm-hub node tests/cli.mjs qwen4-fp8 nano muse
-```

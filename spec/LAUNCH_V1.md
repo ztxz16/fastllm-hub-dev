@@ -44,7 +44,7 @@ K 为 1024 tokens。自动项按模型支持和资源余量调整。API 优先�
 | nemo_nano | fastnano | 原生 KV、MTP，PP 不启用 MTP，threads 传给加载线程 |
 | deepseek_v41 | fastdsv41 | DSpark、Engram 映射或主存、分组专家缓存，当前构建要求 SM120 |
 
-每个引擎独立维护 launch_policy.h，内置 [launch_v1.h](launch_v1.h) 和 [launch_cli.h](launch_cli.h) 的副本。更新时同步两个头文件并运行 [CLI 集成测试](CLI_V1.md#开发验证)。标准输出为 JSON，诊断写到标准错误。检查模型时读取配置、分片索引和有大小上限的 safetensors 头部，无需加载权重或进行 CUDA 预热。
+每个引擎独立维护 launch_policy.h，内置 [launch_v1.h](launch_v1.h) 和 [launch_cli.h](launch_cli.h) 的副本。两个头文件需与 [CLI 规范](CLI_V1.md) 保持一致。标准输出为 JSON，诊断写到标准错误。检查模型时读取配置、分片索引和有大小上限的 safetensors 头部，无需加载权重或进行 CUDA 预热。
 
 ```sh
 fastq4 --describe-json
@@ -56,12 +56,3 @@ printf '%s\n' '{"schema":1,"sm":120,"cards":1,"gpu_mib":32768,"host_mib":65536,"
 通过 --plan-json 和 --config 传入的请求只接收一行 JSON。FastLLM Hub 管理 schema、sm、cards、budget_locked、实际预算和物理 GPU 到 CUDA UUID 的映射。可执行文件、权重目录、端口和附加参数不接受客户端输入。Qwen4 的 DFlash2 读取 FASTLLM_HUB_FASTQ4_DFLASH_DIR，Muse 单独读取 FASTLLM_HUB_FASTMUSE_DFLASH_DIR。两个引擎各自读取专属目录。节点需要可用的 nvidia-smi。当前不支持 MIG 设备掩码。
 
 引擎的 `--describe-json` 可提供可选对象 `limits`。其中 concurrency、chunk、threads、draft_tokens 为整数上限，resident、experts、threshold 为是否开放对应选项的布尔值。parallel 为空数组表示仅支持单卡。界面据此显示可用项，显式参数仍由启动规划器验证。
-
-## 验证
-
-在专用的空闲测试节点上执行。第一次只预览已安装模型，第二次按指定顺序加载并发送流式请求。测试要求节点 API 初始关闭。
-
-```sh
-node tests/launch-v1.mjs http://127.0.0.1:17861
-node tests/launch-v1.mjs http://127.0.0.1:17861 fastq4 fastq4-fp8 fastnano fastmuse
-```

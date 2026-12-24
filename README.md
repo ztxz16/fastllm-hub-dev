@@ -92,19 +92,15 @@ fastllm-hub plan examples/catalog.json examples/device.json fastq4 fastnano
 
 仅构建 CLI 和本机 API 时，在根目录运行 `cargo build --locked --release`。不需要前端、桌面库或 Node.js，此构建不包含浏览器页面。
 
-完整构建及验证按顺序运行
+构建带 Web 界面的服务端和桌面应用
 
 ```sh
 npm ci --ignore-scripts
-npm test
 npm run build
-cargo fmt --all --check
-cargo test --locked --workspace --features web
-cargo clippy --locked --workspace --features web --all-targets -- -D warnings
 cargo build --locked --release --workspace --features web
 ```
 
-产物位于 `target/release/`。Windows 发布时将 `fastllm-hub-desktop.exe` 命名为 `FastLLM Hub.exe`，命令行程序保留 `fastllm-hub.exe`。在有桌面会话的环境运行 `fastllm-hub-desktop --smoke-test`，隐藏窗口成功读取模型清单后返回 0，读取失败返回 1，20 秒超时返回 2。加 `--connect` 可检查已启动的独立后台。前端热更新使用 `cargo run --locked -- serve` 和另一个终端的 `npm run dev`，访问 http://127.0.0.1:5173/ 。`npm run desktop` 构建静态页面并启动调试版桌面。
+产物位于 `target/release/`。Windows 发布时将 `fastllm-hub-desktop.exe` 命名为 `FastLLM Hub.exe`，命令行程序保留 `fastllm-hub.exe`。前端热更新使用 `cargo run --locked -- serve` 和另一个终端的 `npm run dev`，访问 http://127.0.0.1:5173/ 。`npm run desktop` 构建静态页面并启动调试版桌面。
 
 ## 代码入口
 
@@ -122,4 +118,4 @@ cargo build --locked --release --workspace --features web
 | ui/api.ts、ui/main.tsx | 类型化请求、目标设备演练、审批和事件视图 |
 | tests/、examples/、spec/ | 回归测试、样例、可机读协议与接入说明 |
 
-Linux 节点实测覆盖 NVFP4 和 FP8 的加载、回复及仪表盘。Windows 已验证浏览器与桌面连接。macOS 尚未实测。
+macOS 的端到端支持尚未确认。

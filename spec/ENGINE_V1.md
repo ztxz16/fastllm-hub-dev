@@ -54,19 +54,6 @@ FastLLM Hub 为单个进程分配回环地址上的端口，启动后依次检�
 
 所有累加量以服务启动为起点。比率分母为 0、任一项为 null 或计数跨实例时不显示百分比。FastLLM Hub 在 `metrics.recent` 与鉴权后的 `/v1/metrics` 返回 `native` 和节点采样时间 `native_at`（Unix 毫秒）。后台按需采样，间隔至少 750 ms。单次请求上限 2 秒、64 KiB，缺失、超龄 5 秒、实例不符或校验失败返回 null。网关历史按流片段计时，不能与引擎累计值相加。
 
-## 引擎维护与验收
+## 引擎接入
 
-[首轮实机验收记录](ENGINE_V1_VALIDATION.md)列出托管配置、分模型结果和未覆盖项。
-
-[参考实现](fastllm_hub_v1.h) 是独立 C++17 头文件，使用定长缓冲。四个项目各自保留一份副本，编译不依赖 FastLLM Hub 仓库。适配器负责从引擎安全读取状态。变更时对照 Schema、运行生产者测试并逐个启动独立服务。先在 FastLLM Hub 根目录运行 `npm ci` 安装测试依赖。原生与托管测试会实际发起生成，须使用空闲测试实例。托管测试会临时开启测试节点 API 并在退出时关闭，不能对用户正在使用的节点运行。
-
-```sh
-CXX=g++ node --test tests/native-v1.test.mjs
-node tests/engine-v1.mjs http://127.0.0.1:18224 fastq4
-node tests/engine-v1.mjs http://127.0.0.1:18225 fastnano
-node tests/engine-v1.mjs http://127.0.0.1:18226 fastdsv41
-node tests/engine-v1.mjs http://127.0.0.1:18227 fastmuse
-node tests/managed-v1.mjs http://127.0.0.1:17863 fastq4 fastnano fastdsv41 fastmuse
-```
-
-原生测试使用至少 2048 上下文。验证健康、模型、身份、非法惩罚、JSON、SSE、推理期间取样、满载时的忙拒绝、累计用量差分和流中断后的槽位释放。原生脚本最多并发两路，因此仅在一至两个槽位的实例上测试满载拒绝。托管测试验证启动、切换、协议过滤、工作台和 API 生成、快照与停止。Linux 测试机设置 `FASTLLM_HUB_TEST_NATIVE=1` 可在每轮托管测试后对同一进程追加原生测试。
+[参考实现](fastllm_hub_v1.h) 是使用定长缓冲区的独立 C++17 头文件。四个引擎各自保留副本，编译时无需 FastLLM Hub 源码。各适配器负责安全读取引擎状态，并按协议输出指标。

@@ -5,9 +5,12 @@ mod bridge;
 mod engine;
 pub mod gateway;
 mod hardware;
+pub mod launch;
 mod metrics;
 mod models;
 mod native;
+mod planner;
+mod presets;
 pub mod surface;
 use crate::{
     catalog::{token, Result},
@@ -117,10 +120,15 @@ struct Id {
 #[serde(deny_unknown_fields)]
 struct Start {
     id: String,
-    context: u32,
+    context: Option<u32>,
+    plan_id: Option<String>,
+    candidate: Option<usize>,
 }
 
-const METHODS: [&str; 14] = [
+const METHODS: [&str; 19] = [
+    "preset.list",
+    "preset.save",
+    "preset.delete",
     "studio.state",
     "metrics.recent",
     "api.state",
@@ -130,6 +138,8 @@ const METHODS: [&str; 14] = [
     "bench.run",
     "model.download",
     "model.pause",
+    "engine.plan",
+    "engine.plan.read",
     "engine.start",
     "engine.stop",
     "chat.send",
@@ -139,6 +149,7 @@ const METHODS: [&str; 14] = [
 pub struct Studio {
     demo: Service,
     hardware: hardware::Probe,
+    planner: planner::Planner,
     gateway: gateway::Gateway,
     agents: agents::Agents,
     home: PathBuf,
@@ -157,7 +168,7 @@ impl Studio {
     pub fn new() -> Result<Self> {
         let home = models::data_home()?;
         let dir = home.join("models");
-        let programs = ["fastq4", "fastnano", "fastdsv41"]
+        let programs = ["fastq4", "fastnano", "fastdsv41", "fastmuse"]
             .into_iter()
             .filter_map(|k| models::program(&home, k).map(|p| (k, p)))
             .collect();
@@ -166,6 +177,7 @@ impl Studio {
         Ok(Self {
             demo: Service::fixture()?,
             hardware: Default::default(),
+            planner: Default::default(),
             agents: agents::Agents::new(gateway.slot.clone())?,
             gateway,
             home,
@@ -180,6 +192,19 @@ impl Studio {
             engine_error: None,
             chat: None,
         })
+    }
+    /// A directory can only be mounted by a local program that owns the Studio.
+    /// Never accept a client-provided filesystem path through the RPC endpoint.
+    pub fn mount(&mut self, dir: &std::path::Path) -> Result<String> {
+        let model = Model::from_directory(dir)?;
+        let id = model.id.clone();
+        if self.engine.is_some() || self.loading.is_some() || self.download.is_some() {
+            return Err("节点忙".into());
+        }
+        self.models.retain(|m| m.id != id);
+        self.models.push(model);
+        self.planner.invalidate();
+        Ok(id)
     }
     pub fn has_agents(&self) -> bool {
         self.agents.enabled()
@@ -210,13 +235,23 @@ impl Studio {
             let t = self.loading.take().unwrap();
             let cancelled = t.cancelled();
             match t.finish() {
-                Ok(engine) if !cancelled => self.engine = Some(engine),
+                Ok(engine) if !cancelled => {
+                    let capacity = engine
+                        .caps
+                        .as_ref()
+                        .map_or(1, |c| c.max_concurrent_requests.min(128));
+                    self.gateway.slot = gateway::Slot::new(capacity);
+                    self.agents.slot = self.gateway.slot.clone();
+                    self.engine = Some(engine)
+                }
                 Err(e) if !cancelled => self.engine_error = Some(e),
                 _ => {}
             }
         }
         if let Some(eng) = self.engine.as_mut() {
             if !matches!(eng.child.0.try_wait(), Ok(None)) {
+                self.planner.invalidate();
+                self.gateway.slot.close(true).unwrap();
                 self.agents.close_web();
                 self.engine = None;
                 self.engine_error = Some("引擎进程已退出，请重新启动。".into());
@@ -262,11 +297,17 @@ impl Studio {
                 "id":m.id, "name":m.name, "file":file.display().to_string(),
                 "repo":m.repo, "size":m.size(), "quant":m.quant, "intro":m.intro,
                 "status":status, "bytes":if installed {m.size()} else {offset}, "speed":speed,
-                "error":error, "engine":m.kind(), "supported":self.programs.contains_key(m.kind()), "local":m.local()
+                "error":error, "engine":m.kind(), "family":m.family, "supported":self.programs.contains_key(m.kind()), "local":m.local()
             }));
         }
         let running = if let Some(e) = &self.engine {
-            json!({"id":e.launch.id,"status":"ready","protocols":self.protocols(),"context":e.launch.context,"pid":e.child.0.id(),"device":e.device,"loaded_ms":e.loaded_ms})
+            json!({
+                "id":e.launch.id,"status":"ready","protocols":self.protocols(),
+                "context":e.launch.context,"plan":e.launch.plan.as_ref().map(|p|&p.plan),
+                "options":e.launch.plan.as_ref().map(|p|&p.options),
+                "concurrency":self.gateway.slot.capacity(),"prefix_cache":e.caps.as_ref().map(|c|c.prefix_cache),
+                "pid":e.child.0.id(),"device":e.device,"loaded_ms":e.loaded_ms
+            })
         } else if let Some(t) = &self.loading {
             json!({"id":t.id,"status":if t.cancelled(){"stopping"}else{"loading"},"elapsed":t.started.elapsed().as_millis()})
         } else {
@@ -307,40 +348,76 @@ impl Studio {
         });
         Ok(())
     }
-    fn start_engine(&mut self, s: Start) -> Result<()> {
-        if self.engine.is_some() || self.loading.is_some() {
-            return Err("请先停止正在运行的模型".into());
-        }
-        if ![2048, 4096, 8192, 16384].contains(&s.context) {
-            return Err("上下文长度无效".into());
+    fn resolve(&self, id: &str) -> Result<(Model, PathBuf, PathBuf)> {
+        if self.loading.is_some() {
+            return Err("请等待当前启动完成".into());
         }
         let model = self
             .models
             .iter()
-            .find(|m| m.id == s.id)
+            .find(|m| m.id == id)
             .ok_or("未找到模型")?;
         let path = model.path(&self.dir);
         if !model.installed(&path) {
             return Err("模型不完整，请检查分片或完成下载".into());
         }
         let kind = model.kind();
-        let program = self
-            .programs
-            .get(kind)
-            .cloned()
-            .ok_or_else(|| format!("请在推理节点设置 FASTLLM_HUB_{}", kind.to_ascii_uppercase()))?;
+        let program =
+            self.programs.get(kind).cloned().ok_or_else(|| {
+                format!("请在推理节点设置 FASTLLM_HUB_{}", kind.to_ascii_uppercase())
+            })?;
+        Ok((model.clone(), program, path))
+    }
+    fn pid(&self) -> Option<u32> {
+        self.engine.as_ref().map(|e| e.child.0.id())
+    }
+    fn stop_idle(&mut self) -> Result<()> {
+        self.gateway.slot.close(false)?;
+        self.planner.invalidate();
+        self.agents.close_web();
+        self.engine = None;
+        Ok(())
+    }
+    fn start_engine(&mut self, s: Start) -> Result<()> {
+        let (model, program, path) = self.resolve(&s.id)?;
         fs::create_dir_all(&self.home).map_err(err)?;
+        let (context, plan) = match (s.context, s.plan_id, s.candidate) {
+            (Some(context @ (2048 | 4096 | 8192 | 16384)), None, None) => {
+                if self.engine.is_some() {
+                    return Err("请先停止正在运行的模型".into());
+                }
+                (context, None)
+            }
+            (None, Some(key), Some(index @ 0..=2)) => {
+                if self.gateway.busy() {
+                    return Err("模型仍有运行中的请求，请稍后再试".into());
+                }
+                let selected =
+                    self.planner
+                        .select(&key, index, &model, self.pid(), &program, &path)?;
+                let context =
+                    serde_json::from_value(selected.plan["context"].clone()).map_err(err)?;
+                if self.engine.is_some() {
+                    self.stop_idle()?;
+                }
+                (context, Some(selected))
+            }
+            _ => return Err("启动方案或上下文长度无效".into()),
+        };
+        let kind = model.kind();
         let launch = Launch {
             kind,
             id: s.id.clone(),
             program,
             path,
-            context: s.context,
+            context,
+            plan,
             log: self.home.join(format!("engine-{}.log", std::process::id())),
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let c = cancel.clone();
         self.engine_error = None;
+        self.planner.invalidate();
         self.loading = Some(Task {
             id: s.id,
             cancel,
@@ -385,6 +462,9 @@ impl Studio {
     }
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         self.tick();
+        if method.starts_with("preset.") {
+            return presets::manage(&self.home, &self.models, method, params);
+        }
         if method.starts_with("api.") {
             let protocols = self.protocols();
             return self.gateway.manage(method, params, protocols);
@@ -406,24 +486,22 @@ impl Studio {
                     .ok_or("该下载已结束")?
                     .stop()
             }
+            "engine.plan" => {
+                if let Some(opts) = params.get("options") {
+                    launch::validate(opts)?;
+                }
+                let intent: planner::Intent = parse(params)?;
+                let (model, program, path) = self.resolve(&intent.id)?;
+                return self.planner.begin(intent, model, program, path, self.pid());
+            }
+            "engine.plan.read" => return self.planner.read(&parse::<Id>(params)?.id),
             "engine.start" => self.start_engine(parse(params)?)?,
             "engine.stop" => {
                 let id = parse::<Id>(params)?.id;
                 if let Some(t) = self.loading.as_ref().filter(|t| t.id == id) {
                     t.stop()
                 } else if self.engine.as_ref().is_some_and(|e| e.launch.id == id) {
-                    // Stop may interrupt our own chat, but must not race a new
-                    // request from the independently supervised Harness.
-                    let _permit = if let Some(chat) =
-                        self.chat.as_ref().filter(|c| !c.data.lock().unwrap().done)
-                    {
-                        chat.stop();
-                        None
-                    } else {
-                        Some(self.gateway.slot.acquire().ok_or("模型忙，请先停止生成")?)
-                    };
-                    self.agents.close_web();
-                    self.engine = None;
+                    self.stop_idle()?;
                 } else {
                     return Err("引擎状态已改变".into());
                 }

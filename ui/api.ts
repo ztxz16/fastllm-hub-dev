@@ -52,12 +52,94 @@ export type LocalModel = {
   supported: boolean
   local?: boolean
 }
+export type LaunchOptions = {
+  engine?: 'auto' | 'fastq4' | 'fastnano' | 'fastdsv41' | 'fastmuse'
+  devices?: number[]
+  gpu_mib?: number
+  host_mib?: number
+  profile?: 'auto' | 'chat' | 'agent' | 'api' | 'long'
+  context?: number
+  concurrency?: number
+  speculative?: 'auto' | 'off' | 'mtp' | 'dflash2' | 'dspark'
+  threshold?: 'auto' | '0' | '0.1' | '0.2' | '0.3' | '0.5'
+  draft_tokens?: number
+  prefix_cache?: 'auto' | 'on' | 'off'
+  offload?: 'auto' | 'allow' | 'deny'
+  memory?: 'auto' | 'strict' | 'pooled'
+  kv?: 'auto' | 'fp16' | 'bf16' | 'fp8' | 'fp4'
+  precision?: 'auto' | 'w4a4' | 'w4a8' | 'fp8'
+  parallel?: 'auto' | 'tp' | 'pp'
+  engram?: 'auto' | 'mmap' | 'cpu'
+  chunk?: number
+  threads?: number
+  resident?: number
+}
+export type LaunchPreset = { id: string; name: string; options: LaunchOptions }
+type PresetResult = { presets: LaunchPreset[] }
+export type PlanChoice = { plan_id: string; candidate: number }
+export type LaunchPlan = {
+  context: number
+  concurrency: number
+  prefix_cache: boolean
+  speculative: string
+  draft_tokens: number
+  threshold: string
+  mode: 'gpu' | 'hybrid'
+  memory: string
+  kv: string
+  precision: string
+  parallel: string
+  chunk: number
+  resident: number
+  estimate_mib: Record<
+    'fixed' | 'expert_cache' | 'kv' | 'workspace' | 'graphs' | 'draft' | 'steady' | 'peak' | 'host',
+    number
+  >
+}
+export type LaunchPreview = {
+  status: 'ready'
+  plan_id: string
+  engine: string
+  max_context: number
+  draft_limit: number
+  description: {
+    kv: string[]
+    parallel: string[]
+    memory: string[]
+    precision: string[]
+    speculative: string[]
+    engram?: string[]
+    limits?: {
+      concurrency?: number
+      threads?: number
+      chunk?: number
+      draft_tokens?: number
+      resident?: boolean
+      experts?: boolean
+      threshold?: boolean
+    }
+    sm: number
+    protocols: string[]
+  }
+  hardware: { id: number; name: string; free: number; total: number; reclaim: number; sm: number }[]
+  devices: number[]
+  gpu_mib: number
+  host_mib: number
+  gpu_short_mib: number
+  host_short_mib: number
+  plans: LaunchPlan[]
+  commands: string[]
+}
 export type StudioState = {
   models: LocalModel[]
   engine: {
     status: 'idle' | 'loading' | 'ready' | 'stopping'
     id?: string
     context?: number
+    concurrency?: number
+    prefix_cache?: boolean
+    plan?: LaunchPlan
+    options?: LaunchOptions
     protocols?: string[]
     pid?: number
     device?: string
@@ -90,6 +172,8 @@ export type ServiceState = {
   enabled: boolean
   port: number | null
   busy: boolean
+  active: number
+  capacity: number
   hint: string | null
   rejected: number
   endpoints: string[]
@@ -231,7 +315,12 @@ type Routes = {
   'studio.state': [null, StudioState]
   'model.download': [{ id: string }, StudioState]
   'model.pause': [{ id: string }, StudioState]
-  'engine.start': [{ id: string; context: number }, StudioState]
+  'preset.list': [{ id?: string }, PresetResult]
+  'preset.save': [LaunchPreset & { replace?: boolean }, PresetResult]
+  'preset.delete': [{ id: string; name: string }, PresetResult]
+  'engine.plan': [{ id: string; options?: LaunchOptions }, { plan_id: string }]
+  'engine.plan.read': [{ id: string }, LaunchPreview | { status: 'planning' }]
+  'engine.start': [{ id: string; context: number } | ({ id: string } & PlanChoice), StudioState]
   'engine.stop': [{ id: string }, StudioState]
   'chat.send': [
     { id: string; messages: ChatMessage[]; temperature: number; max_tokens: number },

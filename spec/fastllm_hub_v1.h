@@ -7,7 +7,11 @@
 #include <cstring>
 #include <mutex>
 #include <string_view>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace fhv1 {
 using View = std::string_view;
@@ -53,7 +57,11 @@ class Meter {
     Totals counts;
 public:
     // Construct after any fork and warmup.
+#ifdef _WIN32
+    const I pid = ::_getpid();
+#else
     const I pid = ::getpid();
+#endif
     const I born = Timing::us(std::chrono::system_clock::now().time_since_epoch());
     Totals read() {
         std::lock_guard<std::mutex> g(lock);

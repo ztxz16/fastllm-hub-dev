@@ -17,6 +17,19 @@ fn ids(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn muse_shares_the_cuda_runtime_and_requires_sm120() {
+    let catalog = catalog();
+    let mut device = device();
+    let muse = catalog.package("fastmuse").unwrap();
+    assert_eq!(muse.requires, ids(&["gpu-runtime-13-5"]));
+    assert_eq!(
+        catalog.plan(&device, &ids(&["fastmuse"])).unwrap().bytes,
+        muse.files[0].full.bytes
+    );
+    device.target.sm = 89;
+    assert!(catalog.plan(&device, &ids(&["fastmuse"])).is_err());
+}
+#[test]
 fn independent_release_does_not_change_siblings() {
     let base = catalog();
     let compose = |pkg| Catalog::compose(Some(base.clone()), "fixture", base.expires, vec![pkg]);

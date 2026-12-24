@@ -29,10 +29,18 @@ fn model_inventory_pins_files_and_download_sources() {
             assert!(digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()));
             size += f["size"].as_u64().unwrap();
         }
-        assert!(names.contains("tiktoken.model") && names.contains("config.json"));
+        assert!(names.contains("config.json") && names.contains("model.safetensors.index.json"));
+        let (engine, tokenizer) = match m["family"].as_str().unwrap() {
+            "qwen4" => ("fastq4", "tiktoken.model"),
+            "muse_glimmer" => ("fastmuse", "tokenizer.json"),
+            other => panic!("missing catalog expectations for {other}"),
+        };
+        assert!(names.contains(tokenizer));
         let item = list.iter().find(|i| i["id"] == m["id"]).unwrap();
-        assert_eq!(item["size"], size);
-        assert_eq!(item["engine"], "fastq4");
+        if item["local"] != true {
+            assert_eq!(item["size"], size);
+        }
+        assert_eq!(item["engine"], engine);
     }
 }
 

@@ -2,19 +2,32 @@
 
 Local AI & Agent Workspace
 
-FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无桌面服务器的浏览器端。Rust 管理下载、文件校验、推理进程和流式输出。引擎独立运行。三个引擎按 [Engine API v1 与 Metrics v1](spec/ENGINE_V1.md) 独立构建与发布。
+FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无桌面服务器的浏览器端。Rust 管理下载、文件校验、推理进程和流式输出。引擎独立运行。四个引擎按 [Engine API v1 与 Metrics v1](spec/ENGINE_V1.md) 独立构建与发布。
 
 ## 开始使用
 
-Linux 节点可用 fastq4 加载 Qwen4-35B-A3B 的 NVFP4 和 FP8 版本，也可挂载 fastnano 与 fastdsv41 的本地 Safetensors 权重。
+Linux 节点可用 fastq4 加载 Qwen4-35B-A3B 的 NVFP4 和 FP8 版本，用 [fastmuse](spec/FASTMUSE.md) 加载 Muse Glimmer 30B FP8 Block，也可挂载 fastnano 与 fastdsv41 的本地 Safetensors 权重。
 
-1. 按[无桌面部署](spec/HEADLESS.md)启动服务并转发端口。浏览器或 Windows 桌面均能连接推理节点。使用 WebView2 的桌面端可执行 `fastllm-hub-desktop.exe --connect 17862`。不传端口时 `--connect` 默认访问 17861。
-2. 在「模型库」选择已安装模型或发起下载。点击「启动模型」，完成预热后进入对话。可调整温度、系统提示词和输出上限。上下文设置在下次启动时生效。
+1. 按[无桌面部署](spec/HEADLESS.md)启动服务并转发端口。浏览器或 Windows 桌面均能连接推理节点。使用 WebView2 的桌面端可执行 `& '.\FastLLM Hub.exe' --connect 17862`。不传端口时 `--connect` 默认访问 17861。
+2. 在「模型库」选择已安装模型或发起下载。点击「启动模型」，在[启动配置](spec/LAUNCH_V1.md)预览设备、上下文、并发和显存估算，确认后等待预热。温度、系统提示词和输出上限按请求调整。
 3. 进入「仪表盘」查看每轮吞吐、首字时间、输入输出及缓存命中。可按量化版本、15 分钟、1 小时、24 小时筛选。浏览器可直接打开 [默认服务的仪表盘](http://127.0.0.1:17861/#dashboard)。
 4. 在 [Agent 工作台](http://127.0.0.1:17861/#agents) 打开 [Codex](http://127.0.0.1:17861/#agents/codex)、[DeepSeek Harness](http://127.0.0.1:17861/#agents/dsh) 或 [OpenCode](http://127.0.0.1:17861/#agents/opencode)。在工作台或各自侧栏可安装、切换或切回已保留的版本。首次使用见[节点配置](spec/HEADLESS.md#启用-agent)。
-5. 点击侧栏底部的节点进入「运行管理」，核对启动时间、进程、设备和权重目录。每个后台同时支持一个推理进程和一个模型下载任务。Agent 与对话共用模型，轮流生成。切换模型需要确认。
+5. 点击侧栏底部的节点进入「运行管理」，核对启动时间、进程、设备和权重目录。每个后台同时支持一个推理进程和一个模型下载任务。Agent、对话和 API 共享引擎报告的并发容量。调整运行配置需要重启模型，切换前会检查在途请求。
 
 已建立本地隧道到 17862 时，可以运行 `fastllm-hub.exe serve 17861 --connect 17862`，在 17861 使用本地页面并让推理节点处理全部工作台请求。两个入口共享运行状态和仪表盘。对话记录保留在各自的客户端和浏览器来源中，最多携带最近 40 条非空历史消息。
+
+## 统一命令行
+
+[FastLLM Hub CLI v1](spec/CLI_V1.md) 支持模型别名、本机目录、节点预设和预览。图形界面可直接复制选中方案的启动命令。四个独立引擎也可使用相同的启动参数。
+
+```sh
+fastllm-hub list
+fastllm-hub run muse --context 16K --concurrency 2 --dry-run
+fastllm-hub run qwen4 --profile agent --context 64K --concurrency 2 --dry-run
+fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
+```
+
+另开终端运行 `fastllm-hub ps --connect 8000`、`fastllm-hub bench --connect 8000` 或 `fastllm-hub stop --connect 8000`。
 
 ## Agent 子页面
 
@@ -38,13 +51,16 @@ Linux 节点可用 fastq4 加载 Qwen4-35B-A3B 的 NVFP4 和 FP8 版本，也可
 | FASTLLM_HUB_FASTQ4 | fastq4 可执行文件绝对路径。默认查找数据目录或程序旁的 `engines/fastq4/fastq4` |
 | FASTLLM_HUB_QWEN4_DIR | 已有 NVFP4 权重目录的绝对路径 |
 | FASTLLM_HUB_QWEN4_FP8_DIR | 已有 FP8 权重目录的绝对路径 |
+| FASTLLM_HUB_FASTQ4_DFLASH_DIR | Qwen4 专用 DFlash2 草稿目录 |
+| FASTLLM_HUB_FASTMUSE / FASTLLM_HUB_FASTMUSE_DIR | fastmuse 程序与可选的 Muse Glimmer 30B FP8 Block 本地权重目录的绝对路径。省略权重目录时可用 `fastllm-hub pull muse` |
+| FASTLLM_HUB_FASTMUSE_DFLASH_DIR | 可选的 Muse DFlash2 草稿目录。未设置时 Muse 使用普通解码 |
 | FASTLLM_HUB_FASTNANO / FASTLLM_HUB_FASTNANO_DIR | fastnano 程序与 NemoChonk Nano 95B A7B Preview 原始四分片权重目录的绝对路径 |
 | FASTLLM_HUB_FASTDSV41 / FASTLLM_HUB_FASTDSV41_DIR | fastdsv41 程序与 DeepSeek V4.1 Flash HF 权重目录的绝对路径 |
 | FASTLLM_HUB_AGENT_HOME | 可选的 Linux x86_64 节点专用目录，存放 Node.js、缓存、临时任务、各 Agent 版本、Harness 工作区与 Codex 线程 |
 
 fastnano、fastdsv41 在设置各自目录后显示。程序也可放入数据目录或平台程序旁的 `engines/<引擎名>/<引擎名>`。两者只读挂载，由管理员提供权重。启动时读取索引，检查所需文件存在且非空，加载前复核文件大小，不做下载或完整哈希校验。
 
-Qwen4 可直接挂载匹配的模型目录。启动前核对[内置清单](src/studio/models.json)中每个文件的名称和大小。新下载使用系统 curl 从清单指定的 Hugging Face 仓库拉取分片，支持断点续传，每个分片通过 SHA-256 校验后整套目录才会被启用。下载路径为数据根目录下的 models。当前清单依据已验证的两套本地权重生成。远端仓库若受限或发生文件变更，下载可能失败。可在「运行管理」检查模型来源。发布包不包含引擎或权重。Windows 完整推理需连接 Linux 节点。
+Qwen4 可直接挂载匹配的模型目录。启动前核对[内置清单](src/studio/models.json)中每个文件的名称和大小。新下载使用系统 curl 从清单指定的 Hugging Face 仓库拉取分片，支持断点续传，每个分片通过 SHA-256 校验后整套目录才会被启用。下载路径为数据根目录下的 models。当前下载清单包含两套 Qwen4 与一套 Muse 权重。远端仓库若受限或发生文件变更，下载可能失败。可在「运行管理」检查模型来源。发布包不包含引擎或权重。Windows 完整推理需连接 Linux 节点。
 
 ## API 服务
 
@@ -88,7 +104,7 @@ cargo clippy --locked --workspace --features web --all-targets -- -D warnings
 cargo build --locked --release --workspace --features web
 ```
 
-产物位于 `target/release/`。在有桌面会话的环境运行 `fastllm-hub-desktop --smoke-test`，隐藏窗口成功读取模型清单后返回 0，读取失败返回 1，20 秒超时返回 2。加 `--connect` 可检查已启动的独立后台。前端热更新使用 `cargo run --locked -- serve` 和另一个终端的 `npm run dev`，访问 http://127.0.0.1:5173/ 。`npm run desktop` 构建静态页面并启动调试版桌面。
+产物位于 `target/release/`。Windows 发布时将 `fastllm-hub-desktop.exe` 命名为 `FastLLM Hub.exe`，命令行程序保留 `fastllm-hub.exe`。在有桌面会话的环境运行 `fastllm-hub-desktop --smoke-test`，隐藏窗口成功读取模型清单后返回 0，读取失败返回 1，20 秒超时返回 2。加 `--connect` 可检查已启动的独立后台。前端热更新使用 `cargo run --locked -- serve` 和另一个终端的 `npm run dev`，访问 http://127.0.0.1:5173/ 。`npm run desktop` 构建静态页面并启动调试版桌面。
 
 ## 代码入口
 
@@ -98,6 +114,7 @@ cargo build --locked --release --workspace --features web
 | src/release.rs、src/cli.rs | 本地打包、差分恢复、签名和临时目录发布 |
 | src/studio/、ui/Studio.tsx | 模型下载与校验、进程管理、对话和运行界面 |
 | src/studio/agents.rs、src/studio/harness.rs、src/studio/surface.rs、src/studio/codex.rs、src/studio/bridge.rs、ui/Agents.tsx、ui/agentThreads.ts、ui/AgentReview.tsx | 版本管理、Agent 任务执行与历史结果 |
+| src/studio/planner.rs、ui/Launch.tsx、spec/launch_v1.h | 自动规划、参数预设和启动前复核 |
 | src/studio/gateway.rs、ui/ApiService.tsx | 本机推理入口、协议转发与密钥管理 |
 | src/studio/metrics.rs、src/studio/hardware.rs、ui/Dashboard.tsx | 请求统计、资源采集与性能测试 |
 | src/control.rs、src/server.rs | 版本化接口、任务状态机和回环 HTTP |

@@ -16,7 +16,7 @@ pub fn timestamp() -> u64 {
         .as_secs()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub version: u32,

@@ -15,7 +15,11 @@ export CUDA_VISIBLE_DEVICES=0
 export FASTLLM_HUB_FASTQ4=/opt/fastq4/bin/fastq4
 export FASTLLM_HUB_QWEN4_DIR=/data/models/Qwen4-35B-A3B-NVFP4
 export FASTLLM_HUB_QWEN4_FP8_DIR=/data/models/Qwen4-35B-A3B-FP8
-# 以下两组可选，程序和权重分别配置
+# 以下可选，程序和权重分别配置
+export FASTLLM_HUB_FASTMUSE=/opt/fastmuse/bin/fastmuse
+export FASTLLM_HUB_FASTMUSE_DIR=/data/models/Muse-Glimmer-30B-FP8-block
+# 仅在有匹配的 Muse 草稿时设置
+# export FASTLLM_HUB_FASTMUSE_DFLASH_DIR=/data/models/Muse-DFlash2
 export FASTLLM_HUB_FASTNANO=/opt/fastnano/fastnano
 export FASTLLM_HUB_FASTNANO_DIR=/data/models/Nano
 export FASTLLM_HUB_FASTDSV41=/opt/fastdsv41/fastdsv41
@@ -23,7 +27,7 @@ export FASTLLM_HUB_FASTDSV41_DIR=/data/models/DeepSeek-V4.1-Flash
 ./fastllm-hub serve
 ```
 
-fastq4 和 libfastq4core.so 放在一起。fastdsv41 应保留 libdsv41_engine.so 的运行时搜索路径。FastLLM Hub 以单实例启动，fastq4 关闭思考，fastnano 限制一个槽位，fastdsv41 采用混推与 mmap Engram、8192 MiB 主机池和 6144 MiB 补充设备池，保留引擎默认的前缀缓存设置。大模型冷加载最长等待一小时，期间可取消。各引擎所需主存、显存和权重大小不同，请先确认节点容量。下载、校验和模型推理都在服务器端执行。已有权重可用环境变量配置，无对应模型时省略该变量，见[运行环境](../README.md#运行环境)。
+fastq4 和 libfastq4core.so 放在一起。fastdsv41 应保留 libdsv41_engine.so 的运行时搜索路径。[fastmuse](FASTMUSE.md) 受管模式使用单张 SM120a 卡。FastLLM Hub 以单实例启动，旧版直接启动时 fastq4 关闭思考，fastnano 限制一个槽位，fastdsv41 采用混推与 mmap Engram、8192 MiB 主机池和 6144 MiB 补充设备池，保留引擎默认的前缀缓存设置。大模型冷加载最长等待一小时，期间可取消。各引擎所需主存、显存和权重大小不同，请先确认节点容量。下载、校验和模型推理都在服务器端执行。已有权重可用环境变量配置，无对应模型时省略该变量，见[运行环境](../README.md#运行环境)。
 
 直接下载单个二进制文件时，将它命名为 `fastllm-hub` 并执行 `chmod +x ./fastllm-hub`。Windows 在解压目录的 PowerShell 中执行 `.\fastllm-hub.exe serve`。
 

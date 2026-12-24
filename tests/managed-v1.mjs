@@ -52,6 +52,7 @@ try {
         fastq4: ['chat/completions', 'completions', 'responses', 'messages'],
         fastnano: ['chat/completions', 'responses'],
         fastdsv41: ['chat/completions', 'completions'],
+        fastmuse: ['chat/completions'],
       }[model.engine]
       assert.deepEqual(caps.protocols, expected)
       assert.equal((await (await api('models')).json()).data[0].owned_by, model.engine)
@@ -106,7 +107,7 @@ try {
       if (process.env.FASTLLM_HUB_TEST_NATIVE === '1' && process.platform === 'linux') {
         const { engine } = await call('studio.state')
         const args = (await readFile('/proc/' + engine.pid + '/cmdline', 'utf8')).split('\0')
-        const flag = model.engine === 'fastq4' ? '--serve' : '--port'
+        const flag = ['fastq4', 'fastmuse'].includes(model.engine) ? '--serve' : '--port'
         assert.ok(args.includes(flag))
         const port = args[args.indexOf(flag) + 1]
         execFileSync(process.execPath, ['tests/engine-v1.mjs', 'http://127.0.0.1:' + port, model.engine], {

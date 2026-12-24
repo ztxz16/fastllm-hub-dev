@@ -1,5 +1,5 @@
 use super::{
-    err, hidden,
+    err,
     metrics::History,
     native::{Capabilities, Probe, ROUTES},
     ChildGuard,
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::PathBuf,
     process::{Command, Stdio},
@@ -29,6 +29,7 @@ pub struct Launch {
     pub path: PathBuf,
     pub context: u32,
     pub log: PathBuf,
+    pub plan: Option<super::planner::Selected>,
 }
 pub struct Engine {
     pub caps: Option<Capabilities>,
@@ -65,53 +66,73 @@ impl Launch {
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".into());
         }
-        let device = std::env::var("CUDA_VISIBLE_DEVICES")
-            .ok()
+        let device = self
+            .plan
+            .as_ref()
+            .map(|p| p.devices.clone())
+            .or_else(|| std::env::var("CUDA_VISIBLE_DEVICES").ok())
             .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ','))
             .map(|s| format!("CUDA · GPU {s}"))
             .unwrap_or_else(|| "CUDA".into());
         let mut cmd = Command::new(&self.program);
-        hidden(&mut cmd);
+        super::hidden(&mut cmd);
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(err)?;
         let port = listener.local_addr().map_err(err)?.port();
         let log = File::create(&self.log).map_err(err)?;
         cmd.stdin(Stdio::null())
             .stdout(log.try_clone().map_err(err)?)
             .stderr(log);
-        cmd.arg(&self.path)
-            .arg("--context")
-            .arg(self.context.to_string());
-        match self.kind {
-            "fastq4" => {
-                cmd.arg("--serve").arg(port.to_string()).args([
-                    "--model-name",
-                    &self.id,
-                    "--effort",
-                    "off",
-                ]);
+        if let Some(p) = &self.plan {
+            cmd.stdin(Stdio::piped())
+                .env("CUDA_VISIBLE_DEVICES", &p.visible)
+                .args(["--config", "-"])
+                .arg(&self.path)
+                .arg(port.to_string())
+                .arg(&self.id);
+        } else {
+            cmd.arg(&self.path)
+                .arg("--context")
+                .arg(self.context.to_string());
+            match self.kind {
+                "fastq4" => {
+                    cmd.arg("--serve").arg(port.to_string()).args([
+                        "--model-name",
+                        &self.id,
+                        "--effort",
+                        "off",
+                    ]);
+                }
+                "fastmuse" => {
+                    cmd.arg("--serve")
+                        .arg(port.to_string())
+                        .args(["--model-name", &self.id]);
+                }
+                "fastnano" => {
+                    cmd.arg("--port").arg(port.to_string()).args([
+                        "--model-name",
+                        &self.id,
+                        "--batch",
+                        "1",
+                    ]);
+                }
+                "fastdsv41" => {
+                    cmd.arg("--port").arg(port.to_string()).args([
+                        "--engram",
+                        "mmap",
+                        "--host-mb",
+                        "8192",
+                        "--device-mb",
+                        "6144",
+                    ]);
+                }
+                _ => return Err("没有匹配的启动适配器".into()),
             }
-            "fastnano" => {
-                cmd.arg("--port").arg(port.to_string()).args([
-                    "--model-name",
-                    &self.id,
-                    "--batch",
-                    "1",
-                ]);
-            }
-            "fastdsv41" => {
-                cmd.arg("--port").arg(port.to_string()).args([
-                    "--engram",
-                    "mmap",
-                    "--host-mb",
-                    "8192",
-                    "--device-mb",
-                    "6144",
-                ]);
-            }
-            _ => return Err("没有匹配的启动适配器".into()),
         }
         drop(listener);
         let mut child = ChildGuard::launch(&mut cmd).map_err(|e| format!("无法启动引擎：{e}"))?;
+        if let Some(p) = &self.plan {
+            writeln!(child.0.stdin.take().ok_or("配置通道不可用")?, "{}", p.input).map_err(err)?;
+        }
         let http = client(2);
         let health = format!("http://127.0.0.1:{port}/health");
         let timeout = if self.kind == "fastdsv41" { 3600 } else { 300 };
@@ -143,7 +164,26 @@ impl Launch {
                 .is_ok_and(|r| r.status() == 200)
             {
                 let caps = Capabilities::discover(port, self.kind, &self.id, self.context)?;
+                if let Some(p) = &self.plan {
+                    let c = caps.as_ref().ok_or("引擎未报告实际运行能力")?;
+                    if p.plan["concurrency"] != c.max_concurrent_requests
+                        || p.plan["prefix_cache"] != c.prefix_cache
+                    {
+                        return Err(format!(
+                            "运行参数与预览不符，实际并发 {}，前缀缓存 {}",
+                            c.max_concurrent_requests, c.prefix_cache
+                        ));
+                    }
+                }
                 let native = Probe::initial(port, caps.as_ref());
+                if let (Some(p), Some(sample)) = (&self.plan, native.current()) {
+                    let method = &sample["speculative"]["method"];
+                    if p.plan["speculative"] != *method
+                        && !(method == "none" && p.plan["speculative"] == "off")
+                    {
+                        return Err("推测解码方式与启动预览不一致".into());
+                    }
+                }
                 return Ok(Engine {
                     caps,
                     native,

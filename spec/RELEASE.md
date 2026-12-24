@@ -20,7 +20,7 @@
 所有输入为 UTF-8 无 BOM 的 JSON。完整目录不超过 4 MiB。JSON Schema 为 draft-07，单个组件使用 [catalog.v1.schema.json](catalog.v1.schema.json) 的 `#/definitions/package`。结构验证之后必须通过 CLI 语义校验。
 
 - 目录字段为 `schema=1`、`channel`、`sequence`、`expires` 和非空 `packages`。频道 fixture 只做演练，preview 和 stable 独立签发。频道内序号从 1 递增，有效期为 UTC Unix 秒，两者均为不超过 2^53−1 的正整数。stable 禁用预发布版本。
-- 同一目录每个 `id` 只能出现一次。最长 96 个字符，小写 ASCII 字母或数字开头，还允许点、下划线和连字符，禁止连续点或末尾点。建议生产引擎使用 `fastq4-linux-x86_64-cuda-sm120` 一类目标明确的 ID。演练数据简写为 fastq4、fastnano、fastdsv41，另有 fastnano-sm75。
+- 同一目录每个 `id` 只能出现一次。最长 96 个字符，小写 ASCII 字母或数字开头，还允许点、下划线和连字符，禁止连续点或末尾点。建议生产引擎使用 `fastq4-linux-x86_64-cuda-sm120` 一类目标明确的 ID。演练数据简写为 fastq4、fastnano、fastdsv41、fastmuse，另有 fastnano-sm75。
 - `version` 按 SemVer，不允许加号构建元数据。`source` 为可追溯的 40 位小写十六进制 Git 提交 ID。供应商库记录打包配方的提交，并另存上游来源、授权记录和原始摘要。示例中的提交、版本、哈希、驱动门槛均为占位值。
 - `target.os` 取 linux、windows、macos，`arch` 取 x86_64 或 aarch64，`backend` 取 cuda、cpu、metal。CUDA 引擎必须给出精确 SM（SM 12.0 写 120）与正整数驱动分支下限。CUDA 通用运行库可填 SM 0。其他后端要求 SM 和驱动为 0。`cpu` 为 baseline 或精确匹配的指令集标签。只按声明匹配，发布方负责验证实际硬件与驱动小版本。
 - `protocol.min/max` 为平台对接协议的闭区间，当前客户端版本 1。现有引擎可通过外部适配器接入。该字段不代表已实现原生引擎 RPC。
@@ -39,7 +39,7 @@ $expiry = [DateTimeOffset]::UtcNow.AddDays(7).ToUnixTimeSeconds()
 .\fastllm-hub.exe plan next.json examples/device.json fastq4 fastnano
 ```
 
-新目录为第 2 版，fastq4 从 0.3.5 更新到 0.3.6。另五个条目保持原状。样例设备上的核心库来自更早版本，不能直接使用 0.3.5 → 0.3.6 补丁，因此该文件走全量。该示例没有实际对象文件。
+新目录为第 2 版，fastq4 从 0.3.5 更新到 0.3.6。另六个条目保持原状。样例设备上的核心库来自更早版本，不能直接使用 0.3.5 → 0.3.6 补丁，因此该文件走全量。该示例没有实际对象文件。
 
 `compose` 首次发布用 `-` 代替基准目录。后续以同频道可信快照为输入，每次自动增加序号。输入若有重复 ID、原地改变运行库、改变引擎平台或对同版引擎改包，都会拒绝。相同组件可原样重用。此工具不会验证基准目录的签名，发布系统须先验证基准并锁定输入。
 

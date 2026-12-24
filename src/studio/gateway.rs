@@ -18,22 +18,63 @@ use tiny_http::{Header, Method, Request, Response};
 const LIMIT: usize = 8 * 1024 * 1024;
 // Managed engine profile. Only advertise implemented routes of the active adapter.
 use super::native::ROUTES as ENDPOINTS;
+#[derive(Default)]
+struct Capacity {
+    active: u32,
+    limit: u32,
+}
 #[derive(Clone, Default)]
-pub(super) struct Slot(Arc<std::sync::atomic::AtomicBool>);
-pub(super) struct Permit(Arc<std::sync::atomic::AtomicBool>);
+pub(super) struct Slot(Arc<std::sync::Mutex<Capacity>>);
+pub(super) struct Permit(Arc<std::sync::Mutex<Capacity>>);
 impl Drop for Permit {
     fn drop(&mut self) {
-        self.0.store(false, std::sync::atomic::Ordering::Release);
+        self.0.lock().unwrap().active -= 1;
     }
 }
 impl Slot {
-    pub fn acquire(&self) -> Option<Permit> {
-        use std::sync::atomic::Ordering;
-        self.0
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .ok()
-            .map(|_| Permit(self.0.clone()))
+    pub fn new(limit: u32) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(Capacity {
+            active: 0,
+            limit,
+        })))
     }
+    pub fn acquire(&self) -> Option<Permit> {
+        let mut cap = self.0.lock().unwrap();
+        if cap.active >= cap.limit {
+            return None;
+        }
+        cap.active += 1;
+        Some(Permit(self.0.clone()))
+    }
+    // Retire this generation permanently. Older bridges cannot acquire permits
+    // for a replacement engine, even if they still have a copy of the slot.
+    pub fn close(&self, force: bool) -> Result<()> {
+        let mut cap = self.0.lock().unwrap();
+        if !force && cap.active > 0 {
+            return Err("模型仍有运行中的请求，请稍后再试".into());
+        }
+        cap.limit = 0;
+        Ok(())
+    }
+    pub fn capacity(&self) -> u32 {
+        self.0.lock().unwrap().limit
+    }
+    fn active(&self) -> u32 {
+        self.0.lock().unwrap().active
+    }
+}
+#[test]
+fn shared_capacity_and_retirement() {
+    let s = Slot::new(2);
+    let a = s.acquire().unwrap();
+    let b = s.clone().acquire().unwrap();
+    assert!(s.acquire().is_none());
+    assert!(s.close(false).is_err());
+    drop(a);
+    assert!(s.acquire().is_some());
+    drop(b);
+    s.close(false).unwrap();
+    assert!(s.acquire().is_none());
 }
 #[derive(Default)]
 pub(super) struct Gateway {
@@ -52,7 +93,7 @@ impl Gateway {
         self.rejected
     }
     pub fn busy(&self) -> bool {
-        self.slot.0.load(std::sync::atomic::Ordering::Acquire)
+        self.slot.active() > 0
     }
     pub fn manage(
         &mut self,
@@ -86,10 +127,11 @@ impl Gateway {
             "api.rotate" if p == json!({}) && self.key.is_some() => self.key = Some(rotate()),
             _ => return Err("请检查 API 状态与配置".into()),
         }
+        let active = self.slot.active();
         Ok(json!({
             "port":self.port,"enabled":self.key.is_some(),
             "hint":self.key.as_ref().map(|k|&k[k.len()-6..]),
-            "busy":self.busy(),"rejected":self.rejected,"endpoints":protocols
+            "active":active,"capacity":self.slot.capacity(),"busy":active>0,"rejected":self.rejected,"endpoints":protocols
         }))
     }
 }
@@ -137,7 +179,7 @@ impl Studio {
             "context":self.engine.as_ref().map(|e|e.launch.context), "prefix_cache":caps.map(|c|c.prefix_cache),
             "model":self.engine.as_ref().map(|e|&e.launch.id),
             "ready":self.engine.is_some(),
-            "protocols":self.protocols(), "stream":true, "max_concurrent_requests":1,
+            "protocols":self.protocols(), "stream":true, "max_concurrent_requests":self.gateway.slot.capacity(),
             "usage":{"input":true,"output":true,"cached":true},
             "telemetry":{"url":"/v1/metrics","schema":1,"timing":"stream",
                 "native_schema":caps.map(|_|1),

@@ -1,10 +1,12 @@
 // Run after npm run build:server. No display, browser, or desktop runtime required.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import { promisify } from 'node:util'
+import { spawn, execFileSync, execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, mkdtemp, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -19,11 +21,12 @@ test(
     timeout: 25000,
   },
   async (t) => {
+    const home = await mkdtemp(resolve(tmpdir(), 'fastllm-hub-server-'))
     const child = spawn(server, ['serve', '0'], {
       cwd: tmpdir(),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'inherit'],
-      env: { ...process.env, DISPLAY: '', WAYLAND_DISPLAY: '' },
+      env: { ...process.env, FASTLLM_HUB_HOME: home, DISPLAY: '', WAYLAND_DISPLAY: '' },
     })
     const lines = createInterface({ input: child.stdout })
     const exited = once(child, 'exit')
@@ -31,6 +34,7 @@ test(
       lines.close()
       if (child.pid && child.exitCode === null) child.kill()
       if (child.pid) await exited
+      await rm(home, { recursive: true, force: true })
     })
     const line = await Promise.race([
       once(lines, 'line').then(([text]) => text),
@@ -41,7 +45,12 @@ test(
     const url = line.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
     assert.ok(url, line)
     const config = JSON.parse(await readFile('desktop/tauri.conf.json', 'utf8'))
+    assert.equal(config.productName, 'FastLLM Hub')
+    assert.equal(config.app.windows[0].title, config.productName)
+    assert.ok(line.startsWith(config.productName + ' '))
     const dist = resolve('desktop', config.build.frontendDist)
+    const html = await readFile(resolve(dist, 'index.html'), 'utf8')
+    assert.ok(html.includes('<title>' + config.productName + ' · 本地大模型与智能体工作台</title>'))
     const files = ['index.html', ...(await readdir(resolve(dist, 'assets'))).map((f) => 'assets/' + f)]
     for (const name of files) {
       const r = await fetch(url + (name === 'index.html' ? '' : name))
@@ -71,6 +80,36 @@ test(
     assert.equal(hello.mode, 'studio')
     assert.ok(hello.capabilities.includes('chat.send'))
     assert.ok(hello.capabilities.includes('agent.run'))
+    const cli = (...args) =>
+      JSON.parse(
+        execFileSync(server, [...args, '--connect', new URL(url).port, '--json'], {
+          encoding: 'utf8',
+          windowsHide: true,
+        }),
+      )
+    assert.equal(cli('ps').status, 'idle')
+    const preset = {
+      id: 'fastq4',
+      name: 'my-agent',
+      options: { profile: 'agent', context: 65536, gpu_mib: 16384 },
+    }
+    cli(
+      'preset',
+      'save',
+      'my-agent',
+      'qwen4',
+      '--profile',
+      'agent',
+      '--context',
+      '64K',
+      '--gpu-memory',
+      '16G',
+    )
+    assert.deepEqual((await b('preset.list')).presets, [preset])
+    await a('preset.save', { ...preset, options: { concurrency: 2 }, replace: true })
+    assert.deepEqual(cli('preset', 'list')['presets'][0].options, { concurrency: 2 })
+    cli('preset', 'delete', 'my-agent', 'qwen4')
+    assert.deepEqual((await a('preset.list')).presets, [])
     const agents = await b('agent.state')
     assert.deepEqual(
       agents.agents.map((a) => a.id),
@@ -82,9 +121,16 @@ test(
     assert.equal(studio.engine.status, 'idle')
     assert.deepEqual(
       studio.models.map((m) => m.quant),
-      ['NVFP4', 'FP8'],
+      ['NVFP4', 'FP8', 'FP8 Block'],
     )
-    assert.ok(studio.models.every((m) => m.engine === 'fastq4'))
+    assert.deepEqual(
+      studio.models.map((m) => m.engine),
+      ['fastq4', 'fastq4', 'fastmuse'],
+    )
+    assert.equal(studio.models[2].family, 'muse_glimmer')
+    const muse = cli('preset', 'save', 'muse-chat', 'muse', '--engine', 'fastmuse', '--context', '16K')
+    assert.equal(muse.presets[0].id, 'fastmuse')
+    cli('preset', 'delete', 'muse-chat', 'muse-glimmer')
     assert.ok(hello.capabilities.includes('metrics.recent'))
     assert.ok(Array.isArray((await a('metrics.recent')).samples))
     assert.equal((await a('api.state')).enabled, false)
@@ -130,3 +176,35 @@ test(
     )
   },
 )
+
+// The Agent surface closes each forwarded request. Simulate a tunnel where
+// the body arrives before FIN. An RPC must not depend on socket reuse.
+test('CLI uses a fresh connection for each forwarded control request', async (t) => {
+  const sockets = new Set()
+  const methods = []
+  const peer = createServer(async (req, res) => {
+    sockets.add(req.socket)
+    let data = ''
+    for await (const chunk of req) data += chunk
+    const { version, request_id, method } = JSON.parse(data)
+    methods.push(method)
+    const result = method === 'hello' ? { mode: 'studio', inference: true } : { engine: { status: 'idle' } }
+    const body = JSON.stringify({ version, request_id, result })
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) })
+    res.end(body)
+  })
+  t.after(() => {
+    peer.close()
+    peer.closeAllConnections()
+  })
+  peer.listen(0, '127.0.0.1')
+  await once(peer, 'listening')
+  const { stdout } = await promisify(execFile)(
+    server,
+    ['ps', '--connect', String(peer.address().port), '--json'],
+    { windowsHide: true },
+  )
+  assert.equal(JSON.parse(stdout).status, 'idle')
+  assert.deepEqual(methods, ['hello', 'studio.state'])
+  assert.equal(sockets.size, 2)
+})

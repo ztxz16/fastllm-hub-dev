@@ -362,6 +362,7 @@
             "model.download",
             "model.pause",
             "engine.stop",
+            "engine.plan.read",
             "chat.read",
             "chat.cancel",
             "agent.read",
@@ -379,6 +380,85 @@
           "properties": {
             "id": {
               "$ref": "#/definitions/id"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "engine.plan"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/id"
+            },
+            "options": {
+              "$ref": "#/definitions/launchOptions"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "engine.start"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "plan_id",
+            "candidate"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/id"
+            },
+            "plan_id": {
+              "$ref": "#/definitions/id"
+            },
+            "candidate": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
             }
           }
         }
@@ -662,7 +742,11 @@
               "maxLength": 32768,
               "pattern": "\\S"
             },
-            "workspace": {"type":"string","minLength":1,"maxLength":160},
+            "workspace": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
             "history": {
               "type": "array",
               "maxItems": 32,
@@ -745,6 +829,124 @@
           }
         }
       }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "preset.list"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/id"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "preset.save"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "options"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/id"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            },
+            "options": {
+              "$ref": "#/definitions/launchOptions"
+            },
+            "replace": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "preset.delete"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/id"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            }
+          }
+        }
+      }
     }
   ],
   "definitions": {
@@ -802,6 +1004,165 @@
           "type": "string",
           "maxLength": 96,
           "pattern": "^(?!.*\\.\\.)(?!.*\\.$)[a-z0-9][a-z0-9._-]*$"
+        }
+      }
+    },
+    "launchOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "enum": [
+            "auto",
+            "fastq4",
+            "fastnano",
+            "fastdsv41",
+            "fastmuse"
+          ]
+        },
+        "devices": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 2,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "gpu_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "host_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777216
+        },
+        "profile": {
+          "enum": [
+            "auto",
+            "chat",
+            "agent",
+            "api",
+            "long"
+          ]
+        },
+        "context": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 2048,
+              "maximum": 1048576
+            }
+          ]
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 128
+        },
+        "speculative": {
+          "enum": [
+            "auto",
+            "off",
+            "mtp",
+            "dflash2",
+            "dspark"
+          ]
+        },
+        "threshold": {
+          "enum": [
+            "auto",
+            "0",
+            "0.1",
+            "0.2",
+            "0.3",
+            "0.5"
+          ]
+        },
+        "draft_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "prefix_cache": {
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ]
+        },
+        "offload": {
+          "enum": [
+            "auto",
+            "allow",
+            "deny"
+          ]
+        },
+        "memory": {
+          "enum": [
+            "auto",
+            "strict",
+            "pooled"
+          ]
+        },
+        "kv": {
+          "enum": [
+            "auto",
+            "fp16",
+            "bf16",
+            "fp8",
+            "fp4"
+          ]
+        },
+        "precision": {
+          "enum": [
+            "auto",
+            "w4a4",
+            "w4a8",
+            "fp8"
+          ]
+        },
+        "parallel": {
+          "enum": [
+            "auto",
+            "tp",
+            "pp"
+          ]
+        },
+        "engram": {
+          "enum": [
+            "auto",
+            "mmap",
+            "cpu"
+          ]
+        },
+        "chunk": {
+          "anyOf": [
+            {
+              "const": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 131072
+            }
+          ]
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        },
+        "resident": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
         }
       }
     }

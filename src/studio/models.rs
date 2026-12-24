@@ -18,6 +18,7 @@ use std::{
 
 #[derive(Clone, Deserialize)]
 pub struct Model {
+    pub family: String,
     pub id: String,
     pub name: String,
     pub file: String,
@@ -36,27 +37,113 @@ pub struct Part {
 }
 impl Model {
     pub fn kind(&self) -> &'static str {
-        match self.id.as_str() {
-            "fastnano" => "fastnano",
-            "fastdsv41" => "fastdsv41",
-            _ => "fastq4",
+        match self.family.as_str() {
+            "nemo_nano" => "fastnano",
+            "deepseek_v41" => "fastdsv41",
+            "muse_glimmer" => "fastmuse",
+            "qwen4" => "fastq4",
+            _ => "unsupported",
         }
     }
     pub fn local(&self) -> bool {
         self.local.is_some()
     }
+    pub fn from_directory(dir: &Path) -> Result<Self> {
+        let path = dir.canonicalize().map_err(err)?;
+        let (id, family, quant, index, required) = if path.join("params.json").is_file()
+            && path.join("consolidated.safetensors.index.json").is_file()
+        {
+            (
+                "fastnano",
+                "nemo_nano",
+                "Safetensors",
+                "consolidated.safetensors.index.json",
+                &["params.json", "tekken.json"][..],
+            )
+        } else {
+            let config = path.join("config.json");
+            if !(1..=64 * 1024 * 1024).contains(&bytes(&config)) {
+                return Err("请提供含模型配置和分片索引的目录".into());
+            }
+            let c: serde_json::Value =
+                serde_json::from_reader(File::open(config).map_err(err)?).map_err(err)?;
+            let index = "model.safetensors.index.json";
+            match c["model_type"].as_str() {
+                Some("qwen4_moe") => {
+                    let packed = c["quantization_config"]["quant_method"] == "modelopt";
+                    (
+                        if packed { "fastq4" } else { "fastq4-fp8" },
+                        "qwen4",
+                        if packed { "NVFP4" } else { "FP8" },
+                        index,
+                        &["config.json", "tiktoken.model", "tokenizer_config.json"][..],
+                    )
+                }
+                Some("muse_glimmer") => (
+                    "fastmuse",
+                    "muse_glimmer",
+                    "FP8 Block",
+                    index,
+                    &["config.json", "tokenizer.json"][..],
+                ),
+                Some("deepseek_v41") => (
+                    "fastdsv41",
+                    "deepseek_v41",
+                    "Safetensors",
+                    index,
+                    &["config.json", "tokenizer.json"][..],
+                ),
+                _ => return Err("不支持的模型架构".into()),
+            }
+        };
+        let files = local_parts(&path, index, required).ok_or("模型分片或分词器不完整")?;
+        Ok(Self {
+            id: id.into(),
+            family: family.into(),
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            file: id.into(),
+            repo: String::new(),
+            quant: quant.into(),
+            intro: "命令行挂载的本地权重".into(),
+            files,
+            local: Some(path),
+        })
+    }
     pub fn catalog() -> Result<Vec<Model>> {
         let mut models: Vec<Model> =
             serde_json::from_str(include_str!("models.json")).map_err(err)?;
-        for (id, name, index, required) in [
+        // A local snapshot may omit the license documents fetched by pull.
+        if let Some(dir) = env::var_os("FASTLLM_HUB_FASTMUSE_DIR").map(PathBuf::from) {
+            let model = models
+                .iter_mut()
+                .find(|m| m.id == "fastmuse")
+                .ok_or("内置模型库缺少 Muse")?;
+            model.files = if dir.is_absolute() {
+                Self::from_directory(&dir)
+                    .ok()
+                    .filter(|m| m.id == model.id)
+                    .map(|m| m.files)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            model.local = Some(dir);
+        }
+        for (id, family, name, index, required) in [
             (
                 "fastnano",
+                "nemo_nano",
                 "NemoChonk Nano 95B A7B Preview",
                 "consolidated.safetensors.index.json",
                 &["params.json", "tekken.json"][..],
             ),
             (
                 "fastdsv41",
+                "deepseek_v41",
                 "DeepSeek V4.1 Flash",
                 "model.safetensors.index.json",
                 &["config.json", "tokenizer.json"][..],
@@ -68,6 +155,7 @@ impl Model {
             };
             let files = local_parts(&path, index, required).unwrap_or_default();
             models.push(Model {
+                family: family.into(),
                 id: id.into(),
                 name: name.into(),
                 file: id.into(),
@@ -112,10 +200,10 @@ impl Model {
         if let Some(p) = &self.local {
             return p.clone();
         }
-        let var = if self.id == "fastq4" {
-            "FASTLLM_HUB_QWEN4_DIR"
-        } else {
-            "FASTLLM_HUB_QWEN4_FP8_DIR"
+        let var = match self.id.as_str() {
+            "fastq4" => "FASTLLM_HUB_QWEN4_DIR",
+            "fastq4-fp8" => "FASTLLM_HUB_QWEN4_FP8_DIR",
+            _ => return dir.join(&self.file),
         };
         env::var_os(var)
             .map(PathBuf::from)
@@ -330,6 +418,25 @@ fn fetch(url: &str, temp: &Path, size: u64, cancel: &AtomicBool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn muse_requires_tokenizer_and_identifies_dense_weights() {
+        let dir = env::temp_dir().join(format!("fh-muse-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("config.json"), r#"{"model_type":"muse_glimmer"}"#).unwrap();
+        fs::write(
+            dir.join("model.safetensors.index.json"),
+            r#"{"weight_map":{"one":"part.safetensors"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("part.safetensors"), "data").unwrap();
+        assert!(Model::from_directory(&dir).is_err());
+        fs::write(dir.join("tokenizer.json"), "{}").unwrap();
+        let m = Model::from_directory(&dir).unwrap();
+        assert_eq!(m.kind(), "fastmuse");
+        assert_eq!(m.id, "fastmuse");
+        assert!(m.installed(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn local_index_requires_files_and_rejects_paths_outside_model_dir() {
         let dir = env::temp_dir().join(format!("fh-model-{}", uuid::Uuid::new_v4()));

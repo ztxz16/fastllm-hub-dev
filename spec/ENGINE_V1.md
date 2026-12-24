@@ -27,7 +27,7 @@ FastLLM Hub 为单个进程分配回环地址上的端口，启动后依次检�
 {"model":"fastq4","messages":[{"role":"user","content":"Hello"}],"temperature":0,"max_tokens":32,"stream":true,"stream_options":{"include_usage":true}}
 ```
 
-- 调用者必须使用当前模型 ID。兼容请求使用文本消息，最后一条为 user，正整数 max_tokens，temperature 在 0 到 2 之间。0 表示贪心。采样和工具的额外选项由具体引擎定义。三个 HTTP 实现对非零 frequency_penalty、presence_penalty 返回 400，禁止将其作为 repetition_penalty 解释。
+- 调用者必须使用当前模型 ID。兼容请求使用文本消息，最后一条为 user，正整数 max_tokens，temperature 在 0 到 2 之间。0 表示贪心。采样和工具的额外选项由具体引擎定义。四个 HTTP 实现对非零 frequency_penalty、presence_penalty 返回 400，禁止将其作为 repetition_penalty 解释。
 - 非流式返回 `choices[0].message`、`finish_reason` 和 `usage`。流式使用 `data: {JSON}` 后跟空行，允许注释心跳、空角色增量和独立用量尾包。文本增量在 `choices[0].delta.content`，思考增量可用 `reasoning_content`。成功流须有结束原因和 `data: [DONE]`。使用 `stream_options.include_usage=true` 时必须在 DONE 前返回用量。用量可以和结束原因在同一个事件。网关能隐藏未请求的用量，同时保留结束原因。
 - `usage.prompt_tokens` 含命中，`prompt_tokens_details.cached_tokens` 只计实际读取，`completion_tokens` 按引擎输出 ID 计数，`total_tokens` 为输入输出之和。客户端不可由字符数或 SSE 事件数推算 token 数。
 - 无效参数返回 400，已满的推理槽位拒绝新生成请求时返回 503。流开始后失败可返回 error 事件或中断连接。网关独立校验模型、协议与并发，未知模型或未开放路径返回 404，网关自身忙返回 429。检查成功必须同时检查状态码、流结束与错误字段。
@@ -58,14 +58,15 @@ FastLLM Hub 为单个进程分配回环地址上的端口，启动后依次检�
 
 [首轮实机验收记录](ENGINE_V1_VALIDATION.md)列出托管配置、分模型结果和未覆盖项。
 
-[参考实现](fastllm_hub_v1.h) 是独立 C++17 头文件，使用定长缓冲。三个项目各自保留一份副本，编译不依赖 FastLLM Hub 仓库。适配器负责从引擎安全读取状态。变更时对照 Schema、运行生产者测试并逐个启动独立服务。先在 FastLLM Hub 根目录运行 `npm ci` 安装测试依赖。原生与托管测试会实际发起生成，须使用空闲测试实例。托管测试会临时开启测试节点 API 并在退出时关闭，不能对用户正在使用的节点运行。
+[参考实现](fastllm_hub_v1.h) 是独立 C++17 头文件，使用定长缓冲。四个项目各自保留一份副本，编译不依赖 FastLLM Hub 仓库。适配器负责从引擎安全读取状态。变更时对照 Schema、运行生产者测试并逐个启动独立服务。先在 FastLLM Hub 根目录运行 `npm ci` 安装测试依赖。原生与托管测试会实际发起生成，须使用空闲测试实例。托管测试会临时开启测试节点 API 并在退出时关闭，不能对用户正在使用的节点运行。
 
 ```sh
 CXX=g++ node --test tests/native-v1.test.mjs
 node tests/engine-v1.mjs http://127.0.0.1:18224 fastq4
 node tests/engine-v1.mjs http://127.0.0.1:18225 fastnano
 node tests/engine-v1.mjs http://127.0.0.1:18226 fastdsv41
-node tests/managed-v1.mjs http://127.0.0.1:17863 fastq4 fastnano fastdsv41
+node tests/engine-v1.mjs http://127.0.0.1:18227 fastmuse
+node tests/managed-v1.mjs http://127.0.0.1:17863 fastq4 fastnano fastdsv41 fastmuse
 ```
 
 原生测试使用至少 2048 上下文。验证健康、模型、身份、非法惩罚、JSON、SSE、推理期间取样、满载时的忙拒绝、累计用量差分和流中断后的槽位释放。原生脚本最多并发两路，因此仅在一至两个槽位的实例上测试满载拒绝。托管测试验证启动、切换、协议过滤、工作台和 API 生成、快照与停止。Linux 测试机设置 `FASTLLM_HUB_TEST_NATIVE=1` 可在每轮托管测试后对同一进程追加原生测试。

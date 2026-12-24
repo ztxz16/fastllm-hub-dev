@@ -1,0 +1,716 @@
+//! End user commands use the same Studio protocol as the desktop and Web UI.
+use crate::server;
+use fastllm_hub::{
+    catalog::Result,
+    control::{Request, MAX_REQUEST},
+    relay::Relay,
+    studio::{launch, Studio},
+    PROTOCOL,
+};
+use serde_json::{json, Value};
+use std::{
+    io::{self, Write},
+    net::TcpStream,
+    path::Path,
+    thread,
+    time::Duration,
+};
+
+pub const HELP: &str = r#"
+  list                              available models and installation status
+  pull MODEL                        download or resume a catalog model
+  run MODEL|DIR [OPTIONS]           start in the foreground or use a running node
+  run MODEL --prompt TEXT          generate once and exit
+  serve MODEL|DIR [--port 8000]    start Web UI and authenticated inference API
+  ps | stop | bench | api-key      manage the current node
+  preset list [MODEL]
+  preset save NAME [MODEL] [OPTIONS] [--replace]
+  preset delete NAME [MODEL]
+
+  --connect PORT                   manage a loopback node (default 17861)
+  --dry-run                        plan without changing the current engine
+  --json                           machine-readable output
+  --candidate 0|1|2                select a plan (default 0)
+  --preset NAME                    apply saved options before explicit flags
+  --profile auto|chat|agent|api|long
+  --engine auto|fastq4|fastnano|fastdsv41|fastmuse
+  --devices auto|0|0,1             --parallel auto|tp|pp
+  --context 64K                    --concurrency 4
+  --gpu-memory 16G                 --host-memory 128G
+  --prefix-cache auto|on|off       --offload auto|allow|deny
+  --speculative auto|off|mtp|dflash2|dspark
+  --draft-tokens 3                 --threshold auto|0|0.1|0.2|0.3|0.5
+  --kv auto|fp16|bf16|fp8|fp4     --precision auto|w4a4|w4a8|fp8
+  --chunk 4096                     --resident 16K
+  --memory auto|strict|pooled      --engram auto|cpu|mmap
+  --threads 16                     --max-tokens 512 (with --prompt)
+
+  fastllm-hub run qwen4 --profile agent --gpu-memory 16G --dry-run
+  fastllm-hub run muse --context 16K --concurrency 2 --dry-run
+  fastllm-hub serve nano --context 64K --concurrency 2 --port 8000
+  fastllm-hub ps --connect 8000
+"#;
+
+const DEFAULT: u16 = 17861;
+#[derive(Default)]
+struct Args {
+    connect: Option<u16>,
+    port: Option<u16>,
+    preset: Option<String>,
+    prompt: Option<String>,
+    max_tokens: Option<u32>,
+    candidate: Option<usize>,
+    dry: bool,
+    json: bool,
+    replace: bool,
+    words: Vec<String>,
+    options: Value,
+}
+impl Args {
+    fn parse(args: &[&str]) -> Result<Self> {
+        let mut a = Self {
+            options: json!({}),
+            ..Default::default()
+        };
+        let mut iter = args.iter().copied();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(arg) = iter.next() {
+            if arg == "--" {
+                a.words.extend(iter.map(String::from));
+                break;
+            }
+            if !arg.starts_with("--") {
+                a.words.push(arg.into());
+                continue;
+            }
+            let (flag, value) = arg
+                .split_once('=')
+                .map_or((arg, None), |(k, v)| (k, Some(v)));
+            if !seen.insert(flag) {
+                return Err(format!("参数重复 {flag}"));
+            }
+            if matches!(flag, "--dry-run" | "--json" | "--replace") {
+                if value.is_some() {
+                    return Err(format!("{flag} 不接受参数"));
+                }
+                match flag {
+                    "--dry-run" => a.dry = true,
+                    "--json" => a.json = true,
+                    _ => a.replace = true,
+                }
+                continue;
+            }
+            let value = value
+                .or_else(|| iter.next().filter(|s| !s.starts_with("--")))
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("{flag} 缺少参数"))?;
+            match flag {
+                "--connect" => {
+                    a.connect = Some(
+                        value
+                            .parse()
+                            .ok()
+                            .filter(|n| *n != 0)
+                            .ok_or("无效的连接端口")?,
+                    )
+                }
+                "--port" => a.port = Some(value.parse().map_err(|_| "无效的监听端口")?),
+                "--candidate" => {
+                    a.candidate = Some(
+                        value
+                            .parse()
+                            .ok()
+                            .filter(|n| *n <= 2)
+                            .ok_or("候选编号应为 0、1 或 2")?,
+                    )
+                }
+                "--preset" => a.preset = Some(value.into()),
+                "--prompt" => a.prompt = Some(value.into()),
+                "--max-tokens" => {
+                    a.max_tokens = Some(
+                        value
+                            .parse()
+                            .ok()
+                            .filter(|n| (1..=4096).contains(n))
+                            .ok_or("输出上限应为 1 到 4096")?,
+                    )
+                }
+                _ => launch::insert(&mut a.options, flag, value)?,
+            }
+        }
+        let verb = a.words.first().map(String::as_str).ok_or("缺少命令")?;
+        let starting = matches!(verb, "run" | "serve");
+        let save = verb == "preset" && a.words.get(1).is_some_and(|s| s == "save");
+        if (a.port.is_some() && (!starting || a.connect.is_some()))
+            || (a.connect.is_some() && verb == "serve" && !a.dry)
+            || (a.replace && !save)
+            || (a.prompt.is_some() && (verb != "run" || a.dry || a.port.is_some()))
+            || (a.max_tokens.is_some() && a.prompt.is_none())
+            || (!starting
+                && (a.dry
+                    || a.candidate.is_some()
+                    || a.preset.is_some()
+                    || (!save && a.options != json!({}))))
+        {
+            return Err("参数组合无效，参见 fastllm-hub --help".into());
+        }
+        Ok(a)
+    }
+}
+enum Node {
+    Local(Box<Studio>),
+    Remote(Relay),
+}
+enum Target<'a> {
+    Local(&'a mut Studio),
+    Remote(&'a Relay),
+}
+fn rpc(target: Target<'_>, method: &str, params: Value) -> Result<Value> {
+    let req = Request {
+        version: PROTOCOL,
+        request_id: uuid::Uuid::new_v4().to_string(),
+        method: method.into(),
+        params,
+    };
+    let msg = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
+    if msg.len() > MAX_REQUEST {
+        return Err("控制请求超过大小上限".into());
+    }
+    let mut r = match target {
+        Target::Local(studio) => studio.reply(req),
+        Target::Remote(relay) => relay.reply(&req, &msg, false)?,
+    };
+    if let Some(e) = r["error"].as_str() {
+        return Err(e.into());
+    }
+    r.get_mut("result")
+        .map(Value::take)
+        .ok_or_else(|| "无效的节点响应".into())
+}
+impl Node {
+    fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        match self {
+            Self::Remote(r) => rpc(Target::Remote(r), method, params),
+            Self::Local(s) => rpc(Target::Local(s), method, params),
+        }
+    }
+    fn state(&mut self) -> Result<Value> {
+        self.call("studio.state", json!({}))
+    }
+    fn preview(&mut self, id: &str, options: &Value) -> Result<Value> {
+        launch::validate(options)?;
+        let ticket = self.call("engine.plan", json!({"id":id,"options":options}))?;
+        loop {
+            pause(120)?;
+            let p = self.call("engine.plan.read", json!({"id":ticket["plan_id"]}))?;
+            if p["status"] == "ready" {
+                return Ok(p);
+            }
+        }
+    }
+    fn answer(
+        &mut self,
+        id: &str,
+        question: Option<&str>,
+        limit: u32,
+        as_json: bool,
+    ) -> Result<()> {
+        let ticket = if let Some(prompt) = question {
+            self.call("chat.send",json!({"id":id,"temperature":0.65,"messages":[{"role":"user","content":prompt}],"max_tokens":limit}))?
+        } else {
+            self.call("bench.run", json!({"id":id}))?
+        };
+        let mut written = 0;
+        loop {
+            if let Err(e) = pause(80) {
+                let _ = self.call("chat.cancel", ticket.clone());
+                return Err(e);
+            }
+            let mut out = self.call("chat.read", ticket.clone())?;
+            if let Some(err) = out["error"].as_str() {
+                return Err(err.into());
+            }
+            if !as_json && question.is_some() {
+                let s = text(&out["text"]);
+                if let Some(delta) = s.get(written..) {
+                    print!("{delta}");
+                    io::stdout().flush().map_err(|e| e.to_string())?;
+                    written = s.len();
+                }
+            }
+            if out["done"] != true {
+                continue;
+            }
+            if question.is_none() {
+                let n = out["tokens"].as_u64().unwrap_or_default();
+                let first = out["first_us"].as_u64().unwrap_or_default();
+                let dt = out["last_us"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    .saturating_sub(first);
+                let rate = |count: u64, us: u64| {
+                    if us > 0 && count > 0 {
+                        json!(count as f64 * 1e6 / us as f64)
+                    } else {
+                        Value::Null
+                    }
+                };
+                out["decode_tps"] = rate(n.saturating_sub(1), dt);
+                let fresh = out["prompt"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    .saturating_sub(out["cached"].as_u64().unwrap_or_default());
+                out["prefill_tps"] = rate(fresh, first);
+                if !as_json {
+                    let speed =
+                        |v: &Value| v.as_f64().map_or_else(|| "—".into(), |v| format!("{v:.1}"));
+                    println!("{id} · TTFT {:.1} ms · Prefill ≈ {} tok/s · Decode {} tok/s · cached {}/{} · output {n}", first as f64/1000.,speed(&out["prefill_tps"]),speed(&out["decode_tps"]),out["cached"],out["prompt"])
+                }
+            } else if !as_json {
+                if written == 0 {
+                    print!("{}", text(&out["reasoning"]))
+                }
+                println!()
+            }
+            if as_json {
+                println!("{out}")
+            }
+            return Ok(());
+        }
+    }
+}
+fn pause(ms: u64) -> Result<()> {
+    if server::stopping() {
+        return Err("已取消".into());
+    }
+    thread::sleep(Duration::from_millis(ms));
+    Ok(())
+}
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+fn active(s: &Value) -> Result<&str> {
+    s["engine"]["id"]
+        .as_str()
+        .ok_or_else(|| "没有正在运行的模型".into())
+}
+pub(super) fn call_local(studio: &mut Studio, method: &str, params: Value) -> Result<Value> {
+    rpc(Target::Local(studio), method, params)
+}
+pub(super) fn show_engine(e: &Value, as_json: bool) {
+    if as_json {
+        println!("{e}")
+    } else if let Some(id) = e["id"].as_str() {
+        if e["status"] != "ready" {
+            println!(
+                "{id} · {} · {:.1} s",
+                text(&e["status"]),
+                e["elapsed"].as_u64().unwrap_or(0) as f64 / 1000.
+            );
+            return;
+        }
+        println!(
+            "{id} · {} · {} · context {} · concurrency {} · PID {}",
+            text(&e["status"]),
+            text(&e["device"]),
+            e["context"],
+            e["concurrency"],
+            e["pid"]
+        )
+    } else {
+        println!("没有正在运行的模型")
+    }
+}
+// CLI overrides are applied to the user's intent, never the resolved plan.
+fn overlay(base: &mut Value, flags: &Value) -> Result<()> {
+    let map = base.as_object_mut().ok_or("预设无效")?;
+    if flags["speculative"] == "off" {
+        map.remove("draft_tokens");
+        map.remove("threshold");
+    }
+    map.extend(flags.as_object().ok_or("启动参数无效")?.clone());
+    launch::validate(base)
+}
+fn presets(node: &mut Node, args: &Args, words: &[&str]) -> Result<()> {
+    let state = node.state()?;
+    let (op, name, model) = match words {
+        ["list"] => ("list", None, None),
+        ["list", model] => ("list", None, Some(launch::model_id(model))),
+        [op @ ("save" | "delete"), name] => (*op, Some(*name), Some(active(&state)?.into())),
+        [op @ ("save" | "delete"), name, model] => {
+            (*op, Some(*name), Some(launch::model_id(model)))
+        }
+        _ => return Err("使用 preset list [MODEL] 或 preset save|delete NAME [MODEL]".into()),
+    };
+    let mut p = json!({});
+    if let Some(id) = &model {
+        p["id"] = json!(id)
+    }
+    if let Some(name) = name {
+        p["name"] = json!(name)
+    }
+    if op == "save" {
+        let mut opts = if words.len() == 2 {
+            let engine = &state["engine"];
+            if engine["status"] != "ready" {
+                return Err("模型尚未就绪".into());
+            }
+            if engine["options"].is_object() {
+                engine["options"].clone()
+            } else {
+                json!({"context":engine["context"]})
+            }
+        } else {
+            json!({})
+        };
+        overlay(&mut opts, &args.options)?;
+        p["options"] = opts;
+        p["replace"] = json!(args.replace);
+    }
+    let result = node.call(&format!("preset.{op}"), p)?;
+    if args.json {
+        println!("{result}")
+    } else if op == "list" {
+        for item in result["presets"].as_array().ok_or("预设列表无效")? {
+            let mut opts = item["options"].clone();
+            opts.as_object_mut()
+                .ok_or("预设无效")?
+                .retain(|_, v| v != 0 && v != "auto" && v.as_array().is_none_or(|a| !a.is_empty()));
+            println!(
+                "{}  {}  {opts}",
+                launch::alias(text(&item["id"])),
+                text(&item["name"])
+            );
+        }
+    } else {
+        println!(
+            "{} · {}",
+            if op == "save" {
+                "已保存"
+            } else {
+                "已删除"
+            },
+            name.unwrap()
+        )
+    }
+    Ok(())
+}
+fn pull(node: &mut Node, id: &str, as_json: bool) -> Result<()> {
+    let mut state = node.state()?;
+    let mut started = false;
+    loop {
+        let m = state["models"]
+            .as_array()
+            .and_then(|ms| ms.iter().find(|m| m["id"] == id))
+            .ok_or("未找到该模型，请先运行 fastllm-hub list")?;
+        match text(&m["status"]) {
+            "installed" => {
+                if as_json {
+                    println!("{m}")
+                } else {
+                    println!("{id} · 已就绪 · {}", text(&m["file"]))
+                }
+                return Ok(());
+            }
+            "downloading" | "verifying" => {
+                if !as_json {
+                    eprint!(
+                        "\r{id}  {}  {} / {} MiB   ",
+                        text(&m["status"]),
+                        m["bytes"].as_u64().unwrap_or(0) >> 20,
+                        m["size"].as_u64().unwrap_or(0) >> 20
+                    )
+                }
+                if let Err(e) = pause(600) {
+                    if started {
+                        let _ = node.call("model.pause", json!({"id":id}));
+                    }
+                    return Err(e);
+                }
+                state = node.state()?;
+            }
+            "available" | "paused" if !started => {
+                state = node.call("model.download", json!({"id":id}))?;
+                started = true;
+            }
+            _ => {
+                return Err(m["error"]
+                    .as_str()
+                    .unwrap_or("下载已停止或当前模型目录无效")
+                    .into())
+            }
+        }
+    }
+}
+fn print_preview(p: &Value, as_json: bool) {
+    if as_json {
+        println!("{p}");
+        return;
+    }
+    println!(
+        "{} · GPU {} · 每卡预算 {} MiB · 主存预算 {} MiB",
+        text(&p["engine"]),
+        p["devices"],
+        p["gpu_mib"],
+        p["host_mib"]
+    );
+    if let Some(plans) = p["plans"].as_array() {
+        for (i, plan) in plans.iter().enumerate() {
+            println!("[{i}] {} · {} · context {} · concurrency {} · prefix {} · {} × {} · KV {} · peak {} MiB / GPU · host {} MiB",
+                text(&plan["mode"]),text(&plan["parallel"]),plan["context"],plan["concurrency"],plan["prefix_cache"],text(&plan["speculative"]),plan["draft_tokens"],text(&plan["kv"]),plan["estimate_mib"]["peak"],plan["estimate_mib"]["host"]);
+        }
+    }
+}
+fn is_directory(model: &str) -> bool {
+    if model.contains(['\\', '/']) || matches!(model, "." | "..") {
+        return true;
+    }
+    let id = launch::model_id(model);
+    launch::alias(&id) == id && Path::new(model).is_dir()
+}
+fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
+    let path = Path::new(model);
+    let id = if is_directory(model) {
+        match &mut node {
+            Node::Local(s) => s.mount(path)?,
+            Node::Remote(_) => return Err("远程节点只接受模型 ID，请在节点本机指定模型目录".into()),
+        }
+    } else {
+        launch::model_id(model)
+    };
+    let state = node.state()?;
+    let found = state["models"]
+        .as_array()
+        .and_then(|list| list.iter().find(|m| m["id"] == id))
+        .ok_or("模型未登记，请运行 fastllm-hub list 或传入本机模型目录")?;
+    if found["status"] != "installed" {
+        return Err(format!(
+            "权重未就绪，请检查模型目录或运行 fastllm-hub pull {}",
+            launch::alias(&id)
+        ));
+    }
+    if !a.dry
+        && !serve
+        && state["engine"]["status"] == "ready"
+        && state["engine"]["id"] == id
+        && a.options == json!({})
+        && a.preset.is_none()
+        && a.candidate.is_none()
+    {
+        if a.prompt.is_none() {
+            show_engine(&state["engine"], a.json);
+            return Ok(());
+        }
+        return node.answer(
+            &id,
+            a.prompt.as_deref(),
+            a.max_tokens.unwrap_or(512),
+            a.json,
+        );
+    }
+    if let Some(name) = &a.preset {
+        let saved = node.call("preset.list", json!({"id":id}))?;
+        let mut o = saved["presets"]
+            .as_array()
+            .and_then(|items| items.iter().find(|p| p["name"] == *name))
+            .ok_or("该模型没有这个预设")?["options"]
+            .clone();
+        overlay(&mut o, &a.options)?;
+        a.options = o;
+    }
+    let p = node.preview(&id, &a.options)?;
+    if a.dry {
+        print_preview(&p, a.json)
+    }
+    let index = a.candidate.unwrap_or(0);
+    let Some(plan) = p["plans"].get(index) else {
+        if p["plans"].get(0).is_some() {
+            return Err("候选方案不存在".into());
+        }
+        return Err(format!(
+            "预算不足，每卡还需 {} MiB，主存还需 {} MiB",
+            p["gpu_short_mib"], p["host_short_mib"]
+        ));
+    };
+    if a.dry {
+        return Ok(());
+    }
+    if !a.json {
+        eprintln!(
+            "{} · GPU {} · {} · context {} · concurrency {} · {}",
+            text(&p["engine"]),
+            p["devices"],
+            text(&plan["mode"]),
+            plan["context"],
+            plan["concurrency"],
+            text(&plan["speculative"])
+        )
+    }
+    let req = json!({"id":id,"plan_id":p["plan_id"],"candidate":index});
+    if let Node::Local(s) = node {
+        if a.prompt.is_none() {
+            return server::managed(
+                a.port.unwrap_or(if serve { 8000 } else { DEFAULT }),
+                *s,
+                req,
+                serve,
+                a.json,
+            );
+        }
+        node = Node::Local(s);
+    }
+    node.call("engine.start", req)?;
+    loop {
+        pause(220)?;
+        let state = node.state()?;
+        if let Some(e) = state["error"].as_str() {
+            return Err(e.into());
+        }
+        let e = &state["engine"];
+        if e["id"] != id || e["status"] == "stopping" {
+            return Err("启动已取消或模型已切换".into());
+        }
+        if e["status"] == "ready" {
+            if a.prompt.is_some() {
+                return node.answer(
+                    &id,
+                    a.prompt.as_deref(),
+                    a.max_tokens.unwrap_or(512),
+                    a.json,
+                );
+            }
+            show_engine(e, a.json);
+            return Ok(());
+        }
+    }
+}
+
+pub fn run(input: &[&str]) -> Result<()> {
+    if input.contains(&"--help") {
+        println!("{}", crate::help());
+        return Ok(());
+    }
+    let mut a = Args::parse(input)?;
+    let words = std::mem::take(&mut a.words);
+    let refs = words.iter().map(String::as_str).collect::<Vec<_>>();
+    let v = refs[0];
+    let local_only = v == "serve"
+        || a.port.is_some()
+        || v == "run" && refs.get(1).is_some_and(|m| is_directory(m));
+    let port = a.connect.unwrap_or(DEFAULT);
+    let use_service = a.connect.is_some()
+        || (!local_only
+            && TcpStream::connect_timeout(
+                &([127, 0, 0, 1], port).into(),
+                Duration::from_millis(500),
+            )
+            .is_ok());
+    let mut node = if use_service {
+        // Identify the control service before sending prompts or changing state.
+        let mut remote = Node::Remote(Relay::new(port));
+        let hello = remote.call("hello", json!({}))?;
+        if hello["mode"] != "studio" || hello["inference"] != true {
+            return Err(format!("端口 {port} 未提供 FastLLM Hub 推理服务"));
+        }
+        remote
+    } else {
+        Node::Local(Box::new(Studio::new()?))
+    };
+    server::install_signals()?;
+    match refs.as_slice() {
+        ["run" | "serve", model] => return start(node, a, model, v == "serve"),
+        ["list"] => {
+            let s = node.state()?;
+            if a.json {
+                println!("{}", s["models"])
+            } else {
+                for m in s["models"].as_array().ok_or("模型列表无效")? {
+                    let id = text(&m["id"]);
+                    println!(
+                        "{:<24} {:<14} {:<12} {}",
+                        launch::alias(id),
+                        id,
+                        text(&m["status"]),
+                        text(&m["name"])
+                    )
+                }
+            }
+        }
+        ["pull", model] => return pull(&mut node, &launch::model_id(model), a.json),
+        ["ps"] => show_engine(&node.state()?["engine"], a.json),
+        ["stop"] => {
+            let state = node.state()?;
+            let id = active(&state)?;
+            let s = node.call("engine.stop", json!({"id":id}))?;
+            if a.json {
+                println!("{}", s["engine"])
+            } else {
+                println!("{id} · {}", text(&s["engine"]["status"]))
+            }
+        }
+        ["bench"] => {
+            let state = node.state()?;
+            return node.answer(active(&state)?, None, 0, a.json);
+        }
+        ["api-key"] => {
+            let key = node.call("api.key", json!({}))?;
+            if a.json {
+                println!("{key}")
+            } else {
+                println!("{}", text(&key["key"]))
+            }
+        }
+        ["preset", rest @ ..] => return presets(&mut node, &a, rest),
+        _ => return Err(crate::help()),
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn turn_off_drafts() {
+        let mut opts =
+            json!({"speculative":"mtp","draft_tokens":3,"threshold":"0.2","context":16384});
+        overlay(&mut opts, &json!({"speculative":"off"})).unwrap();
+        assert_eq!(opts, json!({"speculative":"off","context":16384}));
+        assert!(overlay(&mut opts, &json!({"speculative":"off","draft_tokens":2})).is_err());
+    }
+    #[test]
+    fn alias_or_directory() {
+        assert!(!is_directory("fastq4"));
+        assert!(!is_directory("nano"));
+        assert!(is_directory("./fastq4"));
+        assert!(is_directory(r"D:\models\qwen"));
+    }
+    #[test]
+    fn parse_launch() {
+        let a = Args::parse(&[
+            "run",
+            "nano",
+            "--context",
+            "64K",
+            "--devices=1,0",
+            "--dry-run",
+            "--concurrency",
+            "2",
+        ])
+        .unwrap();
+        assert_eq!(
+            a.options,
+            json!({"context":65536,"devices":[1,0],"concurrency":2})
+        );
+        assert!(a.dry);
+        for params in [
+            &["run", "qwen4", "--bad", "x"][..],
+            &["pull", "qwen4", "--context", "64K"],
+            &["run", "nano", "--devices", "1,1"],
+            &["run", "qwen4", "--preset"],
+            &["run", "nano", "--context", "64K", "--context", "4K"],
+            &["serve", "nano", "--prompt", "test"],
+            &["run", "nano", "--connect", "0"],
+        ] {
+            assert!(Args::parse(params).is_err(), "{params:?}");
+        }
+    }
+}

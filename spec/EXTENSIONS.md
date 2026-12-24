@@ -63,7 +63,12 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 | api.state、api.rotate | 空对象 | 获取状态或重置会话密钥，仅返回密钥尾号 |
 | api.configure | enabled 布尔值 | 开关本机推理服务 |
 | api.key | 空对象 | 仅在开启后返回当前推理密钥，供用户复制 |
-| engine.start | id、context | 当前状态，等待 engine.status 为 ready 再生成 |
+| preset.list | 可选 id | 查询节点全量或指定模型的预设 |
+| preset.save | id、name、options、可选 replace | 按模型保存启动选项，同名覆盖需要 replace 为 true |
+| preset.delete | id、name | 删除指定预设，返回该模型剩余预设 |
+| engine.plan | id、可选 options | 返回 plan_id，见 [Launch v1](LAUNCH_V1.md) |
+| engine.plan.read | id 为 plan_id | 查询预览，返回 planning 或 ready，完成后含 plans 和对应的 [commands](CLI_V1.md) |
+| engine.start | id、plan_id、candidate 或兼容的 id、context | 当前状态，等待 engine.status 为 ready 再生成 |
 | engine.stop | id | 停止引擎或取消正在进行的加载 |
 | chat.send | id、messages、temperature、max_tokens | 本次生成的独立 id |
 | chat.read、chat.cancel | 生成 id | 累计文本、耗时、结束原因、done 和错误信息 |
@@ -93,7 +98,7 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 {"version":1,"request_id":"review-1","method":"agent.run","params":{"agent":"dsh","version":"0.3.0-rc.4","model":"fastq4","prompt":"用一句话解释 C++ 的 RAII。"}}
 ```
 
-任务类型为 install 或 run。轮询 agent.read 至状态为 done、failed 或 cancelled。取消后可能短暂处于 cancelling。安装超时 900 秒，运行超时 240 秒。运行期间暂停接受新对话、模型停止和版本变更。服务只在内存中保存最近 16 个结束任务，连接同一节点的客户端均可读取。客户端提供最多 32 轮历史，每项只允许包含 user 和 assistant 两段文本，合计与本轮正文不超过 48 KiB。对 Codex，agent.read 会提供启动与恢复阶段 phase，成功后返回 thread。下轮可传回同一版本和模型的 thread，使用原生会话恢复，此时 history 应为空。其他 CLI 使用临时进程，FastLLM Hub 注入此前的消息对。附件以 UTF-8 文本合入 prompt，合计最多 32 KiB，JSON 请求仍受传输上限约束。
+任务类型为 install 或 run。轮询 agent.read 至状态为 done、failed 或 cancelled。取消后可能短暂处于 cancelling。安装超时 900 秒，运行超时 240 秒。运行期间占用模型的一个请求槽位，暂停模型停止和版本变更。服务只在内存中保存最近 16 个结束任务，连接同一节点的客户端均可读取。客户端提供最多 32 轮历史，每项只允许包含 user 和 assistant 两段文本，合计与本轮正文不超过 48 KiB。对 Codex，agent.read 会提供启动与恢复阶段 phase，成功后返回 thread。下轮可传回同一版本和模型的 thread，使用原生会话恢复，此时 history 应为空。其他 CLI 使用临时进程，FastLLM Hub 注入此前的消息对。附件以 UTF-8 文本合入 prompt，合计最多 32 KiB，JSON 请求仍受传输上限约束。
 
 Harness 官方页面使用独立的会话记录。轮询 agent.state 的 web，启动中 path 为 null，就绪后为当前工作区的相对路径。进程退出时 web 变为 null。桌面 IPC 另返回 surface_port。路径随进程重启作废，调用者无需接触 Harness 登录凭据。官方会话的模型请求进入 metrics.recent，不占用 agent.read 的任务列表。
 

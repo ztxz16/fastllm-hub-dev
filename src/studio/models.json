@@ -1,6 +1,7 @@
 [
   {
     "id": "fastq4",
+    "family": "qwen4",
     "name": "Qwen4 35B A3B · NVFP4",
     "file": "Qwen4-35B-A3B-NVFP4",
     "repo": "RadixArk/Qwen4-35B-A3B-NVFP4",
@@ -91,6 +92,7 @@
   },
   {
     "id": "fastq4-fp8",
+    "family": "qwen4",
     "name": "Qwen4 35B A3B · FP8",
     "file": "Qwen4-35B-A3B-FP8",
     "repo": "Qwen/Qwen4-35B-A3B-FP8",
@@ -286,6 +288,52 @@
         "name": "tokenizer_config.json",
         "size": 7334,
         "sha256": "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15"
+      }
+    ]
+  },
+  {
+    "id": "fastmuse",
+    "family": "muse_glimmer",
+    "name": "Muse Glimmer 30B · FP8 Block",
+    "file": "Muse-Glimmer-30B-FP8-block",
+    "repo": "RedHatAI/Muse-Glimmer-30B-FP8-block",
+    "quant": "FP8 Block",
+    "intro": "稠密模型，支持文本对话、前缀缓存和可选 DFlash2。当前受管模式需要单张 SM120 显卡。",
+    "files": [
+      {
+        "name": "LICENSE",
+        "size": 11358,
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      {
+        "name": "USAGE_POLICY.md",
+        "size": 5230,
+        "sha256": "98a14dab9fd97de1666dc8589d399efab1e7fc3ba4e6230d037d6637ba9481d3"
+      },
+      {
+        "name": "config.json",
+        "size": 6491,
+        "sha256": "5f1476af88c0462bc448f05b36eaa4c2fae3bbe3cfafc2f281c7bf452958b8f8"
+      },
+      {
+        "name": "model.safetensors.index.json",
+        "size": 175404,
+        "sha256": "22970c4e6b652245647b907d908147798d49e316623f43d1c611b1a12c79ba2d"
+      },
+      {
+        "name": "tokenizer.json",
+        "size": 28129897,
+        "sha256": "c9dbee66967b58f31a7c27f723c3760da3526ccd0427578e8905b0abb0031c4d"
+      },
+      {
+        "name": "model-00001-of-00002.safetensors",
+        "size": 28176516456,
+        "sha256": "a7a144a0bfe2491c57e8f35e903a973777923879dfbe005642a4480a9dea94d8"
+      },
+      {
+        "name": "model-00002-of-00002.safetensors",
+        "size": 6216318704,
+        "sha256": "d532cf48fc25808b5f3fd5556cc2862705303d18362640796c43d2d51a3e44e0"
       }
     ]
   }

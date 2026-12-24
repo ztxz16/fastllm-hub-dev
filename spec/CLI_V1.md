@@ -1,0 +1,102 @@
+# FastLLM Hub CLI v1
+
+FastLLM Hub 按模型选择引擎，CLI、Web 和桌面端共用 [Launch v1](LAUNCH_V1.md)。日常操作只需要一个 `fastllm-hub`。平台使用 Rust，独立引擎使用 C++ / CUDA。普通命令无需 Python 或 Node.js。
+
+## 第一次启动
+
+在有权重和引擎的节点上运行。先查看可用模型，再预览和启动。
+
+```sh
+fastllm-hub list
+fastllm-hub pull qwen4-35b-nvfp4
+fastllm-hub run qwen4 --profile agent --context 64K --concurrency 2 --dry-run
+fastllm-hub run qwen4 --profile agent --context 64K --concurrency 2
+```
+
+`run` 默认复用 127.0.0.1 上的 17861 节点。没有节点时在前台创建服务，Ctrl+C 退出。在另一个终端运行以下命令。
+
+```sh
+fastllm-hub ps
+fastllm-hub run qwen4 --prompt "用一句话介绍你自己" --max-tokens 128
+fastllm-hub bench
+fastllm-hub preset save my-agent
+fastllm-hub preset list
+fastllm-hub stop
+fastllm-hub run qwen4 --preset my-agent --context 32K
+```
+
+- 已有同名模型就绪且未指定启动选项时，`run` 复用进程。指定启动选项会重新规划并启动，替换模型前检查在途请求。只有 `--prompt` 且没有节点时，生成完即释放临时进程。
+- `stop` 卸载当前模型，节点保持可用。`bench` 与仪表盘使用相同的单请求样例。Prefill 估计值用未缓存输入除以首 token 延迟，Decode 使用首末输出时间差。短输出或全缓存时相应速率可能为空。
+- `pull` 使用模型库下载、断点续传和校验逻辑。已安装时直接返回。Nano 和 DeepSeek V4.1 当前由管理员提供本地权重。
+- `--json` 输出便于脚本处理。预览用 `--dry-run`，候选编号从 0 开始，`--candidate 1` 选第一个备选。预算不足、固定参数冲突或候选不存在时 Hub 命令以非零状态退出。
+- 服务只监听本机。访问转发后的远程节点时，管理命令显式添加 `--connect 本机端口`。该参数只接受端口号，连接失败即报错。参见[无桌面部署](HEADLESS.md)。
+
+## 提供推理 API
+
+```sh
+fastllm-hub serve qwen4 --port 8000 --profile api --concurrency 4
+```
+
+此命令创建独立前台节点，开启带密钥的 [推理 API](ENGINE_API.md)。含 Web 的版本在同一端口提供工作台。另开终端执行 `fastllm-hub ps --connect 8000` 或 `fastllm-hub bench --connect 8000`。需要读取本次密钥时使用 `fastllm-hub api-key --connect 8000`，请勿将输出写入共享日志。Hub 的 `--port 0` 可自动选择可用端口。
+
+原有 `fastllm-hub serve 17861` 启动空节点，API 初始关闭。`fastllm-hub serve 17862 --connect 17861` 仍可作为 Web 中继。命令行管理的是目标端口上的同一个推理进程。
+
+## 模型与选项
+
+| 名称 | 快捷名 | 引擎 | 权重配置 |
+|---|---|---|---|
+| qwen4-35b-nvfp4 | qwen4 | fastq4 | FASTLLM_HUB_QWEN4_DIR 或下载 |
+| qwen4-35b-fp8 | qwen4-fp8 | fastq4 | FASTLLM_HUB_QWEN4_FP8_DIR 或下载 |
+| muse-glimmer | muse | fastmuse | FASTLLM_HUB_FASTMUSE_DIR 或下载 |
+| nano | fastnano | fastnano | FASTLLM_HUB_FASTNANO_DIR |
+| deepseek-v41 | fastdsv41 | fastdsv41 | FASTLLM_HUB_FASTDSV41_DIR |
+
+引擎可放在程序或数据目录的 `engines/<引擎名>/<引擎名>`，也可使用 [README](../README.md) 列出的绝对路径变量。节点本机支持 `fastllm-hub run /models/qwen4 --dry-run`。同名目录请用 `./qwen4` 明确指定。按目录加载只在当前进程挂载，按模型架构与量化类型选择内置 ID。远程调用只接受节点已登记的 ID 或别名。
+
+| 选项 | 含义 |
+|---|---|
+| `--engine` / `--profile` | 自动或指定兼容引擎，用途为 auto、chat、api、agent、long |
+| `--devices 0,1` / `--parallel tp` | 一至两张可见 GPU 的物理编号，支持 tp 或 pp |
+| `--gpu-memory 16G` / `--host-memory 64G` | 每卡预算与主存预算，默认单位 MiB，G 为 1024 MiB。预算用于规划 |
+| `--context 256K` / `--concurrency 4` | 每个请求的上下文与并发容量，K 为 1024，1M 为 1048576 |
+| `--resident 16K` / `--chunk 4K` | 常驻 KV 长度与预填充分块，具体限制由引擎检查 |
+| `--offload` / `--memory` | 专家混推 allow 或 deny，内存管理 strict 或 pooled |
+| `--prefix-cache` / `--speculative` | 前缀缓存 on 或 off，推测 off、mtp、dflash2 或 dspark |
+| `--draft-tokens 3` / `--threshold 0.2` | 草稿长度与置信阈值，支持范围见 `fastllm-hub --help` |
+| `--kv` / `--precision` | KV 格式或计算精度，依赖硬件与权重支持。FastQ4 的 `--precision fp8` 要求 FP8 权重，使用模型默认的 MoE 激活类型 |
+| `--threads` / `--engram` | 引擎线程数及 DeepSeek 表的 mmap 或 cpu 策略 |
+
+## 节点预设与复制命令
+
+```sh
+fastllm-hub preset save dev qwen4 --context 32K --gpu-memory 16G
+fastllm-hub preset save dev qwen4 --profile agent --context 64K --replace
+fastllm-hub run qwen4 --preset dev --context auto --dry-run
+fastllm-hub preset delete dev qwen4
+```
+
+预设按模型 ID 和名称存放在节点数据目录的 `presets-v1.json`。保存或删除时省略模型表示当前模型，省略模型保存时沿用当前用户选项。指定模型保存会写入刚提供的选项。同名覆盖须明确指定 `--replace`。启动时显式参数优先于预设，未指定的项自动规划。关闭推测会清除继承的草稿长度和阈值。
+
+在启动预览里选定方案后点击「复制命令」。返回的 `fastllm-hub serve` 行固定当前候选的上下文、并发、推测等参数，保留手动设备与预算。自动探测的显存、目录和密钥不会写进命令。请在配置了相同模型的节点运行，可追加 `--dry-run` 校验当前资源。使用临时目录挂载时，请把复制出的模型名换成该目录。
+
+[FastMuse 接入说明](FASTMUSE.md) 列出了草稿目录、受管参数和硬件限制。请使用已接入 FastLLM Hub 统一命令和环境变量的引擎构建。
+
+## 不安装 Hub 的独立运行
+
+```sh
+fastq4 /models/qwen4 --context 64K --concurrency 4 --port 8000
+fastmuse /models/muse --context 16K --concurrency 2 --dry-run
+fastnano /models/nano --context 64K --concurrency 4 --dry-run
+fastdsv41 /models/deepseek --context 64K --concurrency 4 --dry-run
+fastq4 /models/qwen4 --hub --kv fp16 --dry-run
+```
+
+四个引擎接入统一 CLI 后均提供 `--hub-help` 和 `--describe-json`。出现 `--concurrency`、`--dry-run` 或带单位的上下文等统一写法时进入规划模式。仅使用重名参数（如纯数字的 `--context 4096`）时请在模型后加 `--hub`。旧版原生选项保持原入口，统一模式只接受统一选项。独立模式的 `--dry-run` 返回 JSON，请检查 plans 是否为空。启动时运行引擎原生 HTTP 服务，默认端口 8000，不提供 Hub 的密钥网关、工作台或节点预设。
+
+## 开发验证
+
+在已配置权重、引擎程序和可见 GPU 的空闲 Linux 节点执行。测试自行创建临时目录和端口，启动 Qwen4 NVFP4 并校验 CLI 与各已配置引擎的一致性。可指定额外模型实测切换。
+
+```sh
+FASTLLM_HUB_SERVER=./target/release/fastllm-hub node tests/cli.mjs qwen4-fp8 nano muse
+```

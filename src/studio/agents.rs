@@ -107,7 +107,7 @@ pub struct Agents {
     history: VecDeque<Report>,
     web: Option<harness::Web>,
     pub(super) route: super::surface::Route,
-    slot: super::gateway::Slot,
+    pub(super) slot: super::gateway::Slot,
 }
 impl Adapter {
     fn digest(&self, v: &str) -> Result<&str> {

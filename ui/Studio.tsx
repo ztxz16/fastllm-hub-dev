@@ -42,6 +42,8 @@ import {
 import { call, type StudioState, type LocalModel, type Answer, type ChatMessage } from './api'
 import { modelLabel } from './metrics'
 import './studio.css'
+const LaunchPanel = lazy(async () => ({ default: (await import('./Launch')).LaunchPanel }))
+import type { PlanChoice } from './api'
 const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
 const ModelFit = lazy(async () => ({ default: (await import('./ModelFit')).ModelFit }))
 import { Agents, AgentHome, agentRoute, UpdateCenter } from './Agents'
@@ -301,7 +303,7 @@ export function Studio() {
   const [busy, generate] = useState(false)
   const [key, setKey] = useState('')
   const [settings, configure] = useState(() =>
-    read('options', { temperature: 0.65, context: 16384, max_tokens: 768, system: '' }),
+    read('options', { temperature: 0.65, max_tokens: 768, system: '' }),
   )
   const input = useRef<HTMLTextAreaElement>(null)
   const feed = useRef<HTMLDivElement>(null)
@@ -351,10 +353,13 @@ export function Studio() {
     go('chat')
     setTimeout(() => input.current?.focus(), 50)
   }
+  function configureLaunch(m: LocalModel) {
+    setTarget(m)
+    setPanel('switch')
+  }
   function openModel(m: LocalModel) {
     if (active && active.id !== m.id) {
-      setTarget(m)
-      setPanel('switch')
+      configureLaunch(m)
       return
     }
     choose(m.id)
@@ -412,6 +417,7 @@ export function Studio() {
   async function control(
     method: 'engine.start' | 'engine.stop' | 'model.download' | 'model.pause' | 'switch',
     m: LocalModel,
+    selection?: PlanChoice,
   ) {
     if (pending) return
     lock(true)
@@ -427,10 +433,7 @@ export function Studio() {
       }
       const s =
         method === 'engine.start'
-          ? await call(method, {
-              id: m.id,
-              context: settings.context,
-            })
+          ? await call(method, selection ? { id: m.id, ...selection } : { id: m.id, context: 16384 })
           : await call(method, { id: m.id })
       ++seq.current
       setInfo(s)
@@ -460,7 +463,7 @@ export function Studio() {
           disabled={pending || loading || busy || !m.supported || !online}
           title={!m.supported ? '请配置推理引擎' : ''}
           className="fh-btn primary"
-          onClick={() => (active ? openModel(m) : control('engine.start', m))}
+          onClick={() => configureLaunch(m)}
         >
           <Play />
           {!m.supported ? '未配置引擎' : active ? '切换模型' : '启动模型'}
@@ -996,7 +999,7 @@ export function Studio() {
                               开始对话
                             </button>
                           ) : m.status === 'installed' ? (
-                            <small title={m.file}>服务端已就绪</small>
+                            <small title={m.file}>{m.supported ? '权重已就绪' : '待配置引擎'}</small>
                           ) : m.local ? (
                             <small title={m.file}>请检查节点目录</small>
                           ) : (
@@ -1089,10 +1092,31 @@ export function Studio() {
                           ))}
                         </div>
                         {ready && (
-                          <button className="fh-text" onClick={() => openModel(active)}>
-                            进入对话
-                            <ArrowRight />
-                          </button>
+                          <div className="fh-row">
+                            <span>
+                              {engine?.concurrency ?? 1} 并发 · 前缀缓存{engine?.prefix_cache ? '开' : '关'}{' '}
+                              {engine?.plan &&
+                                ' · ' +
+                                  (engine.plan.mode === 'gpu' ? 'GPU 计算' : '混合推理') +
+                                  ' · ' +
+                                  (engine.plan.speculative === 'off'
+                                    ? '无推测'
+                                    : engine.plan.speculative.toUpperCase() +
+                                      ' × ' +
+                                      engine.plan.draft_tokens)}
+                            </span>
+                            <button
+                              className="fh-text"
+                              disabled={pending || busy}
+                              onClick={() => configureLaunch(active)}
+                            >
+                              调整配置
+                            </button>
+                            <button className="fh-text" onClick={() => openModel(active)}>
+                              进入对话
+                              <ArrowRight />
+                            </button>
+                          </div>
                         )}
                       </>
                     ) : (
@@ -1171,24 +1195,19 @@ export function Studio() {
         </Modal>
       )}
       {panel === 'switch' && target && (
-        <Modal title="切换模型？" close={() => setPanel(null)}>
-          <p>
-            {ready && active
-              ? `将停止 ${active.name} 并启动 ${target.name}。聊天记录会保留。`
-              : '当前模型状态已改变，请重新选择。'}
-          </p>
-          <div className="fh-row">
-            <button className="fh-btn" onClick={() => setPanel(null)}>
-              取消
-            </button>
-            <button
-              className="fh-btn primary"
-              disabled={!ready || !active || busy || pending}
-              onClick={() => control('switch', target)}
-            >
-              确认切换
-            </button>
-          </div>
+        <Modal title="启动配置" close={() => setPanel(null)}>
+          <Suspense fallback={<p>正在加载启动配置…</p>}>
+            <LaunchPanel
+              key={target.id + ':' + (engine?.pid ?? 'idle')}
+              initial={
+                active?.id === target.id ? (engine?.options ?? { context: engine?.context }) : undefined
+              }
+              model={target}
+              active={active}
+              disabled={busy || pending || loading || !online}
+              onStart={(choice) => control(choice || !active ? 'engine.start' : 'switch', target, choice)}
+            />
+          </Suspense>
         </Modal>
       )}
       {panel === 'delete' && (
@@ -1247,25 +1266,20 @@ export function Studio() {
               ))}
             </select>
           </label>
-          <div className="fh-section-name">下次启动模型时生效</div>
-          <label>
-            上下文长度
-            <select
-              value={settings.context}
-              onChange={(e) => configure({ ...settings, context: +e.target.value })}
+          {model?.status === 'installed' && model.supported && (
+            <button
+              className="fh-btn"
+              disabled={pending || busy || loading}
+              onClick={() => configureLaunch(model)}
             >
-              {[2048, 4096, 8192, 16384].map((c) => (
-                <option key={c} value={c}>
-                  {c} tokens
-                </option>
-              ))}
-            </select>
-          </label>
+              配置模型启动参数
+            </button>
+          )}
 
           <div className="fh-row">
             <button
               className="fh-text"
-              onClick={() => configure({ temperature: 0.65, context: 16384, max_tokens: 768, system: '' })}
+              onClick={() => configure({ temperature: 0.65, max_tokens: 768, system: '' })}
             >
               <RotateCw />
               恢复默认

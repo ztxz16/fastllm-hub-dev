@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { modelLabel, summarize, recommend } from '../ui/metrics.ts'
+import { modelLabel, summarize } from '../ui/metrics.ts'
 test('model labels distinguish mounted engines with the same file format', () => {
-  for (const id of ['fastnano', 'fastdsv41']) {
+  for (const id of ['fastnano', 'fastdsv41', 'fastmuse']) {
     assert.equal(modelLabel({ id, local: true, quant: 'Safetensors' }), id)
   }
   assert.equal(modelLabel({ id: 'fastq4-fp8', quant: 'FP8' }), 'FP8')
@@ -24,10 +24,7 @@ test('aggregate durations are weighted, cached tokens excluded, peak uses suffic
 })
 test('empty and tiny samples cannot produce peaks or invented numbers', () => {
   for (const k of ['peak', 'ttft', 'decode', 'prefill']) assert.equal(summarize([])[k], null)
-  assert.equal(
-    summarize([{ prompt: 70, cached: 0, tokens: 10, first_us: 1000, decode_us: 100 }]).peak,
-    null,
-  )
+  assert.equal(summarize([{ prompt: 70, cached: 0, tokens: 10, first_us: 1000, decode_us: 100 }]).peak, null)
 })
 
 test('non-streamed usage and errors do not skew throughput or percentiles', () => {
@@ -49,15 +46,4 @@ test('non-streamed usage and errors do not skew throughput or percentiles', () =
   assert.equal(m.rows.length, 3)
   assert.equal(m.rows.at(-1).first, null)
   assert.equal(m.peak, null)
-})
-
-test('model advice requires measured headroom and prefers installed models', () => {
-  const models = [
-    { supported: true, size: 20 * 2 ** 30, status: 'available' },
-    { supported: true, size: 40 * 2 ** 30, status: 'installed' },
-  ]
-  assert.equal(recommend(models, { total: null, used: 0 }), null)
-  assert.equal(recommend(models, { total: 24576, used: 2048 }).model, null)
-  assert.equal(recommend(models, { total: 24576, used: 256 }).model, models[0])
-  assert.equal(recommend(models, { total: 73728, used: 256 }).model, models[1])
 })

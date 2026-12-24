@@ -14,6 +14,10 @@ impl Relay {
             port,
             client: ureq::Agent::config_builder()
                 .proxy(None)
+                // The Agent surface forwards exactly one HTTP request per socket.
+                // With a tunnel its FIN may arrive after the next RPC starts.
+                // Never replay a mutation to recover from a stale connection.
+                .max_idle_connections(0)
                 .max_redirects(0)
                 .timeout_global(Some(Duration::from_secs(6)))
                 .build()
@@ -25,6 +29,14 @@ impl Relay {
         let mut post = self.client.post(&self.endpoint);
         if forwarded {
             post = post.header("X-FastLLM-Hub-Relay", "1");
+        }
+        // A planned start rechecks device budgets and weight metadata before
+        // retiring the old process. Do not time out while that check runs.
+        if request.method == "engine.start" {
+            post = post
+                .config()
+                .timeout_global(Some(Duration::from_secs(60)))
+                .build();
         }
         let mut response = post
             .header("X-FastLLM-Hub", "1")

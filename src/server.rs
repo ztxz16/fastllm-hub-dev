@@ -52,10 +52,52 @@ extern "C" fn on_stop(_: libc::c_int) {
     STOPPING.store(true, Ordering::Relaxed);
 }
 
+pub fn install_signals() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    // Only signal the main thread here. It owns Studio and reaps its children.
+    unsafe {
+        for sig in [libc::SIGTERM, libc::SIGINT] {
+            if libc::signal(sig, on_stop as *const () as libc::sighandler_t) == libc::SIG_ERR {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+    }
+    Ok(())
+}
+pub fn stopping() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        STOPPING.load(Ordering::Relaxed)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
 pub fn serve(port: u16, peer: Option<u16>) -> Result<()> {
+    listen(port, peer, None, None)
+}
+pub fn managed(
+    port: u16,
+    studio: Studio,
+    request: serde_json::Value,
+    api: bool,
+    json: bool,
+) -> Result<()> {
+    listen(port, None, Some(studio), Some((request, api, json)))
+}
+fn listen(
+    port: u16,
+    peer: Option<u16>,
+    local: Option<Studio>,
+    launch: Option<(serde_json::Value, bool, bool)>,
+) -> Result<()> {
     let relay = peer.map(Relay::new);
     let mut svc = if relay.is_none() {
-        Some(Studio::new()?)
+        Some(match local {
+            Some(s) => s,
+            None => Studio::new()?,
+        })
     } else {
         None
     };
@@ -79,20 +121,54 @@ pub fn serve(port: u16, peer: Option<u16>) -> Result<()> {
     if let Some(studio) = svc.as_mut() {
         studio.listen(port)
     }
-    println!("FastLLM Hub {MODE} http://{host}/ (loopback only)");
-    #[cfg(target_os = "linux")]
-    // Only signal the main thread here. It owns Studio and reaps its children.
-    unsafe {
-        for sig in [libc::SIGTERM, libc::SIGINT] {
-            if libc::signal(sig, on_stop as *const () as libc::sighandler_t) == libc::SIG_ERR {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
+    if !launch.as_ref().is_some_and(|l| l.2) {
+        println!("FastLLM Hub {MODE} http://{host}/ (loopback only)");
+    }
+    install_signals()?;
+    let mut starting = None;
+    let mut machine = false;
+    if let (Some(studio), Some((request, enable_api, json))) = (svc.as_mut(), launch) {
+        machine = json;
+        let id = request["id"].clone();
+        crate::model_cli::call_local(studio, "engine.start", request)?;
+        if enable_api {
+            crate::model_cli::call_local(
+                studio,
+                "api.configure",
+                serde_json::json!({"enabled":true}),
+            )?;
         }
+        starting = Some((id, enable_api));
     }
     loop {
         #[cfg(target_os = "linux")]
         if STOPPING.load(Ordering::Relaxed) {
             return Ok(());
+        }
+        if let (Some((id, enabled)), Some(studio)) = (&starting, svc.as_mut()) {
+            let state =
+                crate::model_cli::call_local(studio, "studio.state", serde_json::json!({}))?;
+            if let Some(e) = state["error"].as_str() {
+                return Err(e.into());
+            }
+            let e = &state["engine"];
+            if e["id"] != *id || e["status"] == "stopping" {
+                return Err("启动已取消".into());
+            }
+            if e["status"] == "ready" {
+                if machine {
+                    println!(
+                        "{}",
+                        serde_json::json!({"port":port,"api":enabled,"engine":e})
+                    )
+                } else {
+                    crate::model_cli::show_engine(e, false);
+                    if *enabled {
+                        println!("API http://{host}/v1 · 使用 fastllm-hub api-key --connect {port} 读取本次密钥")
+                    }
+                }
+                starting = None;
+            }
         }
         let Some(mut req) = server
             .recv_timeout(std::time::Duration::from_millis(300))

@@ -230,7 +230,10 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
             <ArrowUpRight />
           </button>
         </div>
-        <p>当前模型串行处理请求。繁忙时返回 429，本次启动已拒绝 {state?.rejected ?? 0} 次。</p>
+        <p>
+          当前使用 {state?.active ?? 0} / {state?.capacity ?? 0} 个请求槽位。并发已满时返回
+          429，本次启动已拒绝 {state?.rejected ?? 0} 次。
+        </p>
         {logs.map((r, i) => (
           <div className="svc-log" key={i}>
             <time>{new Date(r.at).toLocaleTimeString()}</time>

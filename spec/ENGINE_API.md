@@ -26,25 +26,25 @@ curl -N -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" -H 'Content-Type: applic
 | POST /v1/responses | 无状态 input 请求。需要携带先前上下文 |
 | POST /v1/messages | Messages 兼容子集，支持流式输出 |
 
-请求使用 JSON 和 Content-Length，网关限制 8 MiB，引擎另有自身限制。当前引擎通过[Engine API v1](ENGINE_V1.md)声明可用路径，具体字段以引擎实现为准。缺少模型 ID 时补入当前模型，指定其他模型返回 404。未启用返回 403，密钥不符返回 401，模型未就绪返回 503。当前工作台一次仅允许一路推理，冲突返回 429 与 Retry-After。流开始后仍可能收到错误事件。网关按协议转发有效载荷，Agent 专有的工具限制仅在内部适配器上执行。
+请求使用 JSON 和 Content-Length，网关限制 8 MiB，引擎另有自身限制。当前引擎通过[Engine API v1](ENGINE_V1.md)声明可用路径，具体字段以引擎实现为准。缺少模型 ID 时补入当前模型，指定其他模型返回 404。未启用返回 403，密钥不符返回 401，模型未就绪返回 503。Agent、聊天、性能测试和外部 API 共享模型的并发容量，满载时返回 429 与 Retry-After。流开始后仍可能收到错误事件。网关按协议转发有效载荷，Agent 专有的工具限制仅在内部适配器上执行。
 
 ## 引擎接入范围
 
-三个引擎均有本地启动适配器。网关在模型就绪后按实际声明过滤路径。未加载时 ready=false，protocols 列出网关可识别的协议。网关并发仍为 1，engine_max_concurrent_requests 表示底层服务能力。
+四个引擎均有本地启动适配器。网关在模型就绪后按实际声明过滤路径。未加载时 ready=false，protocols 列出网关可识别的协议。max_concurrent_requests 为当前网关并发上限，最多 128。尚未就绪时为 0，旧引擎无法报告能力时为 1。engine_max_concurrent_requests 表示底层服务能力。api.state 的 active、capacity 表示当前已用和可用总槽位，busy 表示有在途请求。配置步骤见 [Launch v1](LAUNCH_V1.md)。
 
-| 能力 | fastq4 | fastnano | fastdsv41 |
-| --- | --- | --- | --- |
-| health、models、Chat JSON 与 SSE | 有 | 有 | 有 |
-| Chat 输入、输出、命中 token | 有 | 有 | 有 |
-| Chat 流式 usage | include_usage 选项，独立尾包 | 尾包与结束原因合并 | include_usage 选项，尾包与结束原因合并 |
-| Responses | 子集 | 子集 | 无 |
-| Messages | 子集 | 无 | 无 |
-| 传统 Completions | 有 | 无 | 有 |
-| 原生能力、活跃请求、累计用量、末次耗时 | 有 | 有 | 有 |
-| 逻辑 KV 占用 | 严格模式 | 有 | 调度边界，锁忙时缺失 |
-| 空闲槽保留前缀 | 严格模式 | 有 | 未上报 |
-| 推测提议、接受 | 严格模式 MTP / DFlash2 | MTP | DSpark |
-| 批量图回放、预填充回放行数 | 严格模式 | 未上报 | 未上报 |
+| 能力 | fastq4 | fastnano | fastdsv41 | fastmuse |
+| --- | --- | --- | --- | --- |
+| health、models、Chat JSON 与 SSE | 有 | 有 | 有 | 有 |
+| Chat 输入、输出、命中 token | 有 | 有 | 有 | 有 |
+| Chat 流式 usage | include_usage 选项，独立尾包 | 尾包与结束原因合并 | include_usage 选项，尾包与结束原因合并 | include_usage 选项，尾包与结束原因合并 |
+| Responses | 子集 | 子集 | 无 | 无 |
+| Messages | 子集 | 无 | 无 | 无 |
+| 传统 Completions | 有 | 无 | 有 | 无 |
+| 原生能力、活跃请求、累计用量、末次耗时 | 有 | 有 | 有 | 有 |
+| 逻辑 KV 占用 | 严格模式 | 有 | 调度边界，锁忙时缺失 | 有 |
+| 空闲槽保留前缀 | 严格模式 | 有 | 未上报 | 有 |
+| 推测提议、接受 | 严格模式 MTP / DFlash2 | MTP | DSpark | DFlash2 |
+| 批量图回放、预填充回放行数 | 严格模式 | 未上报 | 未上报 | 有，按整步 CUDA Graph 统计 |
 
 OpenCode 使用 Chat，Codex 使用 Responses，DeepSeek Harness 使用 Messages。缺少相应路径时客户端和服务端都会阻止执行。支持路由不能保证适配所有 CLI 版本和工具事件。fastdsv41 带工具的请求可能集中发出结果，不能由一个输出片段推算 Decode。
 

@@ -46,6 +46,20 @@ for (const key of ['frequency_penalty', 'presence_penalty']) {
   assert.equal(invalid.status, 400, key)
   await invalid.text()
 }
+if (engine === 'fastmuse') {
+  if (before.requests.started === 0) assert.equal(before.batch.last_decode, null)
+  const r = await fetch(base + '/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: caps.model,
+      messages: [{ role: 'user', content: 'Hello' }],
+      max_tokens: caps.context - 1,
+    }),
+  })
+  assert.equal(r.status, 400, 'prompt and output exceed context')
+  await r.text()
+}
 assert.deepEqual((await snapshot()).requests, before.requests)
 const prompt =
   'This test exercises the reusable prefix. '.repeat(130) +
@@ -133,6 +147,11 @@ for (const [k, getter] of Object.entries({
   assert.equal(after.tokens[k] - before.tokens[k], total, k)
 }
 assert.ok(after.tokens.output > before.tokens.output)
+if (engine === 'fastmuse') {
+  // Muse replays only when each prompt contributes a single row.
+  const rows = after.graph.prefill_rows - before.graph.prefill_rows
+  assert.ok(count(after.graph.prefill_rows) && rows >= 0 && rows <= usage.length)
+}
 // Drop a stream before generation finishes. The failed request must release
 // its lane and must not contribute any successful tokens or timing.
 const cancel = new AbortController()

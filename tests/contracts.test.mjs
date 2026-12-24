@@ -59,6 +59,50 @@ test('local model, engine and chat controls share the v1 envelope', () => {
     assert.ok(!valid(method, { id, path: 'other' }))
   }
   assert.ok(valid('engine.start', { id, context: 4096 }))
+  assert.ok(valid('preset.list', {}))
+  assert.ok(valid('preset.list', { id }))
+  const preset = { id, name: '16 GiB 混推', options: { context: 65536, gpu_mib: 16384, concurrency: 2 } }
+  assert.ok(valid('preset.save', preset))
+  assert.ok(valid('preset.save', { ...preset, replace: true }))
+  assert.ok(valid('preset.delete', { id, name: preset.name }))
+  assert.ok(!valid('preset.delete', preset))
+  assert.ok(!valid('preset.save', { ...preset, name: '' }))
+  assert.ok(valid('engine.plan', { id }))
+  assert.ok(
+    valid('engine.plan', {
+      id: 'fastmuse',
+      options: { engine: 'fastmuse', kv: 'bf16', precision: 'fp8', speculative: 'dflash2', draft_tokens: 7 },
+    }),
+  )
+  assert.ok(
+    valid('engine.plan', {
+      id,
+      options: {
+        profile: 'agent',
+        context: 262144,
+        concurrency: 2,
+        devices: [6, 7],
+        threshold: '0.2',
+        speculative: 'mtp',
+      },
+    }),
+  )
+  for (const options of [
+    { args: ['--port'] },
+    { context: 1 },
+    { devices: [2, 2] },
+    { parallel: 'dp' },
+    { sm: 120 },
+    { concurrency: 129 },
+    { offload: 'true' },
+  ]) {
+    assert.ok(!valid('engine.plan', { id, options }))
+    assert.ok(!valid('preset.save', { ...preset, options }))
+  }
+  assert.ok(valid('engine.plan.read', { id: 'preview' }))
+  assert.ok(valid('engine.start', { id, plan_id: 'preview', candidate: 0 }))
+  assert.ok(!valid('engine.start', { id, plan_id: 'preview', candidate: 3 }))
+  assert.ok(!valid('engine.start', { id, plan_id: 'preview', candidate: 0, context: 4096 }))
   assert.ok(!valid('engine.start', { id, context: 0 }))
   const turn = { id, messages: [{ role: 'user', content: '你好' }], temperature: 0, max_tokens: 32 }
   assert.ok(valid('chat.send', turn))

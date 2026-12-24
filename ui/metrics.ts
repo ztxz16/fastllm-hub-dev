@@ -73,17 +73,3 @@ export function summarize(samples: Sample[]) {
   }
 }
 export type Row = ReturnType<typeof summarize>['rows'][number]
-
-export function recommend(models: LocalModel[], gpu: { total: number | null; used: number | null }) {
-  if (gpu.total == null || gpu.used == null || gpu.total <= 0 || gpu.used > gpu.total) return null
-  const free = (gpu.total - gpu.used) / 1024
-  // A screening heuristic, not an engine allocation estimate.
-  const room = free - Math.max(2, (gpu.total / 1024) * 0.1)
-  const candidates = models.filter(
-    (m) => m.supported && m.status !== 'invalid' && m.size > 0 && m.size / 2 ** 30 <= room,
-  )
-  candidates.sort(
-    (a, b) => Number(b.status === 'installed') - Number(a.status === 'installed') || a.size - b.size,
-  )
-  return { free, model: candidates[0] ?? null }
-}

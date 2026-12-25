@@ -76,6 +76,7 @@ impl Sample {
         }
     }
 }
+#[derive(Default)]
 pub struct History {
     file: PathBuf,
     samples: VecDeque<Sample>,
@@ -110,6 +111,9 @@ impl History {
         let at = sample.at;
         self.samples.push_back(sample);
         self.trim(at);
+        if self.file.as_os_str().is_empty() {
+            return;
+        }
         let tmp = self
             .file
             .with_extension(format!("{}.tmp", std::process::id()));
@@ -212,7 +216,13 @@ impl Meter {
                 || v["stop_reason"] == "max_tokens"
             {
                 "length"
-            } else if reason == Some("tool_calls") {
+            } else if reason == Some("tool_calls")
+                || v["stop_reason"] == "tool_use"
+                || v["delta"]["stop_reason"] == "tool_use"
+                || response["output"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item["type"] == "function_call"))
+            {
                 "tool_calls"
             } else {
                 "stop"

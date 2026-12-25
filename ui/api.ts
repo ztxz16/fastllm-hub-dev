@@ -141,7 +141,13 @@ export type StudioState = {
     plan?: LaunchPlan
     options?: LaunchOptions
     protocols?: string[]
-    pid?: number
+    native_protocols?: string[] | null
+    attached?: boolean
+    command?: string | null
+    image_input?: boolean
+    instance?: string
+    gpus?: string | null
+    pid?: number | null
     device?: string
     loaded_ms?: number
     elapsed?: number

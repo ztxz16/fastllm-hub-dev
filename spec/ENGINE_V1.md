@@ -12,14 +12,15 @@ FastLLM Hub 为单个进程分配回环地址上的端口，启动后依次检�
 | GET /v1/models | 200 JSON，`object=list`，`data` 包含当前模型的 `id` 与 `object=model` |
 | GET /v1/capabilities | 200 [能力对象](engine.v1.schema.json) |
 | GET /metrics | 200 [原生指标对象](metrics.v1.schema.json)，内容类型为 application/json |
-| POST /v1/chat/completions | 200 JSON 或 text/event-stream，流式和非流式均为必选 |
+| POST /v1/chat/completions | 200 JSON 或 text/event-stream，文本服务须支持流式和非流式 |
+| POST /v1/images/generations | 原生图像生成服务支持非流式 JSON，可独立于 Chat 注册 |
 
 ### 能力协商与版本
 
 - 两种对象分别以整数 `schema=1` 版本化。相同主版本允许增加字段，接收端忽略未知字段。删除、改名、改变含义或单位必须升主版本。FastLLM Hub 拒绝不匹配的能力版本。仅旧 fastq4 对能力请求返回 400 或 404 时，保留旧适配器和日志容量，原生快照为空。
 - `engine` 是运行时 ID，`model` 是本次加载对外提供的模型 ID，必须与模型列表一致。非空 `instance` 由启动实例产生，两条路由必须相同。重启后更换。实例更换或计数回退时丢弃差分基线。fastnano 的 SO_REUSEPORT 多副本每个进程单独计数，平台当前启动单实例。
-- `context` 是单请求上下文上限，`max_concurrent_requests` 是推理槽位上限，不包含 HTTP 监控连接。`prefix_cache` 表示本次配置是否启用前缀复用，不保证命中。`stream=true`。引擎声明 `metrics="/metrics"` 和 `metrics_schema=1`。客户端固定读取同端口的这条路径，不跟随重定向。
-- `protocols` 是不重复的路径后缀数组，必须包含 `chat/completions`。可选 `completions`、`responses`、`messages` 按实际支持声明，均加前缀 `/v1/`。FastLLM Hub 取本地白名单和引擎声明的交集。扩展路由存在只表示支持该协议子集，工具调用、图片、推理内容和特定 Agent 版本要分别验收。
+- `context` 是单请求上下文上限，`max_concurrent_requests` 是推理槽位上限，不包含 HTTP 监控连接。`prefix_cache` 表示本次配置是否启用前缀复用，不保证命中。文本引擎要求 `stream=true`，纯图像生成服务可声明 false。引擎声明 `metrics="/metrics"` 和 `metrics_schema=1`。客户端固定读取同端口的这条路径，不跟随重定向。
+- `protocols` 是不重复的路径后缀数组，必须包含 `chat/completions` 或 `images/generations`。可选 `completions`、`responses`、`messages` 按实际支持声明，均加前缀 `/v1/`。FastLLM Hub 取本地白名单和引擎声明的交集作为原生接口。通过 Chat 转换的接口单独标记。扩展路由存在只表示支持该协议子集，工具调用、图片、推理内容和特定 Agent 版本要分别验收。
 
 ### Chat 最小交集
 
@@ -58,4 +59,6 @@ FastLLM Hub 为单个进程分配回环地址上的端口，启动后依次检�
 
 Engine API 和 Metrics v1 的 [C++17 参考实现](https://github.com/ztxz16/fastllm-runtime/blob/main/include/fastllm_runtime/hub/fastllm_hub_v1.h) 由 FastLLM Runtime 提供。引擎直接包含 `<fastllm_runtime/hub/fastllm_hub_v1.h>`，使用定长缓冲区输出指标。协议与 JSON Schema 由 Hub 维护。引擎构建无需 Hub 源码，Hub 应用构建无需 Runtime。
 
-在 Linux 上设置 `CXX` 和 `FASTLLM_RUNTIME_DIR` 后可运行 `node --test tests/native-v1.test.mjs` 校验 C++ 输出。后者指向 Runtime 源码或 SDK 安装前缀，默认查找相邻的 `../fastllm-runtime`。
+设置 `CXX` 后可运行 `node --test tests/native-v1.test.mjs` 校验 C++ 输出。Linux 可用 `g++`，Windows 可在 Visual Studio 开发者终端中使用 `cl.exe`。默认查找相邻的 `../fastllm-runtime`，也可将 `FASTLLM_RUNTIME_DIR` 指向 Runtime 源码或 SDK 安装前缀。
+
+视觉输入由布尔值 `image_input` 声明，缺省为 false。只有当前加载的模型和配置已开启视觉输入时才设为 true。图像生成是独立能力，按 protocols 中的 `images/generations` 判断。

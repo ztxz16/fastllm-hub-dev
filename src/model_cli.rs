@@ -22,6 +22,8 @@ pub const HELP: &str = r#"
   run MODEL|DIR [OPTIONS]           start in the foreground or use a running node
   run MODEL --prompt TEXT          generate once and exit
   serve MODEL|DIR [--port 8000]    start Web UI and authenticated inference API
+  probe ENGINE_PORT                  check Engine API and metrics
+  attach ENGINE_PORT [--port PORT] expose a local Engine API v1 through Hub
   ps | stop | bench | api-key      manage the current node
   preset list [MODEL]
   preset save NAME [MODEL] [OPTIONS] [--replace]

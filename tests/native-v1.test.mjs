@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { capabilities, snapshot } from './v1-schema.mjs'
@@ -11,6 +11,7 @@ import { capabilities, snapshot } from './v1-schema.mjs'
 const sdk = process.env.FASTLLM_RUNTIME_DIR || '../fastllm-runtime'
 const include = join(sdk, 'include')
 const hasProducer = existsSync(join(include, 'fastllm_runtime/hub/fastllm_hub_v1.h'))
+const cxx = process.env.CXX
 
 const id = { schema: 1, engine: 'example', model: 'test', instance: 'a' }
 
@@ -70,8 +71,7 @@ test(
   'the C++ producer implements both schemas and the request lifecycle',
   {
     skip:
-      process.platform === 'win32' ||
-      !process.env.CXX ||
+      (!cxx && 'Set CXX for the C++ fixture') ||
       (!hasProducer &&
         !process.env.FASTLLM_RUNTIME_DIR &&
         'Set FASTLLM_RUNTIME_DIR for the C++ fixture'),
@@ -79,19 +79,16 @@ test(
   () => {
     const dir = mkdtempSync(join(tmpdir(), 'fh-v1-'))
     try {
-      const bin = join(dir, 'fixture')
-      execFileSync(process.env.CXX, [
-        '-std=c++17',
-        '-I',
-        include,
-        '-pthread',
-        '-Wall',
-        '-Wextra',
-        '-Werror',
-        'tests/native-v1.cpp',
-        '-o',
-        bin,
-      ])
+      const bin = join(dir, process.platform === 'win32' ? 'fixture.exe' : 'fixture')
+      const source = 'tests/native-v1.cpp'
+      const msvc = /^(cl|clang-cl)(\.exe)?$/i.test(basename(cxx))
+      const args = msvc
+        ? [
+            '/nologo', '/std:c++17', '/EHsc', '/utf-8', '/W4', '/WX',
+            '/I' + include, source, '/Fo' + join(dir, 'fixture.obj'), '/Fe' + bin,
+          ]
+        : ['-std=c++17', '-I', include, '-pthread', '-Wall', '-Wextra', '-Werror', source, '-o', bin]
+      execFileSync(cxx, args)
       const [caps, initial, busy, done] = execFileSync(bin, { encoding: 'utf8' })
         .trim()
         .split('\n')

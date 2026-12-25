@@ -323,7 +323,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
     list[0]
   const ready = engine?.status === 'ready',
     loading = engine?.status === 'loading' || engine?.status === 'stopping'
-  const canChat = online && ready && active?.id === model?.id
+  const canChat =
+    online && ready && active?.id === model?.id && (engine?.protocols?.includes('chat/completions') ?? true)
   const chat = conversations.find((c) => c.id === current)
   const turns = chat?.turns ?? []
   const filtered = list.filter(
@@ -450,7 +451,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
           onClick={() => control('engine.stop', m)}
         >
           {loading ? <LoaderCircle className="fh-spin" /> : <Square />}
-          {loading ? '取消启动' : '停止模型'}
+          {loading ? '取消启动' : engine.attached ? '断开连接' : '停止模型'}
         </button>
       )
     if (m.status === 'installed')
@@ -1107,13 +1108,15 @@ export function Studio({ blocked }: { blocked: boolean }) {
                                       ' × ' +
                                       engine.plan.draft_tokens)}
                             </span>
-                            <button
-                              className="fh-text"
-                              disabled={pending || busy}
-                              onClick={() => configureLaunch(active)}
-                            >
-                              调整配置
-                            </button>
+                            {!engine?.attached && (
+                              <button
+                                className="fh-text"
+                                disabled={pending || busy}
+                                onClick={() => configureLaunch(active)}
+                              >
+                                调整配置
+                              </button>
+                            )}
                             <button className="fh-text" onClick={() => openModel(active)}>
                               进入对话
                               <ArrowRight />
@@ -1268,15 +1271,17 @@ export function Studio({ blocked }: { blocked: boolean }) {
               ))}
             </select>
           </label>
-          {model?.status === 'installed' && model.supported && (
-            <button
-              className="fh-btn"
-              disabled={pending || busy || loading}
-              onClick={() => configureLaunch(model)}
-            >
-              配置模型启动参数
-            </button>
-          )}
+          {model?.status === 'installed' &&
+            model.supported &&
+            !(engine?.attached && engine.id === model.id) && (
+              <button
+                className="fh-btn"
+                disabled={pending || busy || loading}
+                onClick={() => configureLaunch(model)}
+              >
+                配置模型启动参数
+              </button>
+            )}
 
           <div className="fh-row">
             <button

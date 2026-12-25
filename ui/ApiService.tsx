@@ -23,6 +23,7 @@ function CopyButton({ value, label = '复制' }: { value: () => Promise<string> 
 }
 const names: Record<string, string> = {
   'chat/completions': 'Chat Completions',
+  'images/generations': '图像生成',
   responses: 'Responses',
   messages: 'Messages',
   completions: 'Completions',
@@ -40,7 +41,9 @@ export function ApiService({ info, go }: { info: StudioState; go: (p: 'runtime' 
       (signal) => Promise.all([call('api.state', null, signal), call('metrics.recent', null, signal)]),
       ([s, m]) => {
         update(s)
-        choose((current) => (s.endpoints.includes(current) ? current : 'chat/completions'))
+        choose((current) =>
+          s.endpoints.includes(current) ? current : (s.endpoints[0] ?? 'chat/completions'),
+        )
         recent(
           m.samples
             .filter((r) => r.source === 'api')
@@ -76,15 +79,19 @@ export function ApiService({ info, go }: { info: StudioState; go: (p: 'runtime' 
   const ready = info.engine.status === 'ready'
   const model = ready ? info.engine.id : '<model-id>'
   const input = 'Write one sentence about CUDA.'
-  const body = JSON.stringify({
-    model,
-    ...(endpoint === 'responses'
-      ? { input, max_output_tokens: 128 }
-      : endpoint === 'completions'
-        ? { prompt: input, max_tokens: 128 }
-        : { messages: [{ role: 'user', content: input }], max_tokens: 128 }),
-    stream: true,
-  })
+  const body = JSON.stringify(
+    endpoint === 'images/generations'
+      ? { model, prompt: 'A sunrise over West Lake', n: 1 }
+      : {
+          model,
+          ...(endpoint === 'responses'
+            ? { input, max_output_tokens: 128 }
+            : endpoint === 'completions'
+              ? { prompt: input, max_tokens: 128 }
+              : { messages: [{ role: 'user', content: input }], max_tokens: 128 }),
+          stream: true,
+        },
+  )
   const url = base + '/v1/' + endpoint
   const sample =
     shell === 'Bash'
@@ -92,10 +99,10 @@ export function ApiService({ info, go }: { info: StudioState; go: (p: 'runtime' 
           'curl -N ' + url,
           '  -H "Authorization: Bearer $FASTLLM_HUB_API_KEY"',
           '  -H "Content-Type: application/json"',
-          "  -d '" + body + "'",
+          "  -d '" + body.replaceAll("'", "'\\''") + "'",
         ].join(' \\\n')
       : `$headers = @{ Authorization = "Bearer $env:FASTLLM_HUB_API_KEY" }
-$body = '${body}'
+$body = '${body.replaceAll("'", "''")}'
 Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'application/json' -Body $body`
   return (
     <section className="svc">
@@ -115,7 +122,9 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
       </div>
       {error && <div className="fh-error">{error}</div>}
       {state && !state.port && (
-        <div className="fh-error">请使用 fastllm-hub serve 17862 启动节点，再以 --connect 17862 打开桌面端。</div>
+        <div className="fh-error">
+          请使用 fastllm-hub serve 17862 启动节点，再以 --connect 17862 打开桌面端。
+        </div>
       )}
       <div className="svc-panel">
         <div className="svc-title">
@@ -195,7 +204,12 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
         </div>
         <div className="svc-code">
           <div>
-            <span>POST　/v1/{endpoint}</span>
+            <span>
+              POST　/v1/{endpoint}
+              {ready &&
+                info.engine.native_protocols &&
+                (info.engine.native_protocols.includes(endpoint) ? ' · 引擎原生' : ' · Hub 转换')}
+            </span>
             <CopyButton label="复制命令" value={() => sample} />
           </div>
           <pre>{sample}</pre>

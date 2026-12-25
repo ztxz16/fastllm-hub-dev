@@ -27,6 +27,20 @@ fn run() -> Result<()> {
     match refs.as_slice() {
         [] | ["--help"] | ["help"] => println!("{}", help()),
         ["--version"] => println!("fastllm-hub {}", env!("CARGO_PKG_VERSION")),
+        ["probe", port] => println!(
+            "{}",
+            fastllm_hub::studio::acceptance::probe(
+                port.parse().map_err(|_| "invalid port")?,
+                None
+            )?
+        ),
+        ["attach", upstream] => {
+            server::attach(17861, upstream.parse().map_err(|_| "invalid engine port")?)?
+        }
+        ["attach", upstream, "--port", port] => server::attach(
+            port.parse().map_err(|_| "invalid Hub port")?,
+            upstream.parse().map_err(|_| "invalid engine port")?,
+        )?,
         ["serve"] => server::serve(17861, None)?,
         ["serve", port] if port.bytes().all(|b| b.is_ascii_digit()) => {
             server::serve(port.parse().map_err(|_| "invalid port")?, None)?

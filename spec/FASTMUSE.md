@@ -25,8 +25,8 @@ fastllm-hub run muse --context 16K --concurrency 2
 |---|---|
 | [Launch v1](LAUNCH_V1.md) | Linux x86-64、glibc、单张 SM120a，FP8 Block、BF16 KV、严格内存模式。最大上下文 131072，并发上限 64，预填充分块上限 8192，加载线程上限 64，实际配置需满足资源预算 |
 | 推测与缓存 | 支持前缀缓存和 DFlash2。受管启动选用 DFlash2 时，草稿长度自动档按历史接受率和耗时在 0、3、7 个候选之间切换，计划中的 7 表示上限。显式指定 1 至 7 使用固定长度。无手动阈值、常驻 KV 或专家混推 |
-| [Engine API v1](ENGINE_V1.md) | 支持健康检查、模型列表、能力查询、Chat Completions JSON 和 SSE。网关按声明开放 Chat。未开放传统 Completions、Responses 或 Messages |
-| Agent | OpenCode 可通过 Chat Completions 对话。Codex 和 DeepSeek Harness 分别需要 Responses 和 Messages 接口，暂不可用 |
+| [Engine API v1](ENGINE_V1.md) | 支持健康检查、模型列表、能力查询、Chat Completions JSON 和 SSE。Hub 在 Chat 上提供文本 Completions、Responses 和 Messages 转换 |
+| Agent | OpenCode 可通过 Chat Completions 对话。Codex 与 DeepSeek Harness 通过 Hub 转换接口访问，工具能力取决于引擎及模型 |
 | Metrics v1 | 请求、用量、KV、前缀、推测、批量解码回放、预填充回放行数及耗时。图计数仅覆盖整步 CUDA Graph |
 | 原生边界 | CPU、TP2、多模态和更长草稿属于原生能力，当前 Hub 只管理单卡文本推理 |
 | [发布 v1](RELEASE.md) | 已接入 fixture 频道用于检查依赖与复用计划。生产对象需基于实际发布提交重新打包、校验运行库与许可证并签发 |

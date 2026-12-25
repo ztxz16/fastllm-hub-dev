@@ -23,7 +23,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct Launch {
-    pub kind: &'static str,
+    pub kind: String,
     pub id: String,
     pub program: PathBuf,
     pub path: PathBuf,
@@ -34,9 +34,10 @@ pub struct Launch {
 pub struct Engine {
     pub caps: Option<Capabilities>,
     pub native: Probe,
-    pub child: ChildGuard,
+    pub child: Option<ChildGuard>,
     pub port: u16,
     pub launch: Launch,
+    pub instance: uuid::Uuid,
     pub loaded_ms: u64,
     pub device: String,
     pub kv: Option<serde_json::Value>,
@@ -54,6 +55,10 @@ pub(super) fn client(seconds: u64) -> ureq::Agent {
 }
 impl Engine {
     pub fn supports(&self, route: &str) -> bool {
+        self.native_protocol(route)
+            || (crate::protocol::translates(route) && self.native_protocol("chat/completions"))
+    }
+    pub fn native_protocol(&self, route: &str) -> bool {
         self.caps.as_ref().map_or_else(
             || ROUTES.contains(&route),
             |c| c.protocols.iter().any(|s| s == route),
@@ -93,7 +98,7 @@ impl Launch {
             cmd.arg(&self.path)
                 .arg("--context")
                 .arg(self.context.to_string());
-            match self.kind {
+            match self.kind.as_str() {
                 "fastq4" => {
                     cmd.arg("--serve").arg(port.to_string()).args([
                         "--model-name",
@@ -163,7 +168,7 @@ impl Launch {
                 .call()
                 .is_ok_and(|r| r.status() == 200)
             {
-                let caps = Capabilities::discover(port, self.kind, &self.id, self.context)?;
+                let caps = Capabilities::discover(port, &self.kind, &self.id, self.context)?;
                 if let Some(p) = &self.plan {
                     let c = caps.as_ref().ok_or("引擎未报告实际运行能力")?;
                     if p.plan["concurrency"] != c.max_concurrent_requests
@@ -185,9 +190,10 @@ impl Launch {
                     }
                 }
                 return Ok(Engine {
+                    instance: uuid::Uuid::new_v4(),
                     caps,
                     native,
-                    child,
+                    child: Some(child),
                     port,
                     device,
                     kv: fs::read_to_string(&self.log)

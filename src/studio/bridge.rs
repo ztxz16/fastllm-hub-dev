@@ -57,6 +57,7 @@ impl Bridge {
         traffic: Traffic,
         gate: Option<gateway::Slot>,
         files: bool,
+        native: bool,
     ) -> Result<Self> {
         let api = Self::protocol(&traffic.source)?;
         let server = Server::http(("127.0.0.1", 0)).map_err(err)?;
@@ -71,7 +72,7 @@ impl Bridge {
                     Ok(Some(req)) => {
                         if req.method() != &Method::Post
                             || req.url().split('?').next() != Some(path.as_str())
-                            || req.body_length().is_none_or(|n| n > 1024 * 1024)
+                            || req.body_length().is_none_or(|n| n > 8 * 1024 * 1024)
                         {
                             let _ = req.respond(Response::empty(400));
                             continue;
@@ -88,7 +89,15 @@ impl Bridge {
                         if let Some(s) = &preview {
                             s.lock().unwrap().clear();
                         }
-                        let _ = forward(req, port, &past, preview.as_ref(), &done, &traffic, files);
+                        let _ = forward(
+                            req,
+                            port,
+                            &past,
+                            preview.as_ref(),
+                            &done,
+                            &traffic,
+                            (files, native),
+                        );
                     }
                     Ok(None) => (),
                     Err(_) => break,
@@ -224,7 +233,7 @@ fn forward(
     preview: Option<&Preview>,
     stop: &AtomicBool,
     traffic: &Traffic,
-    files: bool,
+    (files, native): (bool, bool),
 ) -> Result<()> {
     let api = Bridge::protocol(&traffic.source)?;
     let mut body: Value = serde_json::from_reader(req.as_reader()).map_err(err)?;
@@ -232,7 +241,7 @@ fn forward(
     if stop.load(Ordering::Relaxed) {
         return Ok(());
     }
-    gateway::forward(req, api, port, body, traffic, None, |v| {
+    gateway::forward(req, (api, native), port, body, traffic, None, |v| {
         if let (Some(preview), Some(text)) = (preview, delta(v)) {
             let mut s = preview.lock().unwrap();
             if s.len() + text.len() <= 128000 {

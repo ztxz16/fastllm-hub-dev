@@ -10,18 +10,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const ROUTES: [&str; 4] = ["chat/completions", "completions", "responses", "messages"];
+pub use crate::protocol::ROUTES;
 
 #[derive(Deserialize)]
 pub struct Capabilities {
     schema: u32,
     pub engine: String,
-    model: String,
+    pub(super) model: String,
     pub instance: String,
-    context: u32,
+    pub(super) context: u32,
     pub max_concurrent_requests: u32,
     pub prefix_cache: bool,
     pub protocols: Vec<String>,
+    #[serde(default)]
+    pub image_input: bool,
     stream: bool,
     metrics: String,
     metrics_schema: u32,
@@ -59,17 +61,31 @@ impl Capabilities {
         if status != 200 {
             return Err(format!("读取引擎能力失败，HTTP {status}"));
         }
-        let mut caps: Self = serde_json::from_slice(&data).map_err(err)?;
+        let caps = Self::decode(&data)?;
+        if caps.engine != engine || caps.model != model || caps.context != context {
+            return Err("引擎标识或上下文与启动参数不符".into());
+        }
+        Ok(Some(caps))
+    }
+    pub(super) fn attach(port: u16) -> Result<Self> {
+        let (status, data) = read(port, "/v1/capabilities")?;
+        if status != 200 {
+            return Err("需要提供 Engine API v1 的本机服务".into());
+        }
+        Self::decode(&data)
+    }
+    fn decode(data: &[u8]) -> Result<Self> {
+        let mut caps: Self = serde_json::from_slice(data).map_err(err)?;
         if caps.schema != 1
             || caps.metrics_schema != 1
             || caps.metrics != "/metrics"
-            || caps.engine != engine
-            || caps.model != model
-            || caps.context != context
-            || caps.instance.is_empty()
+            || [&caps.engine, &caps.model, &caps.instance]
+                .into_iter()
+                .any(|v| v.trim().is_empty() || v.len() > 256 || v.chars().any(char::is_control))
+            || caps.context == 0
             || caps.max_concurrent_requests == 0
-            || !caps.stream
-            || !caps.protocols.iter().any(|p| p == "chat/completions")
+            || !(caps.stream && caps.protocols.iter().any(|p| p == "chat/completions")
+                || caps.protocols == [crate::protocol::IMAGE_ROUTE] && !caps.image_input)
         {
             return Err("引擎能力与启动参数或 FastLLM Hub v1 协议不匹配".into());
         }
@@ -81,12 +97,12 @@ impl Capabilities {
         {
             return Err("引擎声明了空协议或重复协议".into());
         }
-        caps.protocols.retain(|p| ROUTES.contains(&p.as_str()));
-        Ok(Some(caps))
+        caps.protocols.retain(|p| crate::protocol::known(p));
+        Ok(caps)
     }
 }
 
-fn valid(v: &Value, c: &Capabilities) -> bool {
+pub(super) fn valid(v: &Value, c: &Capabilities) -> bool {
     let fields = [
         (
             "requests",

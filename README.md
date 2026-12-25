@@ -64,7 +64,7 @@ Qwen4 可直接挂载匹配的模型目录。启动前核对[内置清单](src/s
 
 ## API 服务
 
-打开 [API 服务](http://127.0.0.1:17861/#api)，开启后复制本机 Base URL、模型 ID 和密钥。支持 Chat Completions、传统 Completions、无状态 Responses 及 Messages 的引擎子集。通过 `/v1/capabilities` 查看当前支持范围，通过 `/v1/metrics` 读取仪表盘。详见[接口说明与三引擎对照](spec/ENGINE_API.md)。密钥仅用于推理 API，工作台管理接口仍限可信单用户本机访问。
+打开 [API 服务](http://127.0.0.1:17861/#api)，开启后复制本机 Base URL、模型 ID 和密钥。运行中的引擎可通过公共网关提供 Chat Completions、单提示 Completions、无状态 Responses 及 Messages。通过 `/v1/capabilities` 查看当前支持范围，通过 `/v1/metrics` 读取仪表盘。详见[原生与转换协议说明](spec/ENGINE_API.md)。密钥仅用于推理 API，工作台管理接口仍限可信单用户本机访问。
 
 ## 指标口径
 

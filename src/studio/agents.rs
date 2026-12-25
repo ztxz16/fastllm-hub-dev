@@ -315,7 +315,7 @@ impl Agents {
         }
         let mut project = None;
         let mut resume = None;
-        let (adapter, version, prompt, model, port, context, past) = match method {
+        let (adapter, version, prompt, model, port, context, past, native) = match method {
             "agent.install" | "agent.select" => {
                 let s = parse::<Selection>(p)?;
                 let a = self.adapter(&s.agent)?;
@@ -331,7 +331,16 @@ impl Agents {
                 if a.installed(&root, &s.version) {
                     return Err("此版本已安装".into());
                 }
-                (a, s.version, String::new(), String::new(), 0, 0, Vec::new())
+                (
+                    a,
+                    s.version,
+                    String::new(),
+                    String::new(),
+                    0,
+                    0,
+                    Vec::new(),
+                    true,
+                )
             }
             "agent.run" => {
                 let run = parse::<Run>(p)?;
@@ -387,6 +396,7 @@ impl Agents {
                     e.port,
                     e.launch.context,
                     run.history,
+                    e.native_protocol(route),
                 )
             }
             _ => return Err("参数无效".into()),
@@ -438,6 +448,7 @@ impl Agents {
         let stream = preview.clone();
         let job = Job {
             project,
+            native,
             totals: Default::default(),
             metrics,
             root,
@@ -492,6 +503,7 @@ impl Drop for Agents {
 }
 
 struct Job {
+    native: bool,
     project: Option<PathBuf>,
     totals: super::metrics::Totals,
     metrics: super::metrics::Shared,
@@ -594,6 +606,7 @@ impl Job {
             },
             None,
             self.project.is_some(),
+            self.native,
         )?;
         let endpoint = &bridge.endpoint;
         let bin = self.adapter.bin(&dir);

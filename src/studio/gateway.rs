@@ -89,6 +89,9 @@ struct Switch {
     enabled: bool,
 }
 impl Gateway {
+    pub(super) fn enable(&mut self, key: String) {
+        self.key = Some(key)
+    }
     pub fn rejected(&self) -> u64 {
         self.rejected
     }
@@ -167,19 +170,25 @@ impl Studio {
     pub(super) fn protocols(&self) -> Vec<&'static str> {
         ENDPOINTS
             .into_iter()
-            .filter(|route| self.engine.as_ref().is_none_or(|e| e.supports(route)))
+            .chain([crate::protocol::IMAGE_ROUTE])
+            .filter(|route| {
+                self.engine
+                    .as_ref()
+                    .map_or_else(|| ENDPOINTS.contains(route), |e| e.supports(route))
+            })
             .collect()
     }
     fn capabilities(&self) -> Value {
         let native = self.engine.as_ref().map(|e| &e.native);
         let caps = self.engine.as_ref().and_then(|e| e.caps.as_ref());
         json!({
-            "schema":1, "engine":self.engine.as_ref().map(|e| e.launch.kind),
+            "schema":1, "engine":self.engine.as_ref().map(|e| &e.launch.kind),
             "instance":caps.map(|c| &c.instance), "engine_max_concurrent_requests":caps.map(|c|c.max_concurrent_requests),
             "context":self.engine.as_ref().map(|e|e.launch.context), "prefix_cache":caps.map(|c|c.prefix_cache),
             "model":self.engine.as_ref().map(|e|&e.launch.id),
-            "ready":self.engine.is_some(),
-            "protocols":self.protocols(), "stream":true, "max_concurrent_requests":self.gateway.slot.capacity(),
+            "ready":self.engine.is_some(), "image_input":caps.is_some_and(|c| c.image_input),
+            "protocols":self.protocols(), "native_protocols":caps.map(|c| &c.protocols),
+            "translated_protocols":self.protocols().into_iter().filter(|p|self.engine.as_ref().is_some_and(|e|!e.native_protocol(p))).collect::<Vec<_>>(), "stream":self.engine.as_ref().is_none_or(|e| e.supports("chat/completions")), "max_concurrent_requests":self.gateway.slot.capacity(),
             "usage":{"input":true,"output":true,"cached":true},
             "telemetry":{"url":"/v1/metrics","schema":1,"timing":"stream",
                 "native_schema":caps.map(|_|1),
@@ -228,7 +237,10 @@ impl Studio {
             }
             return;
         }
-        let Some(api) = path.strip_prefix("/v1/").filter(|a| ENDPOINTS.contains(a)) else {
+        let Some(api) = path
+            .strip_prefix("/v1/")
+            .filter(|a| crate::protocol::known(a))
+        else {
             return reject(req, 404, "Unknown route");
         };
         if req.method() != &Method::Post {
@@ -255,6 +267,9 @@ impl Studio {
             model: engine.launch.id.clone(),
             source: "api".into(),
         };
+        let native = engine.native_protocol(api);
+        let images = engine.caps.as_ref().is_some_and(|c| c.image_input);
+        let chat = engine.native_protocol("chat/completions");
         let api = api.to_owned();
         thread::spawn(move || {
             let mut req = req;
@@ -269,14 +284,30 @@ impl Studio {
             if !body["model"].is_null() && body["model"] != traffic.model {
                 return reject(req, 404, "Unknown model");
             }
+            let native = match crate::protocol::images(&api, &body) {
+                Err(_) => return reject(req, 400, "Expected valid inline JPEG or PNG user input"),
+                Ok(true) if !images => {
+                    return reject(req, 400, "Image input is not enabled for this model")
+                }
+                Ok(true) if chat && crate::protocol::translates(&api) => false,
+                _ => native,
+            };
             body["model"] = json!(traffic.model);
-            let _ = forward(req, &api, port, body, &traffic, Some(slot), |_| true);
+            let _ = forward(
+                req,
+                (&api, native),
+                port,
+                body,
+                &traffic,
+                Some(slot),
+                |_| true,
+            );
         });
     }
 }
 pub(super) fn forward(
     req: Request,
-    api: &str,
+    (api, native): (&str, bool),
     port: u16,
     mut body: Value,
     traffic: &Traffic,
@@ -284,6 +315,16 @@ pub(super) fn forward(
     mut preview: impl FnMut(&Value) -> bool,
 ) -> Result<()> {
     let stream = body["stream"] == true;
+    if api == crate::protocol::IMAGE_ROUTE
+        && (stream || body["prompt"].as_str().is_none_or(|s| s.trim().is_empty()))
+    {
+        reject(
+            req,
+            400,
+            "Image generation requires a prompt and non-streaming JSON",
+        );
+        return Ok(());
+    }
     let hide_usage = stream
         && matches!(api, "chat/completions" | "completions")
         && body["stream_options"]["include_usage"] != true;
@@ -294,14 +335,43 @@ pub(super) fn forward(
         }
         body["stream_options"]["include_usage"] = json!(true)
     }
+    let upstream = if native {
+        api
+    } else {
+        match crate::protocol::to_chat(api, &body) {
+            Ok(v) => body = v,
+            Err(e) => {
+                reject(req, 400, &e);
+                return Ok(());
+            }
+        }
+        "chat/completions"
+    };
     let meter = traffic.begin(api, stream);
     let response = client(600)
-        .post(format!("http://127.0.0.1:{port}/v1/{api}"))
+        .post(format!("http://127.0.0.1:{port}/v1/{upstream}"))
         .config()
         .http_status_as_error(false)
         .build()
         .header("Content-Type", "application/json")
         .send(body.to_string().as_bytes());
+    if !native && response.as_ref().is_ok_and(|r| r.status().is_success()) {
+        let codec = crate::protocol::Projection::new(
+            api,
+            &traffic.model,
+            &uuid::Uuid::new_v4().simple().to_string(),
+            super::metrics::now() / 1000,
+        );
+        return projected(
+            req,
+            response.unwrap(),
+            codec,
+            meter,
+            slot,
+            &mut preview,
+            (stream, api == "completions"),
+        );
+    }
     deliver(req, response, Some((meter, slot)), hide_usage, &mut preview)
 }
 
@@ -320,7 +390,7 @@ pub fn relay(mut req: Request, port: u16) {
         "/health" | "/v1/models" | "/v1/metrics" | "/v1/capabilities"
     ) && !path
         .strip_prefix("/v1/")
-        .is_some_and(|api| ENDPOINTS.contains(&api))
+        .is_some_and(crate::protocol::known)
     {
         return reject(req, 404, "Unknown route");
     }
@@ -458,6 +528,112 @@ fn deliver(
     }
     if let Some((mut m, _slot)) = meter.take() {
         m.complete(status)
+    }
+    out.write_all(b"0\r\n\r\n").map_err(err)?;
+    out.flush().map_err(err)
+}
+
+// Only synthesized routes use this path. Native routes remain byte-for-byte
+// streams and the relay never translates twice.
+fn projected(
+    req: Request,
+    mut response: ureq::http::Response<ureq::Body>,
+    mut codec: crate::protocol::Projection,
+    mut meter: Meter,
+    mut slot: Option<Permit>,
+    preview: &mut impl FnMut(&Value) -> bool,
+    (stream, completion): (bool, bool),
+) -> Result<()> {
+    let sse = response
+        .headers()
+        .get("content-type")
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/event-stream"));
+    let mut input = BufReader::new(response.body_mut().as_reader().take(32 * 1024 * 1024));
+    if !stream {
+        let result = serde_json::from_reader::<_, Value>(input)
+            .map_err(err)
+            .and_then(|v| {
+                codec.push(&v)?;
+                codec.finish().map(|(v, _)| v)
+            });
+        match result {
+            Ok(v) => {
+                meter.observe(&v, false);
+                meter.complete(200);
+                drop(slot);
+                reply(req, 200, v)
+            }
+            Err(e) => {
+                meter.complete(502);
+                reject(req, 502, &e)
+            }
+        }
+        return Ok(());
+    }
+    if !sse {
+        reject(req, 502, "Expected SSE from engine");
+        return Ok(());
+    }
+    let mut out = req.into_writer();
+    out.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\n\r\n").map_err(err)?;
+    let mut send = |s: String| {
+        write!(out, "{:x}\r\n{}\r\n", s.len(), s)
+            .and_then(|_| out.flush())
+            .map_err(err)
+    };
+    let process = (|| -> Result<()> {
+        let mut event = |v: Value| -> Result<()> {
+            meter.observe(&v, true);
+            if !preview(&v) {
+                return Err("cancelled".into());
+            }
+            if meter.final_event() || (completion && !v["choices"][0]["finish_reason"].is_null()) {
+                slot.take();
+            }
+            let head = v["type"]
+                .as_str()
+                .map_or_else(String::new, |kind| format!("event: {kind}\n"));
+            send(format!("{head}data: {v}\n\n")).map_err(|_| "cancelled".to_string())
+        };
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if input.read_line(&mut line).map_err(err)? == 0 {
+                break;
+            }
+            let Some(raw) = line.strip_prefix("data:") else {
+                continue;
+            };
+            if raw.trim() == "[DONE]" {
+                break;
+            }
+            let chunk = serde_json::from_str(raw).map_err(|_| "Invalid Chat stream")?;
+            for v in codec.push(&chunk)? {
+                event(v)?
+            }
+        }
+        let (_, tail) = codec.finish()?;
+        for v in tail {
+            event(v)?
+        }
+        Ok(())
+    })();
+    match process {
+        Ok(()) => {
+            meter.complete(200);
+            if completion {
+                send("data: [DONE]\n\n".into())?
+            }
+        }
+        Err(s) if s == "cancelled" => {
+            meter.complete(499);
+            return Ok(());
+        }
+        Err(s) => {
+            meter.complete(502);
+            let v = json!({"type":"error","error":{"type":"api_error","message":s}});
+            send(format!("event: error\ndata: {v}\n\n"))?;
+        }
     }
     out.write_all(b"0\r\n\r\n").map_err(err)?;
     out.flush().map_err(err)

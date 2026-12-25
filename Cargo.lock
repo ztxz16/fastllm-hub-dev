@@ -824,10 +824,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastllm-gateway"
+version = "0.1.0"
+dependencies = [
+ "fastllm-hub",
+ "serde_json",
+ "tiny_http",
+]
+
+[[package]]
 name = "fastllm-hub"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "fastllm-protocol",
  "hex",
  "httparse",
  "libc",
@@ -851,6 +861,13 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "fastllm-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

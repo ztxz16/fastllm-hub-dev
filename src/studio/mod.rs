@@ -1,5 +1,6 @@
 //! Real model operations share the same contract in the desktop and web clients.
 //! The legacy planner and tool exercises remain isolated and never receive launch data.
+pub mod acceptance;
 mod agents;
 mod bridge;
 mod engine;
@@ -206,6 +207,49 @@ impl Studio {
         self.planner.invalidate();
         Ok(id)
     }
+    /// Separate HTTP surface for the API-only executable. It never serves control RPCs.
+    pub fn gateway_only(engine: u16, port: u16, key: String) -> Result<Self> {
+        if engine == port || key.len() < 32 || port == 0 {
+            return Err("invalid gateway configuration".into());
+        }
+        let mut node = Self::new()?;
+        node.history = Arc::new(Mutex::new(History::default()));
+        node.attach(engine)?;
+        node.listen(port);
+        node.gateway.enable(key);
+        Ok(node)
+    }
+    /// Attach only at local process startup. A client cannot choose a target port.
+    pub fn attach(&mut self, port: u16) -> Result<()> {
+        if port == 0 || self.engine.is_some() || self.loading.is_some() {
+            return Err("节点忙或引擎端口无效".into());
+        }
+        let caps = native::Capabilities::attach(port)?;
+        let native = native::Probe::initial(port, Some(&caps));
+        let launch = Launch {
+            kind: caps.engine.clone(),
+            id: caps.model.clone(),
+            context: caps.context,
+            plan: None,
+            program: PathBuf::new(),
+            path: PathBuf::new(),
+            log: PathBuf::new(),
+        };
+        self.gateway.slot = gateway::Slot::new(caps.max_concurrent_requests.min(128));
+        self.agents.slot = self.gateway.slot.clone();
+        self.engine = Some(Engine {
+            instance: uuid::Uuid::new_v4(),
+            caps: Some(caps),
+            native,
+            port,
+            launch,
+            child: None,
+            device: "loopback".into(),
+            loaded_ms: 0,
+            kv: None,
+        });
+        Ok(())
+    }
     pub fn has_agents(&self) -> bool {
         self.agents.enabled()
     }
@@ -249,7 +293,11 @@ impl Studio {
             }
         }
         if let Some(eng) = self.engine.as_mut() {
-            if !matches!(eng.child.0.try_wait(), Ok(None)) {
+            if eng
+                .child
+                .as_mut()
+                .is_some_and(|ch| !matches!(ch.0.try_wait(), Ok(None)))
+            {
                 self.planner.invalidate();
                 self.gateway.slot.close(true).unwrap();
                 self.agents.close_web();
@@ -301,12 +349,24 @@ impl Studio {
             }));
         }
         let running = if let Some(e) = &self.engine {
+            if e.child.is_none() {
+                // External models are selectable only for the lifetime of the attachment.
+                list.retain(|m| m["id"] != e.launch.id);
+                list.push(json!({
+                    "id":e.launch.id, "name":e.launch.id, "engine":e.launch.kind,
+                    "file":format!("127.0.0.1:{}",e.port), "intro":"已连接本机推理服务。断开连接后，外部进程会继续运行。",
+                    "status":"installed", "local":true, "supported":true,
+                    "quant":"外部服务", "repo":"", "size":0, "bytes":0
+                }));
+            }
             json!({
-                "id":e.launch.id,"status":"ready","protocols":self.protocols(),
+                "id":e.launch.id,"status":"ready","image_input":e.caps.as_ref().is_some_and(|c|c.image_input),
+                "command":e.launch.plan.as_ref().and_then(|p|launch::command(&e.launch.id,&p.options,&p.plan).ok()),
+                "protocols":self.protocols(),"native_protocols":e.caps.as_ref().map(|c|&c.protocols),
                 "context":e.launch.context,"plan":e.launch.plan.as_ref().map(|p|&p.plan),
                 "options":e.launch.plan.as_ref().map(|p|&p.options),
                 "concurrency":self.gateway.slot.capacity(),"prefix_cache":e.caps.as_ref().map(|c|c.prefix_cache),
-                "pid":e.child.0.id(),"device":e.device,"loaded_ms":e.loaded_ms
+                "instance":e.instance.to_string(),"gpus":e.launch.plan.as_ref().map(|p|&p.devices),"pid":self.pid(),"attached":e.child.is_none(),"device":e.device,"loaded_ms":e.loaded_ms
             })
         } else if let Some(t) = &self.loading {
             json!({"id":t.id,"status":if t.cancelled(){"stopping"}else{"loading"},"elapsed":t.started.elapsed().as_millis()})
@@ -369,7 +429,7 @@ impl Studio {
         Ok((model.clone(), program, path))
     }
     fn pid(&self) -> Option<u32> {
-        self.engine.as_ref().map(|e| e.child.0.id())
+        self.engine.as_ref()?.child.as_ref().map(|ch| ch.0.id())
     }
     fn stop_idle(&mut self) -> Result<()> {
         self.gateway.slot.close(false)?;
@@ -406,7 +466,7 @@ impl Studio {
         };
         let kind = model.kind();
         let launch = Launch {
-            kind,
+            kind: kind.to_owned(),
             id: s.id.clone(),
             program,
             path,
@@ -532,6 +592,9 @@ impl Studio {
                     .as_ref()
                     .filter(|e| e.launch.id == p.id)
                     .ok_or("请先启动所选模型")?;
+                if !engine.supports("chat/completions") {
+                    return Err("该引擎不支持聊天".into());
+                }
                 if self
                     .chat
                     .as_ref()

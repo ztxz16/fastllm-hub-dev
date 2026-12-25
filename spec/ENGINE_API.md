@@ -30,9 +30,9 @@ curl -N -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" -H 'Content-Type: applic
 
 ## 引擎接入范围
 
-四个引擎均有本地启动适配器。网关在模型就绪后按实际声明过滤路径。未加载时 ready=false，protocols 列出网关可识别的协议。max_concurrent_requests 为当前网关并发上限，最多 128。尚未就绪时为 0，旧引擎无法报告能力时为 1。engine_max_concurrent_requests 表示底层服务能力。api.state 的 active、capacity 表示当前已用和可用总槽位，busy 表示有在途请求。配置步骤见 [Launch v1](LAUNCH_V1.md)。
+四个引擎均有本地启动适配器。网关优先使用引擎声明的原生路径。缺少的文本路径由 [fastllm-protocol](../protocol/README.md) 通过 Chat Completions 转换。未加载时 ready=false，protocols 列出网关可识别的协议。max_concurrent_requests 为当前网关并发上限，最多 128。尚未就绪时为 0，旧引擎无法报告能力时为 1。engine_max_concurrent_requests 表示底层服务能力。api.state 的 active、capacity 表示当前已用和可用总槽位，busy 表示有在途请求。配置步骤见 [Launch v1](LAUNCH_V1.md)。
 
-| 能力 | fastq4 | fastnano | fastdsv41 | fastmuse |
+| 原生能力 | fastq4 | fastnano | fastdsv41 | fastmuse |
 | --- | --- | --- | --- | --- |
 | health、models、Chat JSON 与 SSE | 有 | 有 | 有 | 有 |
 | Chat 输入、输出、命中 token | 有 | 有 | 有 | 有 |
@@ -56,3 +56,9 @@ OpenCode 使用 Chat，Codex 使用 Responses，DeepSeek Harness 使用 Messages
 - first_us 从请求开始至首个非空输出片段，decode_us 从首片段至末片段。非流式或片段不足时对应时长为 0，界面显示缺失并从对应速率分母和分子中同时排除。计时可能包含分词、调度、缓冲与客户端反压。前缀复用和实时 KV 占用是不同指标。
 - hardware 是异步采样的节点资源，首轮可能为 null。Linux 通过 /proc 读取主机负载，GPU 来自 nvidia-smi，按数字形式的 CUDA_VISIBLE_DEVICES 筛选。内存和显存单位为 MiB，功率为 W，温度为摄氏度。资源值覆盖对应主机或显卡上全部进程。
 - engine.kv 由 fastq4 启动日志中的容量、分页及预留空间构成。无法解析时返回 null。used_tokens 为 null 表示未上报。原生指标从 native 读取，逻辑 KV 含义及缺失值规则见 [Metrics v1](ENGINE_V1.md#metrics-v1)。原生计数涵盖同一引擎实例收到的全部生成请求，网关历史仅包含经由 FastLLM Hub 的请求。
+
+## 图像能力与独立部署
+
+`image_input` 由本次引擎配置声明。支持时，网关可把 Messages 的 base64 image 块和 Responses 的 input_image 转换为 Chat 的 image_url 部分，保留用户输入顺序。仅接受内联 PNG、JPEG，不访问文件路径或远端 URL。请求整体仍受网关大小限制。实际解码由引擎完成。
+
+图像生成走原生 `POST /v1/images/generations`，要求非空 prompt、非流式 JSON。未声明该路径的服务不会自动获得生图能力。可用 [fastllm-gateway](../protocol/README.md) 单独接入、检查和部署。

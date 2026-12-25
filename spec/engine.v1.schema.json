@@ -2,29 +2,92 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "FastLLM Hub Engine API v1 capabilities",
   "type": "object",
-  "required": ["schema", "engine", "model", "instance", "context", "max_concurrent_requests", "prefix_cache", "stream", "protocols", "metrics", "metrics_schema"],
+  "required": [
+    "schema",
+    "engine",
+    "model",
+    "instance",
+    "context",
+    "max_concurrent_requests",
+    "prefix_cache",
+    "stream",
+    "protocols",
+    "metrics",
+    "metrics_schema"
+  ],
   "properties": {
-    "schema": { "const": 1 },
-    "engine": { "type": "string", "minLength": 1 },
-    "model": { "type": "string", "minLength": 1 },
-    "instance": { "type": "string", "minLength": 1 },
-    "context": { "type": "integer", "minimum": 1 },
-    "max_concurrent_requests": { "type": "integer", "minimum": 1 },
-    "prefix_cache": { "type": "boolean" },
+    "schema": {
+      "const": 1
+    },
+    "engine": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "instance": {
+      "type": "string",
+      "minLength": 1
+    },
+    "context": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "max_concurrent_requests": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "prefix_cache": {
+      "type": "boolean"
+    },
     "stream": {
-      "const": true
+      "type": "boolean"
     },
     "protocols": {
       "type": "array",
       "uniqueItems": true,
-      "items": { "type": "string", "minLength": 1 },
-      "contains": {
-        "const": "chat/completions"
+      "items": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "metrics": {
       "const": "/metrics"
     },
-    "metrics_schema": { "const": 1 }
-  }
+    "metrics_schema": {
+      "const": 1
+    },
+    "image_input": {
+      "type": "boolean"
+    }
+  },
+  "anyOf": [
+    {
+      "properties": {
+        "protocols": {
+          "contains": {
+            "const": "chat/completions"
+          },
+          "type": "array"
+        },
+        "stream": {
+          "const": true
+        }
+      }
+    },
+    {
+      "properties": {
+        "protocols": {
+          "const": [
+            "images/generations"
+          ]
+        },
+        "image_input": {
+          "const": false
+        }
+      }
+    }
+  ]
 }

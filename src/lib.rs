@@ -5,3 +5,4 @@ pub mod relay;
 #[cfg(feature = "release-tools")]
 pub mod release;
 pub mod studio;
+pub use fastllm_protocol as protocol;

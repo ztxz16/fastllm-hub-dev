@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "desktop"]
+members = [".", "desktop", "protocol", "gateway"]
 default-members = ["."]
 resolver = "2"
 
@@ -11,6 +11,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+fastllm-protocol = { path = "protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = { version = "1", features = ["serde"] }

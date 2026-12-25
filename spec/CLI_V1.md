@@ -41,6 +41,14 @@ fastllm-hub serve qwen4 --port 8000 --profile api --concurrency 4
 
 原有 `fastllm-hub serve 17861` 启动空节点，API 初始关闭。`fastllm-hub serve 17862 --connect 17861` 仍可作为 Web 中继。命令行管理的是目标端口上的同一个推理进程。
 
+## 外部引擎
+
+```sh
+fastllm-hub attach 8000 --port 17861
+```
+
+连接本机已启动的 Engine API v1 服务并开启带密钥的公共 API。停止或退出 Hub 时，外部引擎仍由原进程管理。接入范围见[公共协议](../protocol/README.md)。
+
 ## 模型与选项
 
 | 名称 | 快捷名 | 引擎 | 权重配置 |

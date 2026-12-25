@@ -48,16 +48,19 @@ try {
       assert.equal(caps.model, id)
       assert.equal(caps.telemetry.native_schema, 1)
       assert.deepEqual((await call('api.state')).endpoints, caps.protocols)
-      const expected = {
+      const native = {
         fastq4: ['chat/completions', 'completions', 'responses', 'messages'],
         fastnano: ['chat/completions', 'responses'],
         fastdsv41: ['chat/completions', 'completions'],
         fastmuse: ['chat/completions'],
       }[model.engine]
-      assert.deepEqual(caps.protocols, expected)
+      const expected = ['chat/completions', 'completions', 'responses', 'messages']
+  assert.deepEqual(caps.protocols, expected)
+  assert.deepEqual([...caps.native_protocols].sort(), [...native].sort())
+  assert.deepEqual(caps.translated_protocols, expected.filter((k) => !native.includes(k)))
       assert.equal((await (await api('models')).json()).data[0].owned_by, model.engine)
       for (const name of ['messages', 'completions', 'responses']) {
-        if (!expected.includes(name)) assert.equal((await api(name, {})).status, 404)
+        if (!native.includes(name)) assert.equal((await api(name, {})).status, 400)
       }
       const request = {
         messages: [{ role: 'user', content: 'Write a short poem.' }],

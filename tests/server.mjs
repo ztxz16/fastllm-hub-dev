@@ -216,3 +216,116 @@ test('CLI uses a fresh connection for each forwarded control request', async (t)
   assert.deepEqual(methods, ['hello', 'studio.state'])
   assert.equal(sockets.size, 2)
 })
+
+test(
+  'attach exposes a Chat-only engine to clients without registering a model',
+  { timeout: 15000 },
+  async (t) => {
+    const model = 'external-example'
+    const calls = []
+    const engine = createServer(async (req, res) => {
+      if (req.url === '/v1/capabilities') {
+        return res.end(
+          JSON.stringify({
+            schema: 1,
+            engine: 'example',
+            model,
+            context: 8192,
+            instance: 'one',
+            max_concurrent_requests: 1,
+            prefix_cache: true,
+            protocols: ['chat/completions'],
+            stream: true,
+            metrics: '/metrics',
+            metrics_schema: 1,
+          }),
+        )
+      }
+      if (req.url !== '/v1/chat/completions') return res.writeHead(404).end()
+      let data = ''
+      for await (const chunk of req) data += chunk
+      const body = JSON.parse(data)
+      calls.push(body)
+      const usage = { prompt_tokens: 10, prompt_tokens_details: { cached_tokens: 3 }, completion_tokens: 1 }
+      if (!body.stream) {
+        return res.end(
+          JSON.stringify({ choices: [{ message: { content: 'hello' }, finish_reason: 'stop' }], usage }),
+        )
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      for (const chunk of [
+        { choices: [{ delta: { content: 'hello' } }] },
+        { choices: [{ delta: {}, finish_reason: 'stop' }] },
+        { choices: [], usage },
+      ])
+        res.write('data: ' + JSON.stringify(chunk) + '\n\n')
+      res.end('data: [DONE]\n\n')
+    })
+    engine.listen(0, '127.0.0.1')
+    await once(engine, 'listening')
+    const home = await mkdtemp(resolve(tmpdir(), 'fastllm-hub-attach-'))
+    const child = spawn(server, ['attach', String(engine.address().port), '--port', '0'], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'inherit'],
+      env: { ...process.env, FASTLLM_HUB_HOME: home },
+    })
+    const lines = createInterface({ input: child.stdout })
+    const exited = once(child, 'exit')
+    t.after(async () => {
+      lines.close()
+      engine.close()
+      engine.closeAllConnections()
+      if (child.pid && child.exitCode === null) child.kill()
+      if (child.pid) await exited
+      await rm(home, { recursive: true, force: true })
+    })
+    const [line] = await Promise.race([once(lines, 'line'), exited])
+    const url = String(line).match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
+    assert.ok(url, String(line))
+    async function call(method, params = {}) {
+      const response = await fetch(url + 'api/v1', {
+        method: 'POST',
+        headers: { Origin: new URL(url).origin, 'Content-Type': 'application/json', 'X-FastLLM-Hub': '1' },
+        body: JSON.stringify({ version: 1, request_id: 'attach', method, params }),
+      })
+      const reply = await response.json()
+      assert.equal(reply.error, undefined)
+      return reply.result
+    }
+    const state = await call('studio.state')
+    assert.equal(state.engine.attached, true)
+    assert.equal(state.models.filter((m) => m.id === model && m.status === 'installed').length, 1)
+    const { key } = await call('api.key')
+    const headers = { 'x-api-key': key, 'content-type': 'application/json' }
+    const caps = await (await fetch(url + 'v1/capabilities', { headers })).json()
+    assert.deepEqual(caps.native_protocols, ['chat/completions'])
+    assert.deepEqual(caps.translated_protocols.sort(), ['completions', 'messages', 'responses'])
+    for (const [api, input, end] of [
+      ['messages', { messages: [{ role: 'user', content: 'test' }], max_tokens: 16 }, 'message_stop'],
+      ['responses', { input: 'test' }, 'response.completed'],
+      ['completions', { prompt: 'test' }, '[DONE]'],
+    ]) {
+      for (const stream of [false, true]) {
+        const response = await fetch(url + 'v1/' + api, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ ...input, stream }),
+        })
+        const text = await response.text()
+        assert.equal(response.status, 200, text)
+        assert.ok(text.includes('hello'))
+        if (stream) assert.ok(text.includes(end))
+        else {
+          const { usage } = JSON.parse(text)
+          assert.equal(usage.output_tokens ?? usage.completion_tokens, 1)
+        }
+        assert.equal(calls.at(-1).model, model)
+        assert.deepEqual(calls.at(-1).messages, [{ role: 'user', content: 'test' }])
+      }
+    }
+    assert.equal(calls.length, 6)
+    await call('engine.stop', { id: model })
+    assert.ok(!(await call('studio.state')).models.some((m) => m.id === model))
+    assert.ok(engine.listening)
+  },
+)

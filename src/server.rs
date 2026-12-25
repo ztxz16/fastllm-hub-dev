@@ -74,6 +74,20 @@ pub fn stopping() -> bool {
         false
     }
 }
+pub fn attach(port: u16, upstream: u16) -> Result<()> {
+    if upstream == 0 || port == upstream {
+        return Err("需要不同的引擎端口和 Hub 端口".into());
+    }
+    let mut studio = Studio::new()?;
+    studio.attach(upstream)?;
+    studio.listen(port);
+    crate::model_cli::call_local(
+        &mut studio,
+        "api.configure",
+        serde_json::json!({"enabled":true}),
+    )?;
+    listen(port, None, Some(studio), None)
+}
 pub fn serve(port: u16, peer: Option<u16>) -> Result<()> {
     listen(port, peer, None, None)
 }

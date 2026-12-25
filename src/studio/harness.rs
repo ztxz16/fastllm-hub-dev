@@ -185,6 +185,7 @@ impl Agents {
             },
             Some(self.slot.clone()),
             runtime.is_some(),
+            e.native_protocol("messages"),
         )?;
         let mut cmd = if let Some(dir) = runtime {
             let pkg = Path::new("agents/dsh").join(&open.version);

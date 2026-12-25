@@ -320,6 +320,8 @@ export type ReleaseState = {
   channel?: string
   sequence?: number
   offline: boolean
+  github?: string | null
+  modelscope?: string | null
   busy: boolean
   error?: string
   job: string
@@ -331,6 +333,7 @@ export type ReleaseState = {
     pending: boolean
   }[]
   result?: {
+    origin?: string
     available?: (Generation & { name: string; kind: string; bytes: number; sm: number })[]
     component?: string
   }

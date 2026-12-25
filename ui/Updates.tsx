@@ -39,19 +39,27 @@ export function Updates({ idle }: { idle: boolean }) {
     <div className="fh-releases">
       {!s?.configured ? (
         <small>
-          {s ? '未设置发布源。请在节点上用 fastllm-hub update init 配置信任公钥和仓库。' : '读取发布配置…'}
+          {s ? '请在节点上用 fastllm-hub update init stable <公钥文件> 启用 GitHub 和 ModelScope 更新。' : '读取发布配置…'}
         </small>
       ) : (
         <>
           <div className="fh-row">
             <b>
-              {s.channel === 'stable' ? '稳定版' : '预览版'} · {s.offline ? '离线目录' : '在线仓库'}
+              {s.channel === 'stable' ? '稳定版' : '预览版'} · {s.offline ? '离线目录' : 'GitHub'}
+              {s.modelscope && ' + ModelScope'}
               {s.sequence ? ' · #' + s.sequence : ''}
             </b>
             <button className="fh-btn" disabled={busy} onClick={() => action('check')}>
               {busy ? '处理中…' : '检查更新'}
             </button>
           </div>
+          {!s.offline && s.github && (
+            <small>
+              {s.github}
+              {s.modelscope && ' · 镜像 ' + s.modelscope}
+              {feed?.origin && ' · 本次清单来自 ' + feed.origin}
+            </small>
+          )}
           {!idle && <small>模型运行时可以检查版本，停止后可安装和回滚。</small>}
           {s.slots.map((v) => (
             <div className="fh-row" key={v.name}>

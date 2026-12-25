@@ -14,10 +14,15 @@ use std::{
     env,
     fs::{self, File},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     thread::{self, JoinHandle},
 };
 
+mod sources;
+use sources::Origin;
+
+pub const GITHUB_RELEASES: &str = "ztxz16/fastllm-hub";
+pub const MODELSCOPE_MIRROR: &str = "huangyuyang/fastllm-hub";
 const LIMIT: u64 = 4 * 1024 * 1024;
 fn root(home: &Path) -> PathBuf {
     home.join("releases-v1")
@@ -196,74 +201,6 @@ pub fn init(
 }
 
 impl Config {
-    fn origins(&self) -> Vec<String> {
-        if self.offline.is_some() {
-            return vec![String::new()];
-        }
-        let tag = if self.channel == "stable" {
-            "latest/download"
-        } else {
-            "download/hub-preview"
-        };
-        let mut urls = vec![format!("https://github.com/{}/releases/{tag}", self.github)];
-        if let Some(repo) = &self.modelscope {
-            urls.push(format!(
-                "https://www.modelscope.cn/models/{repo}/resolve/master/{}",
-                self.channel
-            ))
-        }
-        urls
-    }
-    fn get(&self, origin: &str, name: &str, max: u64, dir: &Path) -> Result<Vec<u8>> {
-        if let Some(local) = &self.offline {
-            let p = local.join(name);
-            return read(
-                &if p.exists() {
-                    p
-                } else {
-                    local.join("objects").join(name)
-                },
-                max,
-            );
-        }
-        let file = dir.join(format!(".fetch-{}", uuid::Uuid::new_v4()));
-        let mut cmd = Command::new(models::curl()?);
-        hidden(&mut cmd);
-        let result = cmd
-            .args([
-                "-q",
-                "-fsSL",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--retry",
-                "2",
-                "--connect-timeout",
-                "10",
-                "--max-time",
-                if max > LIMIT { "900" } else { "45" },
-                "--max-filesize",
-                &max.to_string(),
-                "--output",
-            ])
-            .arg(&file)
-            .arg(format!("{origin}/{name}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(err)
-            .and_then(|s| {
-                if s.success() {
-                    read(&file, max)
-                } else {
-                    Err(format!("下载 {name} 失败，请检查发布源和网络"))
-                }
-            });
-        let _ = fs::remove_file(file);
-        result
-    }
     fn verified(&self, raw: &[u8], sig: &[u8], state: &Store) -> Result<Catalog> {
         let prior = state.floors.get(&self.channel);
         let cat = release::verify(
@@ -292,12 +229,22 @@ impl Config {
             state,
         )
     }
-    fn refresh(&self, dir: &Path, state: &mut Store) -> Result<Catalog> {
+    fn refresh(&self, dir: &Path, state: &mut Store) -> Result<(Catalog, &'static str)> {
+        self.refresh_with(dir, state, |origin, name, limit| {
+            origin.get(dir, name, limit)
+        })
+    }
+    fn refresh_with(
+        &self,
+        dir: &Path,
+        state: &mut Store,
+        mut get: impl FnMut(&Origin<'_>, &str, u64) -> Result<Vec<u8>>,
+    ) -> Result<(Catalog, &'static str)> {
         let mut failures = vec![];
-        for url in self.origins() {
-            let fetch = || -> Result<(Catalog, Vec<u8>, Vec<u8>)> {
-                let raw = self.get(&url, "catalog.json", LIMIT, dir)?;
-                let sig = self.get(&url, "catalog.sig", 256, dir)?;
+        for origin in self.origins() {
+            let mut fetch = || -> Result<(Catalog, Vec<u8>, Vec<u8>)> {
+                let raw = get(&origin, "catalog.json", LIMIT)?;
+                let sig = get(&origin, "catalog.sig", 256)?;
                 Ok((self.verified(&raw, &sig, state)?, raw, sig))
             };
             match fetch() {
@@ -309,21 +256,21 @@ impl Config {
                         .floors
                         .insert(self.channel.clone(), (cat.sequence, digest));
                     save(dir, state)?;
-                    return Ok(cat);
+                    return Ok((cat, origin.label()));
                 }
-                Err(e) => failures.push(e),
+                Err(e) => failures.push(format!("{} · {e}", origin.label())),
             }
         }
         Err(failures.join(" · "))
     }
-    fn object(&self, dir: &Path, b: &catalog::Blob) -> Result<u64> {
+    fn object(origins: &[Origin<'_>], dir: &Path, b: &catalog::Blob) -> Result<u64> {
         let objects = dir.join("objects");
         fs::create_dir_all(&objects).map_err(err)?;
         if matches_blob(&objects.join(&b.sha256), b) {
             return Ok(0);
         }
-        for url in self.origins() {
-            if let Ok(data) = self.get(&url, &b.sha256, b.bytes, dir) {
+        for origin in origins {
+            if let Ok(data) = origin.get(dir, &b.sha256, b.bytes) {
                 if describe(&data) == *b {
                     atomic(&objects, &b.sha256, &data)?;
                     return Ok(b.bytes);
@@ -521,6 +468,7 @@ fn install(dir: &Path, id: &str, c: &Config, state: &mut Store) -> Result<Value>
     let mut files = BTreeMap::new();
     let mut bytes = 0;
     let prior_path = prior.and_then(|g| g.path(dir).ok());
+    let origins = c.origins();
     for f in required {
         let output = stage.0.join(&f.file);
         let base = prior_path.as_ref().map(|v| v.with_file_name(&f.file));
@@ -537,7 +485,7 @@ fn install(dir: &Path, id: &str, c: &Config, state: &mut Store) -> Result<Value>
                 });
             let objects = dir.join("objects");
             let restored = if let Some(d) = patch {
-                c.object(dir, &d.patch)
+                Config::object(&origins, dir, &d.patch)
                     .and_then(|n| {
                         bytes += n;
                         release::restore(f, &objects, old.map(PathBuf::as_path))
@@ -549,7 +497,7 @@ fn install(dir: &Path, id: &str, c: &Config, state: &mut Store) -> Result<Value>
             let (raw, _) = match restored {
                 Some(result) => result,
                 None => {
-                    bytes += c.object(dir, &f.full)?;
+                    bytes += Config::object(&origins, dir, &f.full)?;
                     release::restore(f, &objects, None)?
                 }
             };
@@ -641,7 +589,7 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
     match action {
         "check" => {
             let c = cfg(&dir)?;
-            let cat = c.refresh(&dir, &mut state)?;
+            let (cat, origin) = c.refresh(&dir, &mut state)?;
             let gpus = devices();
             let mut available = Vec::new();
             for p in &cat.packages {
@@ -661,7 +609,7 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
             }
             Ok(json!({
                 "available": available, "sequence": cat.sequence, "expires": cat.expires,
-                "channel": cat.channel, "count": cat.packages.len(),
+                "channel": cat.channel, "count": cat.packages.len(), "origin": origin,
             }))
         }
         "install" => install(&dir, id, &cfg(&dir)?, &mut state),
@@ -691,6 +639,7 @@ fn summary(dir: &Path) -> Result<Value> {
     let s = store(dir)?;
     let conf = cfg(dir).ok();
     let channel = conf.as_ref().map(|c| c.channel.as_str());
+    let online = conf.as_ref().filter(|c| c.offline.is_none());
     let slots: Vec<_> = s
         .slots
         .iter()
@@ -707,6 +656,7 @@ fn summary(dir: &Path) -> Result<Value> {
         "configured": conf.is_some(), "channel": channel,
         "sequence": channel.and_then(|ch| s.floors.get(ch).map(|v| v.0)),
         "offline": conf.as_ref().is_some_and(|c| c.offline.is_some()),
+        "github": online.map(|c| &c.github), "modelscope": online.and_then(|c| c.modelscope.as_ref()),
         "slots": slots, "hub": env!("CARGO_PKG_VERSION"),
     }))
 }

@@ -31,22 +31,24 @@ fn run() -> Result<()> {
         [] | ["--help"] | ["help"] => println!("{}", help()),
         ["--version"] => println!("fastllm-hub {}", env!("CARGO_PKG_VERSION")),
         #[cfg(feature = "release-tools")]
-        ["update", "init", channel, key, github, mirror @ ..] if mirror.len() <= 1 => {
-            fastllm_hub::studio::updates::init(
-                channel,
-                std::path::Path::new(key),
-                github,
-                mirror.first().copied(),
-                None,
-            )?;
-            println!("Configured {channel} · {github}")
+        ["update", "init", channel, key, repos @ ..] if repos.len() <= 2 => {
+            use fastllm_hub::studio::updates::{init, GITHUB_RELEASES, MODELSCOPE_MIRROR};
+            let (github, mirror) = match repos {
+                [] => (GITHUB_RELEASES, Some(MODELSCOPE_MIRROR)),
+                [github, rest @ ..] => (*github, rest.first().copied()),
+            };
+            init(channel, std::path::Path::new(key), github, mirror, None)?;
+            println!(
+                "Configured {channel} · {github}{}",
+                mirror.map_or(String::new(), |s| format!(" · {s}"))
+            )
         }
         #[cfg(feature = "release-tools")]
         ["update", "offline", channel, key, dir] => {
             fastllm_hub::studio::updates::init(
                 channel,
                 std::path::Path::new(key),
-                "ztxz16/fastllm-hub",
+                fastllm_hub::studio::updates::GITHUB_RELEASES,
                 None,
                 Some(std::path::Path::new(dir)),
             )?;

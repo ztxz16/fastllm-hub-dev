@@ -6,6 +6,7 @@
 *.log
 *.tsbuildinfo
 *.key
+*.token
 *.seed
 *.pem
 .env*

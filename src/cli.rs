@@ -4,7 +4,7 @@ use fastllm_hub::{
     release::{self, err, read, read_json, write_new},
 };
 use std::path::Path;
-pub const HELP: &str = r#"  update init CHANNEL PUBKEY GITHUB_OWNER/REPO [MODELSCOPE_OWNER/REPO]
+pub const HELP: &str = r#"  update init CHANNEL PUBKEY [GITHUB_OWNER/REPO [MODELSCOPE_OWNER/REPO]]
   update offline CHANNEL PUBKEY DIRECTORY
   update path NAME | update exec NAME [ARGS...]
   check CATALOG                               validate structure only

@@ -29,9 +29,18 @@ fn model_inventory_pins_files_and_download_sources() {
             assert!(digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()));
             size += f["size"].as_u64().unwrap();
         }
-        assert!(names.contains("config.json") && names.contains("model.safetensors.index.json"));
+        let nano = m["family"] == "nemo_nano";
+        assert!(names.contains(if nano { "params.json" } else { "config.json" }));
+        assert!(names.contains(if nano {
+            "consolidated.safetensors.index.json"
+        } else {
+            "model.safetensors.index.json"
+        }));
+        assert_eq!(m["revision"].as_str().unwrap().len(), 40);
         let (engine, tokenizer) = match m["family"].as_str().unwrap() {
             "qwen4" => ("fastq4", "tiktoken.model"),
+            "nemo_nano" => ("fastnano", "tekken.json"),
+            "deepseek_v41" => ("fastdsv41", "tokenizer.json"),
             "muse_glimmer" => ("fastmuse", "tokenizer.json"),
             other => panic!("missing catalog expectations for {other}"),
         };

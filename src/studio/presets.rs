@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn shared_and_validated() {
         let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        let models = Model::catalog().unwrap();
+        let models = Model::catalog(&home).unwrap();
         let call = |method, params| manage(&home, &models, method, params);
         let mut a = json!({"id":"fastq4","name":"双并发","options":{"concurrency":2}});
         call("preset.save", a.clone()).unwrap();

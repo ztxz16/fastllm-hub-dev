@@ -6,7 +6,7 @@ FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无
 
 ## 开始使用
 
-Linux 节点可用 fastq4 加载 Qwen4-35B-A3B 的 NVFP4 和 FP8 版本，用 [fastmuse](spec/FASTMUSE.md) 加载 Muse Glimmer 30B FP8 Block，也可挂载 fastnano 与 fastdsv41 的本地 Safetensors 权重。
+Linux 节点的模型库提供 Qwen4 35B A3B NVFP4 和 FP8、[Muse Glimmer 30B FP8 Block](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview 和 DeepSeek V4.1 Flash 1214。选择模型后 Hub 会匹配独立引擎。
 
 1. 按[无桌面部署](spec/HEADLESS.md)启动服务并转发端口。浏览器或 Windows 桌面均能连接推理节点。使用 WebView2 的桌面端可执行 `& '.\FastLLM Hub.exe' --connect 17862`。不传端口时 `--connect` 默认访问 17861。
 2. 在「模型库」选择已安装模型或发起下载。点击「启动模型」，在[启动配置](spec/LAUNCH_V1.md)预览设备、上下文、并发和显存估算，确认后等待预热。温度、系统提示词和输出上限按请求调整。
@@ -60,7 +60,7 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 
 fastnano、fastdsv41 在设置各自目录后显示。程序也可放入数据目录或平台程序旁的 `engines/<引擎名>/<引擎名>`。两者只读挂载，由管理员提供权重。启动时读取索引，检查所需文件存在且非空，加载前复核文件大小，不做下载或完整哈希校验。
 
-Qwen4 可直接挂载匹配的模型目录。启动前核对[内置清单](src/studio/models.json)中每个文件的名称和大小。新下载使用系统 curl 从清单指定的 Hugging Face 仓库拉取分片，支持断点续传，每个分片通过 SHA-256 校验后整套目录才会被启用。下载路径为数据根目录下的 models。当前下载清单包含两套 Qwen4 与一套 Muse 权重。远端仓库若受限或发生文件变更，下载可能失败。可在「运行管理」检查模型来源。发布包不包含引擎或权重。Windows 完整推理需连接 Linux 节点。
+所有内置权重均通过系统 curl 从 ModelScope 的[固定快照](src/studio/models.json)下载，支持暂停续传、分片 SHA-256 校验和磁盘空间检查。文件在数据目录的 `models` 下暂存，完整校验后才会启用。模型库可手动复核权重和清理下载。程序包不包含模型权重。Windows 客户端可以连接 Linux 推理节点。
 
 ## API 服务
 

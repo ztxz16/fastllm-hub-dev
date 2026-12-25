@@ -35,6 +35,7 @@ pub struct Engine {
     pub caps: Option<Capabilities>,
     pub native: Probe,
     pub child: Option<ChildGuard>,
+    pub _weights: Option<File>,
     pub port: u16,
     pub launch: Launch,
     pub instance: uuid::Uuid,
@@ -66,7 +67,7 @@ impl Engine {
     }
 }
 impl Launch {
-    pub fn start(self, cancel: Arc<AtomicBool>) -> Result<Engine> {
+    pub fn start(self, cancel: Arc<AtomicBool>, weights: Option<File>) -> Result<Engine> {
         let started = Instant::now();
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".into());
@@ -194,6 +195,7 @@ impl Launch {
                     caps,
                     native,
                     child: Some(child),
+                    _weights: weights,
                     port,
                     device,
                     kv: fs::read_to_string(&self.log)

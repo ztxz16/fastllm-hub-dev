@@ -19,6 +19,9 @@ use std::{
 pub const HELP: &str = r#"
   list                              available models and installation status
   pull MODEL                        download or resume a catalog model
+  model verify MODEL                verify downloaded file hashes
+  model remove MODEL confirm        remove a Hub-managed download
+  model discard MODEL confirm       discard a partial download
   run MODEL|DIR [OPTIONS]           start in the foreground or use a running node
   run MODEL --prompt TEXT          generate once and exit
   serve MODEL|DIR [--port 8000]    start Web UI and authenticated inference API
@@ -639,6 +642,55 @@ pub fn run(input: &[&str]) -> Result<()> {
             }
         }
         ["pull", model] => return pull(&mut node, &launch::model_id(model), a.json),
+        ["model", "verify", model] => {
+            let id = launch::model_id(model);
+            node.call("model.verify", json!({"id":id}))?;
+            loop {
+                let state = node.state()?;
+                let m = state["models"]
+                    .as_array()
+                    .and_then(|ms| ms.iter().find(|m| m["id"] == id))
+                    .ok_or("model unavailable")?;
+                if m["verified"] == true {
+                    println!(
+                        "{}",
+                        if a.json {
+                            m.to_string()
+                        } else {
+                            format!("{id} · SHA-256 OK")
+                        }
+                    );
+                    break;
+                }
+                if m["status"] != "verifying" {
+                    return Err(m["error"]
+                        .as_str()
+                        .unwrap_or("verification interrupted")
+                        .into());
+                }
+                if let Err(e) = pause(450) {
+                    let _ = node.call("model.pause", json!({"id":id}));
+                    return Err(e);
+                }
+            }
+        }
+        ["model", action @ ("remove" | "discard"), model, "confirm"] => {
+            let id = launch::model_id(model);
+            let state = node.state()?;
+            let m = state["models"]
+                .as_array()
+                .and_then(|ms| ms.iter().find(|m| m["id"] == id))
+                .ok_or("model unavailable")?;
+            let s = node.call(
+                "model.remove",
+                json!({"id":id,"revision":m["revision"],"partial":*action=="discard"}),
+            )?;
+            if a.json {
+                println!("{s}")
+            } else {
+                println!("{id} · 已移除")
+            }
+        }
         ["ps"] => show_engine(&node.state()?["engine"], a.json),
         ["stop"] => {
             let state = node.state()?;

@@ -368,7 +368,8 @@
             "agent.read",
             "agent.cancel",
             "agent.web.close",
-            "bench.run"
+            "bench.run",
+            "model.verify"
           ]
         },
         "params": {
@@ -943,6 +944,48 @@
               "minLength": 1,
               "maxLength": 64,
               "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "model.remove"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "revision",
+            "partial"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/id"
+            },
+            "partial": {
+              "type": "boolean"
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
             }
           }
         }

@@ -51,8 +51,8 @@ fn run() -> Result<()> {
                 Some(peer.parse().map_err(|_| "invalid local port")?),
             )?
         }
-        ["run" | "serve" | "list" | "ps" | "stop" | "bench" | "pull" | "preset" | "api-key"
-        | "--connect", ..] => model_cli::run(&refs)?,
+        ["run" | "serve" | "list" | "ps" | "stop" | "bench" | "model" | "pull" | "preset"
+        | "api-key" | "--connect", ..] => model_cli::run(&refs)?,
         #[cfg(feature = "release-tools")]
         other => cli::run(other)?,
         #[cfg(not(feature = "release-tools"))]

@@ -16,6 +16,8 @@ use std::{
     time::Duration,
 };
 
+pub(super) const ENGINES: [&str; 4] = ["fastq4", "fastnano", "fastdsv41", "fastmuse"];
+
 #[derive(Clone, Deserialize)]
 pub struct Model {
     pub family: String,
@@ -23,13 +25,14 @@ pub struct Model {
     pub name: String,
     pub file: String,
     pub repo: String,
+    pub revision: String,
     pub quant: String,
     pub intro: String,
     pub files: Vec<Part>,
     #[serde(skip)]
     local: Option<PathBuf>,
 }
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 pub struct Part {
     name: String,
     sha256: String,
@@ -107,64 +110,125 @@ impl Model {
                 .into_owned(),
             file: id.into(),
             repo: String::new(),
+            revision: String::new(),
             quant: quant.into(),
             intro: "命令行挂载的本地权重".into(),
             files,
             local: Some(path),
         })
     }
-    pub fn catalog() -> Result<Vec<Model>> {
-        let mut models: Vec<Model> =
-            serde_json::from_str(include_str!("models.json")).map_err(err)?;
-        // A local snapshot may omit the license documents fetched by pull.
-        if let Some(dir) = env::var_os("FASTLLM_HUB_FASTMUSE_DIR").map(PathBuf::from) {
-            let model = models
-                .iter_mut()
-                .find(|m| m.id == "fastmuse")
-                .ok_or("内置模型库缺少 Muse")?;
-            model.files = if dir.is_absolute() {
-                Self::from_directory(&dir)
-                    .ok()
-                    .filter(|m| m.id == model.id)
-                    .map(|m| m.files)
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
+    pub fn catalog(_home: &Path) -> Result<Vec<Model>> {
+        let mut models = Self::parse_index(include_bytes!("models.json"))?;
+        for model in &mut models {
+            let var = match model.id.as_str() {
+                "fastq4" => "FASTLLM_HUB_QWEN4_DIR".into(),
+                "fastq4-fp8" => "FASTLLM_HUB_QWEN4_FP8_DIR".into(),
+                id => format!("FASTLLM_HUB_{}_DIR", id.to_ascii_uppercase()),
             };
-            model.local = Some(dir);
+            if let Some(dir) = env::var_os(var).map(PathBuf::from) {
+                model.files = if dir.is_absolute() {
+                    Self::from_directory(&dir)
+                        .ok()
+                        .filter(|m| m.id == model.id)
+                        .map(|m| m.files)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                model.local = Some(dir);
+                model.revision.clear();
+                model.repo.clear();
+                model.intro = "节点管理员提供的本地权重，Hub 不会修改原目录。".into();
+            }
         }
-        for (id, family, name, index, required) in [
-            (
-                "fastnano",
-                "nemo_nano",
-                "NemoChonk Nano 95B A7B Preview",
-                "consolidated.safetensors.index.json",
-                &["params.json", "tekken.json"][..],
-            ),
-            (
-                "fastdsv41",
-                "deepseek_v41",
-                "DeepSeek V4.1 Flash",
-                "model.safetensors.index.json",
-                &["config.json", "tokenizer.json"][..],
-            ),
-        ] {
-            let var = format!("FASTLLM_HUB_{}_DIR", id.to_ascii_uppercase());
-            let Some(path) = env::var_os(&var).map(PathBuf::from) else {
-                continue;
+        Ok(models)
+    }
+    pub(super) fn parse_index(bytes: &[u8]) -> Result<Vec<Model>> {
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err("模型清单过大".into());
+        }
+        let models: Vec<Model> = serde_json::from_slice(bytes).map_err(err)?;
+        let safe = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 160
+                && s.as_bytes()[0].is_ascii_alphanumeric()
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                && !s.contains("..")
+                && !s.ends_with('.')
+        };
+        let sha = |s: &str, n: usize| {
+            s.len() == n
+                && s.bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        };
+        let mut ids = std::collections::BTreeSet::new();
+        let mut dirs = std::collections::BTreeSet::new();
+        if models.is_empty() || models.len() > 128 {
+            return Err("模型清单数量无效".into());
+        }
+        for m in &models {
+            if !crate::catalog::token(&m.id)
+                || m.kind() == "unsupported"
+                || !ids.insert(&m.id)
+                || !safe(&m.file)
+                || [".part", ".lock", ".invalid"]
+                    .iter()
+                    .any(|x| m.file.to_ascii_lowercase().ends_with(x))
+                || !dirs.insert(m.file.to_ascii_lowercase())
+                || m.repo.split('/').count() != 2
+                || !m.repo.split('/').all(safe)
+                || !sha(&m.revision, 40)
+                || m.files.len() > 2048
+                || m.name.len() > 160
+                || m.intro.len() > 512
+                || m.quant.len() > 80
+            {
+                return Err("模型清单标识、目录或 ModelScope 版本无效".into());
+            }
+            let mut files = std::collections::BTreeSet::new();
+            for f in &m.files {
+                if !safe(&f.name)
+                    || !files.insert(f.name.to_ascii_lowercase())
+                    || !sha(&f.sha256, 64)
+                    || f.size == 0
+                    || f.size > 1 << 40
+                    || !(f.name.ends_with(".safetensors")
+                        || f.name.ends_with(".json")
+                        || matches!(
+                            f.name.as_str(),
+                            "LICENSE"
+                                | "LICENSE.md"
+                                | "USAGE_POLICY.md"
+                                | "tiktoken.model"
+                                | "chat_template.jinja"
+                        ))
+                {
+                    return Err("无效模型文件名、大小或摘要".into());
+                }
+            }
+            let required = match m.family.as_str() {
+                "nemo_nano" => [
+                    "params.json",
+                    "consolidated.safetensors.index.json",
+                    "tekken.json",
+                ],
+                "qwen4" => [
+                    "config.json",
+                    "model.safetensors.index.json",
+                    "tiktoken.model",
+                ],
+                _ => [
+                    "config.json",
+                    "model.safetensors.index.json",
+                    "tokenizer.json",
+                ],
             };
-            let files = local_parts(&path, index, required).unwrap_or_default();
-            models.push(Model {
-                family: family.into(),
-                id: id.into(),
-                name: name.into(),
-                file: id.into(),
-                repo: String::new(),
-                quant: "Safetensors".into(),
-                intro: format!("由 {id} 运行，使用节点上配置的本地权重。"),
-                files,
-                local: Some(path),
-            });
+            if !required.iter().all(|n| files.contains(*n))
+                || !files.iter().any(|f| f.ends_with(".safetensors"))
+            {
+                return Err("权重或配置不完整".into());
+            }
         }
         Ok(models)
     }
@@ -188,27 +252,28 @@ impl Model {
             .sum()
     }
     pub fn installed(&self, path: &Path) -> bool {
+        if self.local() {
+            return self.complete(path);
+        }
+        !path.is_symlink()
+            && self.complete(path)
+            && !path.join(".invalid").try_exists().unwrap_or(true)
+            && self.check_marker(path).is_ok()
+    }
+    pub fn complete(&self, path: &Path) -> bool {
         !self.files.is_empty()
             && path.is_dir()
-            && self
-                .files
-                .iter()
-                .all(|f| bytes(&path.join(&f.name)) == f.size)
+            && self.files.iter().all(|f| {
+                let p = path.join(&f.name);
+                (self.local() || !p.is_symlink()) && bytes(&p) == f.size
+            })
     }
     // Only preconfigured local directories and verified downloads are launchable.
     pub fn path(&self, dir: &Path) -> PathBuf {
         if let Some(p) = &self.local {
             return p.clone();
         }
-        let var = match self.id.as_str() {
-            "fastq4" => "FASTLLM_HUB_QWEN4_DIR",
-            "fastq4-fp8" => "FASTLLM_HUB_QWEN4_FP8_DIR",
-            _ => return dir.join(&self.file),
-        };
-        env::var_os(var)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && p.exists())
-            .unwrap_or_else(|| dir.join(&self.file))
+        dir.join(&self.file)
     }
 }
 // Operator-provided directories are read-only. Inspect their index once, and
@@ -249,6 +314,150 @@ fn local_parts(path: &Path, index: &str, required: &[&str]) -> Option<Vec<Part>>
         })
         .collect()
 }
+
+#[cfg(target_os = "linux")]
+pub(super) fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // statvfs initializes the output on success. The path outlives the call.
+    unsafe {
+        if libc::statvfs(path.as_ptr(), st.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let st = st.assume_init();
+        Some(st.f_bavail.saturating_mul(st.f_frsize))
+    }
+}
+#[cfg(windows)]
+pub(super) fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let path = dir.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let mut free = 0;
+    // The UTF-16 buffer is NUL terminated and the other outputs are optional.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(super) fn free_space(_: &Path) -> Option<u64> {
+    None
+}
+
+impl Model {
+    pub(super) fn lock(&self, dir: &Path, exclusive: bool) -> Result<File> {
+        fs::create_dir_all(dir).map_err(err)?;
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join(format!("{}.lock", self.file)))
+            .map_err(err)?;
+        if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        }
+        .map_err(|_| "模型正在被另一个任务使用")?;
+        Ok(file)
+    }
+    // A missing marker is valid for manually installed weights.
+    fn check_marker(&self, path: &Path) -> Result<bool> {
+        let marker = path.join(".fastllm-hub");
+        let meta = match marker.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(err(e)),
+        };
+        if !meta.is_file()
+            || meta.len() != self.revision.len() as u64
+            || fs::read_to_string(marker).map_err(err)? != self.revision
+        {
+            return Err("本地权重版本与当前模型清单不一致".into());
+        }
+        Ok(true)
+    }
+    pub(super) fn managed(&self, dir: &Path) -> bool {
+        let path = self.path(dir);
+        !self.local() && !path.is_symlink() && self.check_marker(&path).unwrap_or(false)
+    }
+    pub(super) fn verify(&self, dir: &Path, cancel: &AtomicBool) -> Result<()> {
+        let _lock = self.lock(dir, true)?;
+        if self.local() {
+            return Err("本地挂载模型不在下载清单中".into());
+        }
+        let folder = self.path(dir);
+        if folder.is_symlink() {
+            return Err("检测到外部链接".into());
+        }
+        let managed = self.check_marker(&folder)?;
+        let guard = folder.join(".invalid");
+        if managed && !guard.try_exists().map_err(err)? {
+            File::create_new(&guard).map_err(err)?;
+        }
+        for p in &self.files {
+            let file = folder.join(&p.name);
+            if file.is_symlink() {
+                return Err("检测到外部链接".into());
+            }
+            p.check(&file, cancel)
+                .map_err(|e| format!("{} · {e}", p.name))?;
+        }
+        if managed {
+            fs::remove_file(guard).map_err(err)?;
+        }
+        Ok(())
+    }
+    pub(super) fn remove(&self, dir: &Path, partial: bool) -> Result<()> {
+        let _lock = self.lock(dir, true)?;
+        if self.local() || (!partial && !self.managed(dir)) {
+            return Err("仅能移除由 Hub 下载的权重".into());
+        }
+        let path = if partial {
+            self.staged(dir)
+        } else {
+            self.path(dir)
+        };
+        if path.is_symlink() {
+            return Err("目录为外部链接".into());
+        }
+        for entry in fs::read_dir(&path).map_err(err)? {
+            let e = entry.map_err(err)?;
+            let name = e.file_name();
+            if !e.file_type().map_err(err)?.is_file()
+                || !(name == ".invalid"
+                    || name == ".fastllm-hub"
+                    || self.files.iter().any(|f| name == f.name.as_str()))
+            {
+                return Err("目录含其他文件，已保留全部内容".into());
+            }
+        }
+        if path.join(".invalid").is_file() {
+            fs::remove_file(path.join(".invalid")).map_err(err)?;
+        }
+        // The check above rejects directories and unknown names. Never recursively
+        // delete an operator-owned folder, even if a file was added concurrently.
+        for p in &self.files {
+            let file = path.join(&p.name);
+            if file.exists() {
+                fs::remove_file(file).map_err(err)?
+            }
+        }
+        let marker = path.join(".fastllm-hub");
+        if marker.exists() {
+            fs::remove_file(marker).map_err(err)?
+        }
+        fs::remove_dir(path).map_err(err)
+    }
+}
+
 impl Part {
     pub fn check(&self, path: &Path, cancel: &AtomicBool) -> Result<()> {
         let mut f = File::open(path).map_err(err)?;
@@ -318,22 +527,36 @@ pub fn download(
     fs::create_dir_all(dir).map_err(err)?;
     let dest = dir.join(&model.file);
     let stage = model.staged(dir);
-    let lock = File::create(dir.join(format!("{}.lock", model.file))).map_err(err)?;
-    lock.try_lock()
-        .map_err(|_| "另一个 FastLLM Hub 实例正在下载此模型")?;
+    let _lock = model.lock(dir, true)?;
     if dest.exists() {
         return Err("目标目录已存在，请先检查模型目录".into());
     }
+    if stage.is_symlink() {
+        return Err("临时目录不能是符号链接".into());
+    }
     fs::create_dir_all(&stage).map_err(err)?;
+    if let Some(free) = free_space(dir) {
+        let need = model.size().saturating_sub(model.progress(dir));
+        if free < need {
+            return Err(format!(
+                "剩余磁盘空间不足，需要 {:.1} GiB，可用 {:.1} GiB",
+                need as f64 / 1073741824.,
+                free as f64 / 1073741824.
+            ));
+        }
+    }
     for part in &model.files {
         if cancel.load(Ordering::Relaxed) {
             return Err("已暂停".into());
         }
         let temp = stage.join(&part.name);
+        if temp.is_symlink() {
+            return Err("临时文件不能是符号链接".into());
+        }
         if bytes(&temp) < part.size {
             let url = format!(
-                "https://huggingface.co/{}/resolve/main/{}",
-                model.repo, part.name
+                "https://www.modelscope.cn/models/{}/resolve/{}/{}",
+                model.repo, model.revision, part.name
             );
             fetch(&url, &temp, part.size, &cancel)?;
         }
@@ -356,16 +579,28 @@ pub fn download(
     if dest.exists() {
         return Err("目标目录已存在，已保留原文件".into());
     }
+    let marker = stage.join(".fastllm-hub");
+    if marker.exists() {
+        fs::remove_file(&marker).map_err(err)?;
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(marker)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, model.revision.as_bytes()))
+        .map_err(err)?;
     fs::rename(stage, dest).map_err(err)
 }
 
-fn fetch(url: &str, temp: &Path, size: u64, cancel: &AtomicBool) -> Result<()> {
-    let curl = if cfg!(windows) {
+pub(super) fn curl() -> Result<PathBuf> {
+    Ok(if cfg!(windows) {
         PathBuf::from(env::var_os("SystemRoot").ok_or("缺少 SystemRoot")?).join("System32/curl.exe")
     } else {
         PathBuf::from("curl")
-    };
-    let mut cmd = Command::new(curl);
+    })
+}
+fn fetch(url: &str, temp: &Path, size: u64, cancel: &AtomicBool) -> Result<()> {
+    let mut cmd = Command::new(curl()?);
     hidden(&mut cmd);
     cmd.args([
         "--disable",
@@ -378,6 +613,12 @@ fn fetch(url: &str, temp: &Path, size: u64, cancel: &AtomicBool) -> Result<()> {
         "--location",
         "--max-redirs",
         "6",
+        "--retry",
+        "3",
+        "--retry-delay",
+        "2",
+        "--retry-max-time",
+        "300",
         "--connect-timeout",
         "25",
         "--speed-limit",
@@ -418,6 +659,46 @@ fn fetch(url: &str, temp: &Path, size: u64, cancel: &AtomicBool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn corrupt_managed_weights_stay_blocked_until_verified() {
+        let root = env::temp_dir().join(format!("fh-model-{}", uuid::Uuid::new_v4()));
+        let mut m = Model::parse_index(include_bytes!("models.json"))
+            .unwrap()
+            .remove(0);
+        m.files = vec![Part {
+            name: "config.json".into(),
+            size: 2,
+            sha256: format!("{:x}", Sha256::digest(b"{}")),
+        }];
+        let path = m.path(&root);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join(".fastllm-hub"), &m.revision).unwrap();
+        let file = path.join("config.json");
+        fs::write(&file, b"[]").unwrap();
+        let cancel = AtomicBool::new(false);
+        let lock = m.lock(&root, false).unwrap();
+        assert!(m.remove(&root, false).is_err());
+        assert!(m.verify(&root, &cancel).is_err());
+        drop(lock);
+        assert!(m.verify(&root, &cancel).is_err());
+        assert!(!m.installed(&path));
+        fs::write(&file, b"{}").unwrap();
+        assert!(!m.installed(&path));
+        m.verify(&root, &cancel).unwrap();
+        assert!(m.installed(&path));
+        let mut other = m.clone();
+        other.revision = "f".repeat(40);
+        assert!(!other.installed(&path));
+        assert!(other.verify(&root, &cancel).is_err());
+        assert!(other.remove(&root, false).is_err());
+        assert!(m.installed(&path));
+        fs::write(path.join("keep"), b"mine").unwrap();
+        assert!(m.remove(&root, false).is_err());
+        assert!(file.is_file());
+        fs::remove_file(path.join("keep")).unwrap();
+        m.remove(&root, false).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn muse_requires_tokenizer_and_identifies_dense_weights() {
         let dir = env::temp_dir().join(format!("fh-muse-{}", uuid::Uuid::new_v4()));

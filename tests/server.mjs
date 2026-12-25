@@ -129,11 +129,11 @@ test(
     assert.equal(studio.engine.status, 'idle')
     assert.deepEqual(
       studio.models.map((m) => m.quant),
-      ['NVFP4', 'FP8', 'FP8 Block'],
+      ['NVFP4', 'FP8', 'FP8 Block', 'MXFP4 / FP8', 'FP4 / FP8'],
     )
     assert.deepEqual(
       studio.models.map((m) => m.engine),
-      ['fastq4', 'fastq4', 'fastmuse'],
+      ['fastq4', 'fastq4', 'fastmuse', 'fastnano', 'fastdsv41'],
     )
     assert.equal(studio.models[2].family, 'muse_glimmer')
     const muse = cli('preset', 'save', 'muse-chat', 'muse', '--engine', 'fastmuse', '--context', '16K')

@@ -412,7 +412,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
     }
   }, [draft, page, chat?.id])
   async function control(
-    method: 'engine.start' | 'engine.stop' | 'model.download' | 'model.pause' | 'switch',
+    method: 'engine.start' | 'engine.stop' | 'model.download' | 'model.pause' | 'model.verify' | 'switch',
     m: LocalModel,
     selection?: PlanChoice,
   ) {
@@ -439,6 +439,26 @@ export function Studio({ blocked }: { blocked: boolean }) {
     } catch (e) {
       alert(String(e).replace(/^Error: /, ''))
     } finally {
+      lock(false)
+    }
+  }
+  const [removeModel, askRemove] = useState<LocalModel>()
+  async function removeWeight(m: LocalModel) {
+    if (pending || !m.revision) return
+    lock(true)
+    try {
+      const state = await call('model.remove', {
+        id: m.id,
+        revision: m.revision,
+        partial: m.status === 'paused',
+      })
+      ++seq.current
+      setInfo(state)
+      alert('')
+    } catch (e) {
+      alert(String(e))
+    } finally {
+      askRemove(undefined)
       lock(false)
     }
   }
@@ -481,11 +501,17 @@ export function Studio({ blocked }: { blocked: boolean }) {
     return (
       <button
         className="fh-btn primary"
-        disabled={!!download || pending || !online}
+        disabled={
+          !!download || pending || !online || (info?.free_bytes != null && m.size - m.bytes > info.free_bytes)
+        }
         onClick={() => control('model.download', m)}
       >
         <Download />
-        {m.status === 'paused' ? '继续下载' : '下载模型'}
+        {info?.free_bytes != null && m.size - m.bytes > info.free_bytes
+          ? '磁盘空间不足'
+          : m.status === 'paused'
+            ? '继续下载'
+            : '下载模型'}
       </button>
     )
   }
@@ -934,7 +960,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
                   <div className="fh-heading">
                     <div>
                       <h1>模型库</h1>
-                      <p>使用模型对应的本地引擎，权重保存在推理节点</p>
+                      <p>
+                        从 ModelScope 下载到推理节点
+                        {info?.free_bytes != null && ' · 磁盘可用 ' + format(info.free_bytes)}
+                      </p>
                     </div>
                     <label className="fh-search">
                       <Search />
@@ -947,7 +976,13 @@ export function Studio({ blocked }: { blocked: boolean }) {
                     </label>
                   </div>
                   <Suspense fallback={null}>
-                    <ModelFit info={info} />
+                    <ModelFit
+                      info={info}
+                      select={(q) => {
+                        restrict('all')
+                        search(q)
+                      }}
+                    />
                   </Suspense>
                   <div className="fh-tabs">
                     {(
@@ -993,6 +1028,33 @@ export function Studio({ blocked }: { blocked: boolean }) {
                           ) : null}
                         </div>
                         <p>{m.intro}</p>
+                        {!m.local && m.revision && (
+                          <div className="fh-weight-meta">
+                            <a
+                              href={'https://www.modelscope.cn/models/' + m.repo}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={m.repo + '@' + m.revision}
+                            >
+                              ModelScope · {m.revision.slice(0, 8)} <ExternalLink />
+                            </a>
+                            {m.verified && <span>SHA-256 通过</span>}
+                            {(m.status === 'installed' || (m.status === 'invalid' && m.managed)) &&
+                              !download &&
+                              m.id !== engine?.id && (
+                                <button onClick={() => control('model.verify', m)} disabled={pending}>
+                                  校验文件
+                                </button>
+                              )}
+                            {m.id !== engine?.id &&
+                              !activeDownload(m) &&
+                              (m.managed || m.status === 'paused') && (
+                                <button disabled={pending} onClick={() => askRemove(m)}>
+                                  {m.status === 'paused' ? '清除缓存' : '移除'}
+                                </button>
+                              )}
+                          </div>
+                        )}
                         {(activeDownload(m) || m.status === 'paused') && progress(m)}
                         {m.error && <div className="fh-error">{m.error}</div>}
                         <div className="fh-row fh-card-foot">
@@ -1006,14 +1068,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
                           ) : m.local ? (
                             <small title={m.file}>请检查节点目录</small>
                           ) : (
-                            <a
-                              className="fh-source"
-                              href={'https://huggingface.co/' + m.repo}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              Hugging Face <ExternalLink />
-                            </a>
+                            <small>{m.bytes ? '剩余 ' + format(m.size - m.bytes) : '支持断点续传'}</small>
                           )}
                           {modelAction(m)}
                         </div>
@@ -1177,6 +1232,25 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </div>
         )}
       </div>
+      {removeModel && (
+        <Modal
+          title={removeModel.status === 'paused' ? '清除未完成的下载' : '移除模型权重'}
+          close={() => askRemove(undefined)}
+        >
+          <p>
+            {removeModel.name} · {format(removeModel.bytes)}
+          </p>
+          <p>将删除推理节点上的这些文件。会话、启动预设与外部目录均保留。</p>
+          <div className="fh-controls">
+            <button className="fh-btn" onClick={() => askRemove(undefined)}>
+              取消
+            </button>
+            <button className="fh-btn primary" disabled={pending} onClick={() => removeWeight(removeModel)}>
+              确认删除
+            </button>
+          </div>
+        </Modal>
+      )}
       {panel === 'models' && (
         <Modal title="选择模型" close={() => setPanel(null)}>
           {installed.map((m) => (

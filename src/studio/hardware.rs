@@ -53,7 +53,7 @@ impl Probe {
                     .map(|(t, a)| t.saturating_sub(a));
                 let mut cmd = Command::new("nvidia-smi");
                 hidden(&mut cmd);
-                let query="--query-gpu=index,name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu";
+                let query="--query-gpu=index,name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu,compute_cap,driver_version";
                 let visible = std::env::var("CUDA_VISIBLE_DEVICES").ok();
                 let gpus = cmd
                     .args([query, "--format=csv,noheader,nounits"])
@@ -86,14 +86,14 @@ fn parse_gpu(s: &str, visible: Option<&str>) -> Vec<Value> {
     s.lines()
         .filter_map(|line| {
             let fields: Vec<_> = line.split(',').map(str::trim).collect();
-            let [index, name, util, used, total, power, temp] = fields.as_slice() else {
+            let [index, name, util, used, total, power, temp, more @ ..] = fields.as_slice() else {
                 return None;
             };
             if visible.is_some_and(|ids| !ids.split(',').any(|id| id.trim() == *index)) {
                 return None;
             }
             Some(json!({
-                "index":index,"name":name,"util":num(util),"used":num(used),
+                "sm":more.first().and_then(|s|num(s)).map(|s|(10.0*s).round() as u16),"driver":more.get(1),"index":index,"name":name,"util":num(util),"used":num(used),
                 "total":num(total),"power":num(power),"temp":num(temp)
             }))
         })

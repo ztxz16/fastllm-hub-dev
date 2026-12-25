@@ -41,6 +41,9 @@ export type LocalModel = {
   name: string
   file: string
   repo: string
+  managed?: boolean
+  verified?: boolean
+  revision?: string
   size: number
   quant: string
   intro: string
@@ -131,6 +134,7 @@ export type LaunchPreview = {
   commands: string[]
 }
 export type StudioState = {
+  free_bytes?: number | null
   models: LocalModel[]
   engine: {
     status: 'idle' | 'loading' | 'ready' | 'stopping'
@@ -199,7 +203,9 @@ export type Sample = {
   elapsed_ms: number
   finish: string
 }
-type Gpu = {
+export type Gpu = {
+  sm?: number
+  driver?: string
   index: string
   name: string
   util: number | null
@@ -320,6 +326,8 @@ type Routes = {
   'metrics.recent': [null, Metrics]
   'studio.state': [null, StudioState]
   'model.download': [{ id: string }, StudioState]
+  'model.verify': [{ id: string }, StudioState]
+  'model.remove': [{ id: string; revision: string; partial: boolean }, StudioState]
   'model.pause': [{ id: string }, StudioState]
   'preset.list': [{ id?: string }, PresetResult]
   'preset.save': [LaunchPreset & { replace?: boolean }, PresetResult]

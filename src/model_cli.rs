@@ -31,7 +31,7 @@ pub const HELP: &str = r#"
   agent list | install NAME VERSION | select NAME VERSION
   agent browser install [CHROME_ZIP VENDOR_TGZ]   optional, on the Linux node
   agent open | state | threads | send TEXT | diff | interrupt | close
-  ps | stop | bench | api-key      manage the current node
+  ps | stop | bench [card] | api-key      manage the current node
   preset list [MODEL]
   preset save NAME [MODEL] [OPTIONS] [--replace]
   preset delete NAME [MODEL]
@@ -224,6 +224,16 @@ impl Node {
         limit: u32,
         as_json: bool,
     ) -> Result<()> {
+        self.generate(id, question, limit, as_json, false).map(drop)
+    }
+    fn generate(
+        &mut self,
+        id: &str,
+        question: Option<&str>,
+        limit: u32,
+        as_json: bool,
+        quiet: bool,
+    ) -> Result<Value> {
         let ticket = if let Some(prompt) = question {
             self.call("chat.send",json!({"id":id,"temperature":0.65,"messages":[{"role":"user","content":prompt}],"max_tokens":limit}))?
         } else {
@@ -281,12 +291,19 @@ impl Node {
                 }
                 println!()
             }
-            if as_json {
+            if as_json && !quiet {
                 println!("{out}")
             }
-            return Ok(());
+            return Ok(out);
         }
     }
+}
+fn select(v: &Value, keys: &[&str]) -> Value {
+    let mut out = json!({});
+    for k in keys {
+        out[*k] = v[*k].clone()
+    }
+    out
 }
 fn pause(ms: u64) -> Result<()> {
     if server::stopping() {
@@ -859,6 +876,74 @@ pub fn run(input: &[&str]) -> Result<()> {
             } else {
                 println!("{id} · {}", text(&s["engine"]["status"]))
             }
+        }
+        ["bench", "card"] => {
+            let s = node.state()?;
+            let e = &s["engine"];
+            let id = active(&s)?;
+            let model = s["models"]
+                .as_array()
+                .and_then(|all| all.iter().find(|m| m["id"] == id))
+                .ok_or("unknown model")?;
+            if e["instance"].is_null() || e["plan"].is_null() {
+                return Err("请用 Hub 启动模型再测速".into());
+            }
+            let mut rounds = vec![];
+            let _ = node.call("metrics.recent", json!({}))?;
+            for _ in 0..4 {
+                let out = node.generate(id, None, 0, true, true)?;
+                if node.state()?["engine"]["instance"] != e["instance"]
+                    || out["decode_tps"].is_null()
+                    || !matches!(out["finish"].as_str(), Some("stop" | "length" | "eos"))
+                {
+                    return Err("模型切换或测试未完成".into());
+                }
+                rounds.push(select(
+                    &out,
+                    &[
+                        "tokens", "cached", "prompt", "first_us", "last_us", "finish", "done",
+                    ],
+                ));
+            }
+            let hw = node.call("metrics.recent", json!({}))?;
+            let selected = text(&e["gpus"])
+                .split(',')
+                .map(|id| {
+                    hw["hardware"]["gpus"]
+                        .as_array()
+                        .and_then(|rows| rows.iter().find(|r| r["index"] == id))
+                        .map(|r| select(r, &["name", "driver", "total", "sm"]))
+                })
+                .collect::<Vec<_>>();
+            let mut m = select(
+                model,
+                &["id", "engine", "quant", "revision", "managed", "local"],
+            );
+            if model["local"] != true {
+                m["name"] = model["name"].clone()
+            }
+            let mut engine = select(
+                e,
+                &["id", "context", "concurrency", "prefix_cache", "command"],
+            );
+            engine["plan"] = select(
+                &e["plan"],
+                &[
+                    "speculative",
+                    "draft_tokens",
+                    "mode",
+                    "precision",
+                    "kv",
+                    "memory",
+                    "chunk",
+                    "parallel",
+                ],
+            );
+            engine["options"] = select(&e["options"], &["gpu_mib"]);
+            println!(
+                "{}",
+                json!({"schema":"fastllm.capture.v1","os":s["os"],"version":s["version"],"timestamp":fastllm_hub::control::timestamp(),"model":m,"engine":engine,"gpus":selected,"ram":hw["hardware"]["total"],"rounds":rounds})
+            );
         }
         ["bench"] => {
             let state = node.state()?;

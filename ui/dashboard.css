@@ -537,3 +537,14 @@
   padding: 12px 10px;
   white-space: nowrap;
 }
+
+.db-share {padding:16px; margin:14px 0;border:1px solid #8ba9b34d;border-radius:14px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.db-share canvas {width:min(100%,850px);justify-self:center;border-radius:12px}
+.db-sharebar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.db-sharebar b {margin-right:auto}
+.db-share pre {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+.db-share small {line-height:1.55}
+.db-share summary {cursor:pointer;font-size:13px}
+.db-share svg {width:15px;height:15px}
+.db-monitor {gap:8px;flex-wrap:wrap}
+.db-monitor > span {margin-right:auto}

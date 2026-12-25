@@ -53,6 +53,43 @@ fn rpc(
     }
     Ok(reply)
 }
+#[tauri::command]
+fn save_benchmark(
+    window: tauri::WebviewWindow,
+    extension: String,
+    data: Vec<u8>,
+) -> Result<String, String> {
+    use std::io::Write;
+    use tauri::Manager;
+    if window.label() != "main"
+        || data.is_empty()
+        || data.len() > 5 * 1024 * 1024
+        || !match extension.as_str() {
+            "png" => data.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "json" => serde_json::from_slice::<Value>(&data)
+                .is_ok_and(|v| v["schema"] == "fastllm.bench.v1"),
+            "md" => data.starts_with(b"**FastLLM Hub "),
+            _ => false,
+        }
+    {
+        return Err("无效的报告格式".into());
+    }
+    let dir = window.path().download_dir().map_err(|e| e.to_string())?;
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let name = format!("fastllm-{time}.{extension}");
+    let path = dir.join(&name);
+    let mut f = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
+    if let Err(e) = f.write_all(&data) {
+        drop(f);
+        let _ = std::fs::remove_file(path);
+        return Err(e.to_string());
+    }
+    Ok(name)
+}
+
 fn main() {
     let (transport, surface) = if let Some(index) = std::env::args().position(|x| x == "--connect")
     {
@@ -88,7 +125,7 @@ fn main() {
             Ok(())
         })
         .manage(Workspace { transport, surface })
-        .invoke_handler(tauri::generate_handler![rpc])
+        .invoke_handler(tauri::generate_handler![rpc, save_benchmark])
         .run(context)
         .expect("start FastLLM Hub");
 }

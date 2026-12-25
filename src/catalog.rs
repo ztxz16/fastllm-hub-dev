@@ -38,6 +38,8 @@ wire!(Protocol { min: u32, max: u32 });
 pub enum Kind {
     Engine,
     Runtime,
+    Application,
+    Models,
 }
 wire!(Package {
     id:String, kind:Kind, version:Version, source:String, target:Target, protocol:Protocol,
@@ -142,7 +144,7 @@ impl Target {
             _ => Err("unknown backend".into()),
         }
     }
-    fn fits(&self, host: &Self) -> bool {
+    pub fn fits(&self, host: &Self) -> bool {
         self.os == host.os
             && self.arch == host.arch
             && self.backend == host.backend
@@ -178,7 +180,7 @@ impl Catalog {
                     continue;
                 }
                 ensure(
-                    old.kind == Kind::Engine && item.kind == Kind::Engine,
+                    old.kind != Kind::Runtime && item.kind == old.kind,
                     "runtime changes require a new id",
                 )?;
                 ensure(
@@ -189,7 +191,10 @@ impl Catalog {
                         && old.target.cpu == item.target.cpu,
                     "different target requires a new id",
                 )?;
-                ensure(item.version > old.version, "engine version must increase")?;
+                ensure(
+                    item.version > old.version,
+                    "component version must increase",
+                )?;
                 *old = item;
             } else {
                 feed.packages.push(item);
@@ -287,8 +292,8 @@ impl Catalog {
         for id in selected {
             let engine = self.package(id)?;
             ensure(
-                engine.kind == Kind::Engine,
-                "select an engine, not a runtime",
+                engine.kind != Kind::Runtime,
+                "runtime must be installed with its consumer",
             )?;
             for name in engine.requires.iter().chain(std::iter::once(id)) {
                 if ids.insert(name) {

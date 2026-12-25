@@ -39,6 +39,17 @@ pub struct Part {
     size: u64,
 }
 impl Model {
+    pub(super) fn same_snapshot(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.family == other.family
+            && self.file == other.file
+            && self.repo == other.repo
+            && self.revision == other.revision
+            && self.quant == other.quant
+            && self.files == other.files
+            && self.local == other.local
+    }
+
     pub fn kind(&self) -> &'static str {
         match self.family.as_str() {
             "nemo_nano" => "fastnano",
@@ -118,7 +129,15 @@ impl Model {
         })
     }
     pub fn catalog(_home: &Path) -> Result<Vec<Model>> {
-        let mut models = Self::parse_index(include_bytes!("models.json"))?;
+        #[cfg(feature = "release-tools")]
+        let custom = super::updates::active_binary(_home, "models")
+            .map(fs::read)
+            .transpose()
+            .map_err(err)?;
+        #[cfg(not(feature = "release-tools"))]
+        let custom: Option<Vec<u8>> = None;
+        let mut models =
+            Self::parse_index(custom.as_deref().unwrap_or(include_bytes!("models.json")))?;
         for model in &mut models {
             let var = match model.id.as_str() {
                 "fastq4" => "FASTLLM_HUB_QWEN4_DIR".into(),
@@ -502,13 +521,34 @@ pub fn program(home: &Path, kind: &str) -> Option<PathBuf> {
     if let Some(p) = env::var_os(format!("FASTLLM_HUB_{}", kind.to_ascii_uppercase())) {
         return Some(PathBuf::from(p)).filter(|p| p.is_absolute() && p.is_file());
     }
-    let mut candidates = vec![home.join("engines").join(kind).join(kind)];
+    #[cfg(feature = "release-tools")]
+    if let Some(exe) = super::updates::active_binary(home, kind) {
+        return Some(exe);
+    }
+    let name = format!("{}{}", kind, env::consts::EXE_SUFFIX);
+    let mut candidates = vec![home.join("engines").join(kind).join(&name)];
     if let Ok(p) = env::current_exe() {
         if let Some(d) = p.parent() {
-            candidates.push(d.join("engines").join(kind).join(kind));
+            candidates.push(d.join("engines").join(kind).join(&name));
         }
     }
     candidates.into_iter().find(|p| p.is_file())
+}
+/// Isolate the loader search path to the selected engine process and its Launch probes.
+pub(super) fn engine_command(path: &Path) -> Result<Command> {
+    let mut cmd = Command::new(path);
+    if let Some(parent) = path.parent().filter(|d| d.join(".hub-verified").is_file()) {
+        let key = if cfg!(windows) {
+            "PATH"
+        } else {
+            "LD_LIBRARY_PATH"
+        };
+        let existing = env::var_os(key).unwrap_or_default();
+        let paths = std::iter::once(parent.to_path_buf())
+            .chain(env::split_paths(&existing).filter(|d| d.is_absolute()));
+        cmd.env(key, env::join_paths(paths).map_err(err)?);
+    }
+    Ok(cmd)
 }
 fn bytes(path: &Path) -> u64 {
     fs::metadata(path)
@@ -687,7 +727,10 @@ mod tests {
         m.verify(&root, &cancel).unwrap();
         assert!(m.installed(&path));
         let mut other = m.clone();
+        other.intro = "new description".into();
+        assert!(other.same_snapshot(&m));
         other.revision = "f".repeat(40);
+        assert!(!other.same_snapshot(&m));
         assert!(!other.installed(&path));
         assert!(other.verify(&root, &cancel).is_err());
         assert!(other.remove(&root, false).is_err());

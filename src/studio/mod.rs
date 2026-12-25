@@ -13,6 +13,8 @@ mod native;
 mod planner;
 mod presets;
 pub mod surface;
+#[cfg(feature = "release-tools")]
+pub mod updates;
 use crate::{
     catalog::{token, Result},
     control::{Request, Service},
@@ -150,6 +152,8 @@ const METHODS: [&str; 21] = [
     "chat.cancel",
 ];
 pub struct Studio {
+    #[cfg(feature = "release-tools")]
+    updates: updates::Manager,
     demo: Service,
     hardware: hardware::Probe,
     planner: planner::Planner,
@@ -181,6 +185,8 @@ impl Studio {
         let history = Arc::new(Mutex::new(History::load(home.join("metrics-v1.json"))));
         let gateway = gateway::Gateway::default();
         Ok(Self {
+            #[cfg(feature = "release-tools")]
+            updates: Default::default(),
             demo: Service::fixture()?,
             hardware: Default::default(),
             planner: Default::default(),
@@ -267,6 +273,8 @@ impl Studio {
         self.agents.route.clone()
     }
     fn tick(&mut self) {
+        #[cfg(feature = "release-tools")]
+        self.poll_update();
         if self
             .download
             .as_ref()
@@ -299,6 +307,8 @@ impl Studio {
             .is_some_and(|d| d.handle.is_finished())
         {
             let t = self.loading.take().unwrap();
+            #[cfg(feature = "release-tools")]
+            let model_id = t.id.clone();
             let cancelled = t.cancelled();
             match t.finish() {
                 Ok(engine) if !cancelled => {
@@ -308,9 +318,49 @@ impl Studio {
                         .map_or(1, |c| c.max_concurrent_requests.min(128));
                     self.gateway.slot = gateway::Slot::new(capacity);
                     self.agents.slot = self.gateway.slot.clone();
+                    #[cfg(feature = "release-tools")]
+                    if let Err(e) = updates::health(
+                        &self.home,
+                        &engine.launch.kind,
+                        &engine.launch.program,
+                        true,
+                    ) {
+                        self.engine_error = Some(e)
+                    }
                     self.engine = Some(engine)
                 }
-                Err(e) if !cancelled => self.engine_error = Some(e),
+                Err(e) if !cancelled => {
+                    self.engine_error = Some(e);
+                    #[cfg(feature = "release-tools")]
+                    if let Some(kind) = self
+                        .models
+                        .iter()
+                        .find(|m| m.id == model_id)
+                        .map(Model::kind)
+                    {
+                        if let Some(program) = self.programs.get(kind) {
+                            match updates::health(&self.home, kind, program, false) {
+                                Ok(true) => {
+                                    let reason = self.engine_error.take().unwrap_or_default();
+                                    self.engine_error =
+                                        Some(match self.refresh_installation(kind) {
+                                            Ok(()) => {
+                                                format!("{reason} · 已恢复上一版本，请重新启动")
+                                            }
+                                            Err(e) => format!("{reason} · {e}"),
+                                        })
+                                }
+                                Err(e) => {
+                                    self.engine_error = Some(format!(
+                                        "{} · 回滚检查失败 {e}",
+                                        self.engine_error.take().unwrap_or_default()
+                                    ))
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -574,6 +624,20 @@ impl Studio {
     }
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         self.tick();
+        #[cfg(feature = "release-tools")]
+        {
+            if updates::METHODS.contains(&method) {
+                return self.update(method, params);
+            }
+            if self.updates.task.is_some()
+                && matches!(
+                    method,
+                    "engine.start" | "model.download" | "model.verify" | "model.remove"
+                )
+            {
+                return Err("请等待组件更新完成".into());
+            }
+        }
         if method.starts_with("preset.") {
             return presets::manage(&self.home, &self.models, method, params);
         }
@@ -714,13 +778,23 @@ impl Studio {
         Ok(self.state())
     }
     pub fn reply(&mut self, req: Request) -> Value {
-        if !agents::METHODS.contains(&req.method.as_str())
+        #[cfg(feature = "release-tools")]
+        let release_method = updates::METHODS.contains(&req.method.as_str());
+        #[cfg(not(feature = "release-tools"))]
+        let release_method = false;
+        if !release_method
+            && !agents::METHODS.contains(&req.method.as_str())
             && !METHODS.contains(&req.method.as_str())
         {
             let hello = req.method == "hello";
             let mut result = self.demo.reply(req);
             if hello && result.get("result").is_some() {
                 let r = &mut result["result"];
+                #[cfg(feature = "release-tools")]
+                r["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(updates::METHODS.map(|s| json!(s)));
                 r["mode"] = json!("studio");
                 r["inference"] = json!(true);
                 r["capabilities"]

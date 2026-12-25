@@ -990,6 +990,91 @@
           }
         }
       }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "release.state"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "release.run"
+        },
+        "params": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "action"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "const": "check"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "action",
+                "id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "install",
+                    "rollback",
+                    "pin",
+                    "unpin"
+                  ]
+                },
+                "id": {
+                  "$ref": "#/definitions/id"
+                }
+              }
+            }
+          ]
+        }
+      }
     }
   ],
   "definitions": {

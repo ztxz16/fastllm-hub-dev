@@ -31,6 +31,8 @@ fastllm-hub run qwen4 --preset my-agent --context 32K
 - `--json` 输出便于脚本处理。预览用 `--dry-run`，候选编号从 0 开始，`--candidate 1` 选第一个备选。预算不足、固定参数冲突或候选不存在时 Hub 命令以非零状态退出。
 - 服务只监听本机。访问转发后的远程节点时，管理命令显式添加 `--connect 本机端口`。该参数只接受端口号，连接失败即报错。参见[无桌面部署](HEADLESS.md)。
 
+- 用 `update status` 查看更新配置，其他升级操作见[发布规范](RELEASE.md)。
+
 ## 提供推理 API
 
 ```sh

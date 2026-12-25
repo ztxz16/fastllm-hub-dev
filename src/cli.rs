@@ -4,7 +4,10 @@ use fastllm_hub::{
     release::{self, err, read, read_json, write_new},
 };
 use std::path::Path;
-pub const HELP: &str = r#"  check CATALOG                               validate structure only
+pub const HELP: &str = r#"  update init CHANNEL PUBKEY GITHUB_OWNER/REPO [MODELSCOPE_OWNER/REPO]
+  update offline CHANNEL PUBKEY DIRECTORY
+  update path NAME | update exec NAME [ARGS...]
+  check CATALOG                               validate structure only
   plan CATALOG DEVICE ID [ID ...]             offline untrusted preview
   digest FILE                                 JSON bytes and SHA-256
   pack FILE OBJECTS [BASE]                    JSON artifact descriptor

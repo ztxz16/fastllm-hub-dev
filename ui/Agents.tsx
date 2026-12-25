@@ -79,6 +79,7 @@ import {
 } from './agentThreads'
 import { modelLabel } from './metrics'
 import { AgentReview, Counts } from './AgentReview'
+import { Updates } from './Updates'
 import './agents.css'
 import './native-agents.css'
 export { agentRoute } from './agentThreads'
@@ -357,6 +358,7 @@ export function UpdateCenter({ info }: { info: StudioState }) {
           在模型库管理
         </span>
       </div>
+      <Updates idle={info.engine.status === 'idle'} />
       {agents.map((a) => (
         <div className="fh-detail" key={a.id}>
           <b>{a.name}</b>

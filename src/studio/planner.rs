@@ -163,7 +163,7 @@ fn collect(r: impl Read + Send + 'static) -> thread::JoinHandle<String> {
         String::from_utf8_lossy(&buf).into_owned()
     })
 }
-fn run(cmd: &mut Command, input: Option<&Value>) -> Result<String> {
+pub(super) fn run(cmd: &mut Command, input: Option<&Value>) -> Result<String> {
     hidden(cmd);
     let mut child = ChildGuard::launch(
         cmd.stdin(Stdio::piped())
@@ -225,8 +225,8 @@ fn resources(pid: Option<u32>) -> Result<(Vec<Gpu>, u32)> {
         host()?.saturating_sub(2048),
     ))
 }
-fn probe(program: &Path, kind: &str, request: Option<(&Path, &Value)>) -> Result<Value> {
-    let mut cmd = Command::new(program);
+pub(super) fn probe(program: &Path, kind: &str, request: Option<(&Path, &Value)>) -> Result<Value> {
+    let mut cmd = super::models::engine_command(program)?;
     let raw = if let Some((path, input)) = request {
         run(cmd.arg("--plan-json").arg(path), Some(input))?
     } else {

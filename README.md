@@ -58,7 +58,7 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 | FASTLLM_HUB_FASTDSV41 / FASTLLM_HUB_FASTDSV41_DIR | fastdsv41 程序与 DeepSeek V4.1 Flash HF 权重目录的绝对路径 |
 | FASTLLM_HUB_AGENT_HOME | 可选的 Linux x86_64 节点专用目录，存放 Node.js、缓存、临时任务、各 Agent 版本、Harness 工作区与 Codex 线程 |
 
-fastnano、fastdsv41 在设置各自目录后显示。程序也可放入数据目录或平台程序旁的 `engines/<引擎名>/<引擎名>`。两者只读挂载，由管理员提供权重。启动时读取索引，检查所需文件存在且非空，加载前复核文件大小，不做下载或完整哈希校验。
+程序也可放在数据目录或 Hub 旁的 `engines/<引擎名>/<引擎名>`。显式配置的程序优先，再查已验签安装版本，最后查目录。手动挂载的本地权重只读，启动前复核索引和文件大小。
 
 所有内置权重均通过系统 curl 从 ModelScope 的[固定快照](src/studio/models.json)下载，支持暂停续传、分片 SHA-256 校验和磁盘空间检查。文件在数据目录的 `models` 下暂存，完整校验后才会启用。模型库可手动复核权重和清理下载。程序包不包含模型权重。Windows 客户端可以连接 Linux 推理节点。
 

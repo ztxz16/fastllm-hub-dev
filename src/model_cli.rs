@@ -17,6 +17,7 @@ use std::{
 };
 
 pub const HELP: &str = r#"
+  update status | check | install PACKAGE | rollback NAME | pin NAME | unpin NAME
   list                              available models and installation status
   pull MODEL                        download or resume a catalog model
   model verify MODEL                verify downloaded file hashes
@@ -623,6 +624,34 @@ pub fn run(input: &[&str]) -> Result<()> {
     };
     server::install_signals()?;
     match refs.as_slice() {
+        ["update", args @ ..] => {
+            let mut v = match args {
+                ["status"] => node.call("release.state", json!({}))?,
+                ["check"] => node.call("release.run", json!({"action":"check"}))?,
+                [action @ ("install" | "rollback" | "pin" | "unpin"), id] => {
+                    node.call("release.run", json!({"action":action,"id":id}))?
+                }
+                _ => return Err(crate::help()),
+            };
+            let job = v["job"].clone();
+            while v["busy"] == true {
+                pause(250)?;
+                v = node.call("release.state", json!({}))?;
+                if v["job"] != job {
+                    return Err("更新任务已改变，请检查 update status".into());
+                }
+            }
+            if a.json {
+                println!("{v}")
+            } else {
+                println!("{}", serde_json::to_string_pretty(&v).unwrap())
+            }
+            if *args != ["status"] {
+                if let Some(e) = v["error"].as_str() {
+                    return Err(e.to_string());
+                }
+            }
+        }
         ["run" | "serve", model] => return start(node, a, model, v == "serve"),
         ["list"] => {
             let s = node.state()?;

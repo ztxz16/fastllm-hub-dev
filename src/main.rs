@@ -27,6 +27,52 @@ fn run() -> Result<()> {
     match refs.as_slice() {
         [] | ["--help"] | ["help"] => println!("{}", help()),
         ["--version"] => println!("fastllm-hub {}", env!("CARGO_PKG_VERSION")),
+        #[cfg(feature = "release-tools")]
+        ["update", "init", channel, key, github, mirror @ ..] if mirror.len() <= 1 => {
+            fastllm_hub::studio::updates::init(
+                channel,
+                std::path::Path::new(key),
+                github,
+                mirror.first().copied(),
+                None,
+            )?;
+            println!("Configured {channel} · {github}")
+        }
+        #[cfg(feature = "release-tools")]
+        ["update", "offline", channel, key, dir] => {
+            fastllm_hub::studio::updates::init(
+                channel,
+                std::path::Path::new(key),
+                "ztxz16/fastllm-hub",
+                None,
+                Some(std::path::Path::new(dir)),
+            )?;
+            println!("Offline · {channel}")
+        }
+        #[cfg(feature = "release-tools")]
+        ["update", "path", name] => println!(
+            "{}",
+            fastllm_hub::studio::updates::selected(name)?.display()
+        ),
+        #[cfg(feature = "release-tools")]
+        ["update", "exec", name, args @ ..] => {
+            let path = fastllm_hub::studio::updates::selected(name)?;
+            if !matches!(
+                *name,
+                "fastllm-hub" | "fastllm-gateway" | "fastllm-hub-desktop" | "fastagent"
+            ) {
+                return Err("use run or serve for models".into());
+            }
+            let mut cmd = std::process::Command::new(path);
+            cmd.args(args);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                return Err(cmd.exec().to_string());
+            }
+            #[cfg(not(unix))]
+            std::process::exit(cmd.status().map_err(|e| e.to_string())?.code().unwrap_or(1))
+        }
         ["probe", port] => println!(
             "{}",
             fastllm_hub::studio::acceptance::probe(
@@ -51,8 +97,8 @@ fn run() -> Result<()> {
                 Some(peer.parse().map_err(|_| "invalid local port")?),
             )?
         }
-        ["run" | "serve" | "list" | "ps" | "stop" | "bench" | "model" | "pull" | "preset"
-        | "api-key" | "--connect", ..] => model_cli::run(&refs)?,
+        ["run" | "serve" | "list" | "ps" | "stop" | "bench" | "update" | "model" | "pull"
+        | "preset" | "api-key" | "--connect", ..] => model_cli::run(&refs)?,
         #[cfg(feature = "release-tools")]
         other => cli::run(other)?,
         #[cfg(not(feature = "release-tools"))]

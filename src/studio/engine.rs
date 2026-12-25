@@ -12,7 +12,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -80,7 +80,7 @@ impl Launch {
             .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ','))
             .map(|s| format!("CUDA · GPU {s}"))
             .unwrap_or_else(|| "CUDA".into());
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = super::models::engine_command(&self.program)?;
         super::hidden(&mut cmd);
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(err)?;
         let port = listener.local_addr().map_err(err)?.port();

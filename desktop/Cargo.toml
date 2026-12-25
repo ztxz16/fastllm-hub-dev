@@ -6,7 +6,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-fastllm-hub = { path = "..", default-features = false }
+fastllm-hub = { path = ".." }
 tauri = { version = "2", features = ["custom-protocol"] }
 serde_json = "1"
 

@@ -299,7 +299,31 @@ export type AgentState = {
   history: AgentReport[]
 }
 type AgentChoice = { agent: AgentId; version: string }
+export type ReleaseAction = 'check' | 'install' | 'rollback' | 'pin' | 'unpin'
+type Generation = { id: string; version: string; source: string }
+export type ReleaseState = {
+  configured: boolean
+  channel?: string
+  sequence?: number
+  offline: boolean
+  busy: boolean
+  error?: string
+  job: string
+  slots: {
+    name: string
+    active: Generation | null
+    previous: Generation | null
+    pinned: boolean
+    pending: boolean
+  }[]
+  result?: {
+    available?: (Generation & { name: string; kind: string; bytes: number; sm: number })[]
+    component?: string
+  }
+}
 type Routes = {
+  'release.state': [null, ReleaseState]
+  'release.run': [{ action: ReleaseAction; id?: string }, ReleaseState]
   'api.state': [null, ServiceState]
   'api.configure': [{ enabled: boolean }, ServiceState]
   'api.rotate': [null, ServiceState]

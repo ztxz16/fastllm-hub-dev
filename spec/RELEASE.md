@@ -10,10 +10,11 @@
 | --- | --- | --- |
 | 引擎 engine | 一个目标的主程序、专有动态库等，逐文件压缩 | 引擎各自维护 SemVer 和源码提交。不同目标使用不同 ID。同一 ID 更新必须升版 |
 | 运行库 runtime | 已获分发许可、按兼容组合验证过的公共库 | 每一组内容使用固定 ID。变化就换 ID。已发布引擎继续引用旧 ID |
-| 平台 | 桌面程序、后台 CLI 及协议版本 | 当前单独分发。平台自身升级不进入 engine 或 runtime 目录 |
+| 应用 application | 桌面端、Hub 命令行、独立网关、FastAgent CLI | 按操作系统与架构独立安装并显式启动 |
+| 模型目录 models | models.json | 可跨平台更新。保留内置快照，权重按需从 ModelScope 下载 |
 | 模型和驱动 | 用户权重目录、操作系统驱动 | 不打进任何组件，不计入引擎更新流量 |
 
-不同引擎可使用不同 CUDA 运行库。新版本只更新它引用的运行库组合。文件名相同不足以共享，按解压后内容 SHA-256 去重。未来运行时为每个引擎进程绑定它自己的库目录，避免全局修改 PATH 或覆盖其他版本。v1 只做依赖校验、计划与单组件暂存。
+不同引擎可使用不同 CUDA 运行库。新版本只更新它引用的运行库组合。文件名相同不足以共享，按解压后内容 SHA-256 去重。安装时把引擎和它依赖的库还原至同一隔离目录，仅向本次引擎进程传入动态库路径。
 
 ## 2. 描述与约束
 
@@ -76,4 +77,45 @@ fastllm-hub stage catalog.json preview /trusted/preview.pub catalog.sig 1 fastq4
 
 `stage` 每次只还原指定的一个组件。它读取本地对象和可选旧目录的同名文件，不根据设备再筛选，也不自动解析跨目录的复用项。应先核对计划，分别暂存依赖和引擎。调用方提供可写的私有父目录，避免竞争写入。所有文件成功才将同级临时目录改名，目标已存在时退出。当前按文件在内存处理，大文件需要为原文、补丁和结果预留内存。没有启动或切换模型的副作用。
 
-后续安装服务应持久化已验签的组合、版本固定项与频道进度，等待在途请求结束，切换独立进程并检查健康状态。失败恢复上一份组合。回退运行版本不降低频道序号，重新发布修复时使用新序号和新版本。
+## 6. 安装与切换
+
+节点管理员从独立可信渠道核对公钥后，在服务使用的相同数据目录配置源。GitHub 和 ModelScope 仓库名使用实际的 owner/repo。预览和稳定频道各自维护序号。没有配置时不自动联网。
+
+```sh
+fastllm-hub update init stable public.key "$GITHUB_REPO" "$MODELSCOPE_REPO"
+fastllm-hub update check
+fastllm-hub update install "$PACKAGE_ID"
+fastllm-hub update status
+fastllm-hub update pin fastq4
+fastllm-hub update unpin fastq4
+fastllm-hub update rollback fastq4
+```
+
+- 稳定源读取 GitHub Releases 的 `latest/download`。预览源读取 `download/hub-preview`。可选的 ModelScope 镜像读取 `master/<频道>/`。各处均放置完全相同的 catalog.json、catalog.sig 和以 SHA-256 命名的文件。先上传对象，最后切换清单。发布端应使用独立的公开二进制仓库或预置离线包，客户端不会转发私有仓库凭据。
+- 离线源使用 `fastllm-hub update offline preview public.key DIRECTORY`。源配置命令只在节点本地运行。检查、安装、版本锁和回滚也可使用工作台的运行管理。检查返回适配本机的包 ID。安装按 ID，锁定和回滚按组件名。
+- 在工作台检查更新后，选择当前版本的「校验并修复」，或再次运行 `fastllm-hub update install <包 ID>`。文件完好时跳过安装，修复损坏副本时保留原有的回滚目标。
+- 更新前停止模型并暂停下载。引擎在隔离目录校验并探测后才切换，首次启动失败且有上一版时回滚。用户回滚不降低频道序号。应用程序安装不会覆盖正在运行的文件。用 `update path fastllm-hub` 查看路径，或用 `update exec fastllm-hub serve 17861` 启动选定版本。桌面端、独立网关和 FastAgent CLI 同理。Studio 的版本管理独立，见[节点配置](HEADLESS.md#fastagent)。
+- 版本目录与对象缓存位于数据根目录下的 releases-v1。请预留下载与还原空间。保留上一版之前的历史文件需要部署方管理，避免清理正在运行的目录。
+
+## 7. 发布操作
+
+`node tools/check-models.mjs` 核对各快照的逐文件摘要、大小及权重索引。使用 `node tools/release.mjs RECIPE NEW_DIR` 组装签名目录。脚本不上传。默认调用本机 release 版 Hub，可用 FASTLLM_HUB_SERVER 指定。
+
+配方包含 channel、ttlDays、publicKey、reviewedNotices 和 entries。每项指定 repo（本地源码仓库）、source（提交）、id、version、kind、target、files（可执行文件或库的路径列表），以及可选的 requires 与 base（上一版本原文目录）。路径相对运行目录。Linux 引擎还须提供 compileCommands，指向构建时生成的 compile_commands.json。正式构建须指定外部 FASTLLM_SIGNING_SEED_FILE，校验各仓库干净且 HEAD 与配方一致，核对第三方声明和公钥。首次使用 initialRelease=true。后续提供 previous 指向上一份签名发布目录，minimumSequence 设置允许的最低序号。组件变更要升版，未变的组件可省略。
+
+仅限预演时添加 `--rehearse`，只允许 preview 新目录。临时密钥随进程结束清理，输出含 REHEARSAL.txt。存在此标记或 INCOMPLETE 时禁止发布。
+
+Linux 引擎发布时使用 `-DFASTLLM_PORTABLE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`，避免将构建机的本机 CPU 选项用于所有通用源文件。保留专用指令集的独立编译单元。FastNano 的常规 Linux 目标已不使用 native 调优。Windows 单独核对所选目标的最低指令集。构建 Rust 产物时可用 `--remap-path-prefix` 映射用户目录与 Cargo 缓存路径。将以下命令中的目录替换为实际克隆位置。
+
+```sh
+node tools/inventory.mjs .local/review ../fastllm-runtime ../fastq4 ../fastnano ../fastmuse ../fastdsv41 ../fastagent
+```
+
+输出为依赖和许可审阅清单，涵盖锁文件中的开发、可选依赖及仓库声明。最终分发范围与许可证文本需按实际二进制核对。
+
+发布前应核对以下项目。
+
+1. 版本、来源提交、依赖清单和使用许可齐备。核对模型卡条款和二进制分发权。不要把权重、用户日志、缓存、开发目录、凭据或签名种子放入附件。
+2. 为每个目标单独记录可用引擎、驱动、CUDA、CPU 指令集和外部库。SM 匹配只负责选择候选，优化覆盖与实际可用性需分别验收。
+3. 在空目录检查签名、全量安装、旧版更新、增量失败回退、回滚和锁定。用独立网关检查接口，模型验收覆盖启动、首条回复和停止。
+4. 检查两个源的文件摘要一致，以及未登录客户端下载是否可用。公钥通过独立受信渠道分发。留存上一份签名目录，在到期前签发新序号。

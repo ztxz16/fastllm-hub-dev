@@ -345,7 +345,21 @@ type Routes = {
   'events.list': [{ after: number }, { cursor: number; events: LogItem[] }]
 }
 type Reply<T> = { version: number; request_id: string; result: T; error?: string }
-export async function call<K extends keyof Routes>(method: K, params: Routes[K][0]): Promise<Routes[K][1]> {
+// Retrying the same wire format cannot fix a stale tab. Keep the page and unsaved edits intact.
+const incompatible = new AbortController()
+export const protocolMismatch = incompatible.signal
+function mismatch(reason: string): never {
+  incompatible.abort(new Error(reason + '，页面与服务可能不兼容。请刷新页面或更新客户端。'))
+  throw protocolMismatch.reason
+}
+
+export async function call<K extends keyof Routes>(
+  method: K,
+  params: Routes[K][0],
+  signal?: AbortSignal,
+): Promise<Routes[K][1]> {
+  protocolMismatch.throwIfAborted()
+  signal?.throwIfAborted()
   const message = { version: 1, request_id: crypto.randomUUID(), method, params: params ?? {} }
   let reply: Reply<Routes[K][1]>
   if (isTauri()) reply = await invoke('rpc', { message })
@@ -354,12 +368,81 @@ export async function call<K extends keyof Routes>(method: K, params: Routes[K][
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-FastLLM-Hub': '1' },
       body: JSON.stringify(message),
+      signal,
     })
-    if (res.status === 413) throw Error('对话过长，请缩短消息或新建对话。')
-    if (!res.ok) throw Error('HTTP ' + res.status)
+    if (!res.ok) {
+      // Chromium can retain the response pipe until the unread body is released.
+      try {
+        await res.body?.cancel()
+      } catch {
+        // An aborted connection must not mask the original HTTP status.
+      }
+      if (res.status === 413) throw Error('对话过长，请缩短消息或新建对话。')
+      if (res.status === 415) mismatch('服务拒绝了请求格式 (HTTP 415)')
+      throw Error('HTTP ' + res.status)
+    }
     reply = await res.json()
   }
-  if (reply.request_id !== message.request_id || reply.version !== 1) throw Error('协议不匹配')
+  if (reply.version !== 1) mismatch('协议版本不匹配')
+  if (reply.request_id !== message.request_id) throw Error('响应与请求不匹配')
   if (reply.error) throw Error(reply.error)
   return reply.result
+}
+
+// Only for idempotent reads. A numeric result schedules the next read, void finishes it.
+export function pollVisible<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  apply: (value: T) => number | void,
+  fail: (error: unknown) => false | void,
+  desktopStartup = false,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pending: AbortController | undefined
+  let stopped = false
+  let backoff = 4000
+  function stop() {
+    stopped = true
+    clearTimeout(timer)
+    pending?.abort()
+    document.removeEventListener('visibilitychange', visibility)
+    protocolMismatch.removeEventListener('abort', stop)
+  }
+  function visibility() {
+    clearTimeout(timer)
+    if (document.hidden) pending?.abort()
+    else if (!pending) void tick()
+  }
+  async function tick(startup = false) {
+    if (stopped || pending || (document.hidden && !startup)) return
+    const request = new AbortController()
+    pending = request
+    // A quick hide/show can return before the cancelled read settles. Refresh immediately then.
+    let delay: number | void = 0
+    try {
+      const value = await read(request.signal)
+      if (!request.signal.aborted) {
+        delay = apply(value)
+        backoff = 4000
+      }
+    } catch (error) {
+      if (!request.signal.aborted) {
+        // Cancel siblings if a group of parallel reads failed partway through.
+        request.abort()
+        if (fail(error) === false) return stop()
+        delay = backoff
+        backoff = Math.min(60000, backoff * 2)
+      }
+    } finally {
+      pending = undefined
+    }
+    if (stopped || document.hidden) return
+    if (delay == null) stop()
+    else timer = setTimeout(tick, delay)
+  }
+  if (protocolMismatch.aborted) return stop
+  protocolMismatch.addEventListener('abort', stop)
+  document.addEventListener('visibilitychange', visibility)
+  // The desktop startup probe creates a hidden WebView. Allow its initial read only.
+  void tick(desktopStartup && isTauri())
+  return stop
 }

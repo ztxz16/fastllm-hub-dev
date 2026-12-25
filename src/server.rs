@@ -210,7 +210,8 @@ fn listen(
         } else if header("X-FastLLM-Hub") != Some("1")
             || header("Content-Type") != Some("application/json")
         {
-            plain("Expected FastLLM Hub JSON", 415)
+            // Stale pages may retry without reading the response body.
+            plain("", 415)
         } else if req.body_length().is_none_or(|n| n > MAX_REQUEST) {
             plain("Payload too large or missing length", 413)
         } else {

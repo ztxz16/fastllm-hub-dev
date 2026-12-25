@@ -25,7 +25,17 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { call, type Package, type Snapshot, type Plan, type Job, type LogItem, type Action } from './api'
+import {
+  call,
+  pollVisible,
+  protocolMismatch,
+  type Package,
+  type Snapshot,
+  type Plan,
+  type Job,
+  type LogItem,
+  type Action,
+} from './api'
 import './style.css'
 
 type Screen = 'engines' | 'runtimes' | 'extensions' | 'history'
@@ -374,17 +384,17 @@ function Extensions({ history, actions }: { history: boolean; actions: Action[] 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(Date.now() / 1000)
-  async function refresh() {
-    const [j, e] = await Promise.all([call('job.list', null), call('events.list', { after: 0 })])
+  function read(signal?: AbortSignal) {
+    return Promise.all([call('job.list', null, signal), call('events.list', { after: 0 }, signal)])
+  }
+  function refresh([j, e]: Awaited<ReturnType<typeof read>>) {
     setJobs(j.reverse())
     setEvents(e.events.reverse())
     setNow(Date.now() / 1000)
+    return 4000
   }
   useEffect(() => {
-    const tick = () => refresh().catch((e) => setError(String(e)))
-    void tick()
-    const t = setInterval(tick, 4000)
-    return () => clearInterval(t)
+    return pollVisible(read, refresh, (e) => setError(String(e)))
   }, [])
   async function send(a: Action | Job, choice?: boolean) {
     if (busy) return
@@ -394,7 +404,7 @@ function Extensions({ history, actions }: { history: boolean; actions: Action[] 
       if (typeof a === 'string') await call('job.submit', { key: crypto.randomUUID(), action: a })
       else if (choice === undefined) await call('job.cancel', { job_id: a.job_id })
       else await call('approval.decide', { job_id: a.job_id, approval_id: a.approval_id, allow: choice })
-      await refresh()
+      refresh(await read())
     } catch (e) {
       setError(String(e))
     } finally {
@@ -624,4 +634,25 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(location.hash === '#lab' ? <App /> : <Studio />)
+function Root() {
+  const [blocked, setBlocked] = useState(protocolMismatch.aborted)
+  useEffect(() => {
+    const show = () => setBlocked(true)
+    if (protocolMismatch.aborted) show()
+    protocolMismatch.addEventListener('abort', show)
+    return () => protocolMismatch.removeEventListener('abort', show)
+  }, [])
+  return (
+    <>
+      {blocked && (
+        <div className="protocol-notice" role="alert">
+          <span>{protocolMismatch.reason.message} 已暂停自动请求，请先保存草稿。</span>
+          <button onClick={() => location.reload()}>刷新页面</button>
+        </div>
+      )}
+      {location.hash === '#lab' ? <App /> : <Studio blocked={blocked} />}
+    </>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<Root />)

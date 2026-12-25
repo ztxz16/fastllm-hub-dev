@@ -15,7 +15,7 @@ import {
   LineChart,
   ChartNoAxesColumn,
 } from 'lucide-react'
-import { call, type Metrics, type StudioState } from './api'
+import { call, pollVisible, type Metrics, type StudioState } from './api'
 import { modelLabel, toRow, summarize, type Row, peakMin, sources, success } from './metrics'
 import './dashboard.css'
 
@@ -340,27 +340,15 @@ export function Dashboard({
   const [page, move] = useState(0)
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
-    let active = true,
-      timer: ReturnType<typeof setTimeout>
-    const poll = async () => {
-      let interval = 2400
-      try {
-        const next = await call('metrics.recent', null)
-        if (active) {
-          update(next)
-          fail(false)
-          if (next.phase) interval = 650
-        }
-      } catch {
-        if (active) fail(true)
-      }
-      if (active) timer = setTimeout(poll, interval)
-    }
-    void poll()
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
+    return pollVisible(
+      (signal) => call('metrics.recent', null, signal),
+      (next) => {
+        update(next)
+        fail(false)
+        return next.phase ? 650 : 2400
+      },
+      () => fail(true),
+    )
   }, [refresh])
   const window =
     data?.samples.filter(

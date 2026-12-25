@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Check, Copy, KeyRound, Terminal, Activity, Server, RefreshCw, ArrowUpRight } from 'lucide-react'
-import { call, type StudioState, type ServiceState, type Sample } from './api'
+import { call, pollVisible, type StudioState, type ServiceState, type Sample } from './api'
 import './service.css'
 
 function CopyButton({ value, label = '复制' }: { value: () => Promise<string> | string; label?: string }) {
@@ -36,31 +36,22 @@ export function ApiService({ info, go }: { info: StudioState; go: (p: 'runtime' 
   const [pending, saving] = useState(false)
   const [shell, setShell] = useState(navigator.userAgent.includes('Windows') ? 'PowerShell' : 'Bash')
   useEffect(() => {
-    let alive = true
-    async function poll() {
-      try {
-        const [s, m] = await Promise.all([call('api.state', null), call('metrics.recent', null)])
-        if (alive) {
-          update(s)
-          choose((current) => (s.endpoints.includes(current) ? current : 'chat/completions'))
-          recent(
-            m.samples
-              .filter((r) => r.source === 'api')
-              .reverse()
-              .slice(0, 6),
-          )
-          fail('')
-        }
-      } catch (e) {
-        if (alive) fail(String(e))
-      }
-    }
-    void poll()
-    const timer = setInterval(poll, 3000)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
+    return pollVisible(
+      (signal) => Promise.all([call('api.state', null, signal), call('metrics.recent', null, signal)]),
+      ([s, m]) => {
+        update(s)
+        choose((current) => (s.endpoints.includes(current) ? current : 'chat/completions'))
+        recent(
+          m.samples
+            .filter((r) => r.source === 'api')
+            .reverse()
+            .slice(0, 6),
+        )
+        fail('')
+        return 3000
+      },
+      (e) => fail(String(e)),
+    )
   }, [])
   async function change(rotate = false) {
     try {

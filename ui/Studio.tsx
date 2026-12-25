@@ -39,7 +39,7 @@ import {
   CheckCheck,
   RotateCw,
 } from 'lucide-react'
-import { call, type StudioState, type LocalModel, type Answer, type ChatMessage } from './api'
+import { call, pollVisible, type StudioState, type LocalModel, type Answer, type ChatMessage } from './api'
 import { modelLabel } from './metrics'
 import './studio.css'
 const LaunchPanel = lazy(async () => ({ default: (await import('./Launch')).LaunchPanel }))
@@ -255,7 +255,7 @@ function ChatTurn({ turn, inflight, retry }: { turn: Turn; inflight: boolean; re
     </div>
   )
 }
-export function Studio() {
+export function Studio({ blocked }: { blocked: boolean }) {
   const [page, setPage] = useState<Page>(
     agentRoute() || location.hash === '#agents'
       ? 'agents'
@@ -266,7 +266,8 @@ export function Studio() {
           : 'chat',
   )
   const [info, setInfo] = useState<StudioState>()
-  const [online, setOnline] = useState(true)
+  const [connected, setOnline] = useState(true)
+  const online = connected && !blocked
   const [chosen, choose] = useState('')
   const [drawer, showDrawer] = useState(false)
   const [collapse, setCollapse] = useState(false)
@@ -366,28 +367,23 @@ export function Studio() {
     go('chat')
   }
   useEffect(() => {
-    let live = true,
-      t: ReturnType<typeof setTimeout>
-    const poll = async () => {
-      const id = ++seq.current
-      let speed = 2000
-      try {
-        const s = await call('studio.state', null)
-        if (live && seq.current === id) {
-          setInfo(s)
-          setOnline(true)
-          if (s.models.some(activeDownload) || s.engine.status === 'loading') speed = 450
-        }
-      } catch {
-        if (live) setOnline(false)
-      }
-      if (live) t = setTimeout(poll, speed)
-    }
-    void poll()
-    return () => {
-      live = false
-      clearTimeout(t)
-    }
+    let id: number
+    return pollVisible(
+      (signal) => {
+        id = ++seq.current
+        return call('studio.state', null, signal)
+      },
+      (s) => {
+        if (seq.current !== id) return 2000
+        setInfo(s)
+        setOnline(true)
+        return s.models.some(activeDownload) || s.engine.status === 'loading' ? 450 : 2000
+      },
+      () => {
+        if (seq.current === id) setOnline(false)
+      },
+      true,
+    )
   }, [])
   useEffect(() => {
     try {
@@ -819,7 +815,7 @@ export function Studio() {
             )}
           </div>
         </div>
-        {errorMsg && (
+        {!blocked && errorMsg && (
           <div className="fh-alert">
             <CircleAlert />
             {errorMsg}
@@ -832,7 +828,13 @@ export function Studio() {
         )}
         {!info ? (
           <div className="fh-center">
-            <LoaderCircle className="fh-spin" /> 正在连接推理服务
+            {blocked ? (
+              '连接已暂停'
+            ) : (
+              <>
+                <LoaderCircle className="fh-spin" /> 正在连接推理服务
+              </>
+            )}
           </div>
         ) : page === 'chat' ? (
           <>

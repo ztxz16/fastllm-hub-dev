@@ -58,6 +58,14 @@ test(
       assert.deepEqual(Buffer.from(await r.arrayBuffer()), await readFile(resolve(dist, name)), name)
     }
 
+    const mismatch = await fetch(url + 'api/v1', {
+      method: 'POST',
+      headers: { Origin: new URL(url).origin, 'Content-Type': 'application/json', 'X-FastHub': '1' },
+      body: JSON.stringify({ version: 1, request_id: 'stale', method: 'studio.state', params: {} }),
+    })
+    assert.equal(mismatch.status, 415)
+    assert.equal(await mismatch.text(), '')
+
     const client =
       (name) =>
       async (method, params = {}) => {

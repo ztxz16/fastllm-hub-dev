@@ -1,27 +1,19 @@
 import { useEffect, useState } from 'react'
 import { Gauge } from 'lucide-react'
-import { call, type StudioState, type Metrics } from './api'
+import { call, pollVisible, type StudioState, type Metrics } from './api'
 import { modelLabel } from './metrics'
 
 export function ModelFit({ info }: { info: StudioState }) {
   const [data, set] = useState<Metrics>()
   useEffect(() => {
-    let live = true,
-      timer: ReturnType<typeof setTimeout>
-    async function poll() {
-      try {
-        const next = await call('metrics.recent', null)
-        if (live) set(next)
-      } catch {
-        if (live) set(undefined)
-      }
-      if (live) timer = setTimeout(poll, 3500)
-    }
-    void poll()
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
+    return pollVisible(
+      (signal) => call('metrics.recent', null, signal),
+      (next) => {
+        set(next)
+        return 3500
+      },
+      () => set(undefined),
+    )
   }, [])
   const gpu = data?.hardware?.gpus
   const active = info.engine.status === 'ready' ? info.models.find((m) => m.id === info.engine.id) : null

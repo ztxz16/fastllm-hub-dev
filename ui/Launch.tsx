@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Cpu, LoaderCircle, Play, RotateCw, Save, Trash2 } from 'lucide-react'
 import {
   call,
+  pollVisible,
   type LaunchOptions,
   type LaunchPreset,
   type LocalModel,
@@ -186,32 +187,36 @@ export function LaunchPanel({
   }
   useEffect(() => {
     let live = true
-    let timer: ReturnType<typeof setTimeout>
-    async function run() {
+    let stop: (() => void) | undefined
+    const failure = (e: unknown) => {
+      if (live) {
+        fail(String(e).replace(/^Error: /, ''))
+        wait(false)
+      }
+      return false as const
+    }
+    let timer = setTimeout(async () => {
       try {
         const { plan_id } = await call('engine.plan', { id: model.id, options })
-        while (live) {
-          const result = await call('engine.plan.read', { id: plan_id })
-          if (!live) return
-          if (result.status === 'ready') {
+        if (!live) return
+        stop = pollVisible(
+          (signal) => call('engine.plan.read', { id: plan_id }, signal),
+          (result) => {
+            if (result.status !== 'ready') return 180
             fail('')
             show(result)
             wait(false)
             timer = setTimeout(() => fail('预览已过期，请刷新资源。'), 280000)
-            return
-          }
-          await new Promise((resolve) => setTimeout(resolve, 180))
-        }
+          },
+          failure,
+        )
       } catch (e) {
-        if (live) {
-          fail(String(e).replace(/^Error: /, ''))
-          wait(false)
-        }
+        failure(e)
       }
-    }
-    timer = setTimeout(run, 260)
+    }, 260)
     return () => {
       live = false
+      stop?.()
       clearTimeout(timer)
     }
   }, [model.id, options, attempt])

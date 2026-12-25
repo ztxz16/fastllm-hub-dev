@@ -18,6 +18,26 @@
 body {
   margin: 0;
 }
+.protocol-notice {
+  position: fixed;
+  z-index: 10000;
+  inset: 12px 12px auto;
+  margin: auto;
+  max-width: 720px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  background: #fff6ec;
+  border: 1px solid #efc8a3;
+  border-radius: 10px;
+  color: #893a26;
+}
+.protocol-notice button {
+  flex-shrink: 0;
+  margin-left: auto;
+  text-decoration: underline;
+}
 button,
 select {
   cursor: pointer;

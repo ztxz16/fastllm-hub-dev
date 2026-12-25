@@ -46,7 +46,7 @@ import {
 } from 'lucide-react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import { call, type AgentId, type AgentState, type StudioState, type AgentReport } from './api'
+import { call, pollVisible, type AgentId, type AgentState, type StudioState, type AgentReport } from './api'
 import {
   patches,
   ids,
@@ -151,27 +151,15 @@ function useNode() {
   const [revision, bump] = useState(0)
   const refresh = () => bump((v) => v + 1)
   useEffect(() => {
-    let live = true,
-      timer: ReturnType<typeof setTimeout>
-    async function poll() {
-      let ms = 2400
-      try {
-        const s = await call('agent.state', null)
-        if (live) {
-          set(s)
-          disconnect(false)
-          if (s.current || (s.web && !s.web.path)) ms = 450
-        }
-      } catch {
-        if (live) disconnect(true)
-      }
-      if (live) timer = setTimeout(poll, ms)
-    }
-    void poll()
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
+    return pollVisible(
+      (signal) => call('agent.state', null, signal),
+      (s) => {
+        set(s)
+        disconnect(false)
+        return s.current || (s.web && !s.web.path) ? 450 : 2400
+      },
+      () => disconnect(true),
+    )
   }, [revision])
   return { state, offline, refresh }
 }
@@ -297,24 +285,17 @@ function JobView({ job, node, close }: { job: AgentReport; node: NodeState; clos
   const [report, set] = useState<Result>()
   const [error, fail] = useState('')
   useEffect(() => {
-    let live = true,
-      timer: ReturnType<typeof setTimeout>
-    async function read() {
-      try {
-        const r = await call('agent.read', { id: job.id })
-        if (live) {
-          set(r)
-          if (running(r)) timer = setTimeout(read, 280)
-        }
-      } catch (e) {
-        if (live) fail(errorMessage(e))
-      }
-    }
-    void read()
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
+    return pollVisible(
+      (signal) => call('agent.read', { id: job.id }, signal),
+      (r) => {
+        set(r)
+        if (running(r)) return 280
+      },
+      (e) => {
+        fail(errorMessage(e))
+        return false
+      },
+    )
   }, [job.id])
   return (
     <Modal title={names[job.agent] + ' · v' + job.version} close={close}>
@@ -881,26 +862,6 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
   })
   useEffect(() => {
     if (!jobId) return
-    let done = false,
-      timer: ReturnType<typeof setTimeout>
-    const tick = setInterval(() => clock(Date.now()), 500)
-    async function poll() {
-      try {
-        const result = await call('agent.read', { id: jobId! })
-        if (done) return
-        if (running(result)) {
-          display(result)
-          clock(Date.now())
-          timer = setTimeout(poll, 135)
-          return
-        }
-        finish(result)
-      } catch (e) {
-        if (done) return
-        if (errorMessage(e).includes('找不到任务')) finish(undefined)
-        else timer = setTimeout(poll, 1600)
-      }
-    }
     function finish(r?: Result) {
       save((b) => ({
         ...b,
@@ -924,12 +885,21 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
       display(undefined)
       refresh()
     }
-    void poll()
-    return () => {
-      done = true
-      clearTimeout(timer)
-      clearInterval(tick)
-    }
+    return pollVisible(
+      (signal) => call('agent.read', { id: jobId }, signal),
+      (result) => {
+        if (!running(result)) return finish(result)
+        display(result)
+        clock(Date.now())
+        return 135
+      },
+      (e) => {
+        if (errorMessage(e).includes('找不到任务')) {
+          finish()
+          return false
+        }
+      },
+    )
   }, [jobId])
   useLayoutEffect(() => {
     if (field.current) {

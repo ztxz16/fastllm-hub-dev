@@ -1,6 +1,6 @@
 # FastLLM Hub · 本地大模型与智能体工作台
 
-Local AI & Agent Workspace
+Local AI & Agent Workspace · [fastllm.com.cn](https://fastllm.com.cn) · [安装与更新](spec/RELEASE.md) · [测速与分享](spec/BENCH.md)
 
 FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无桌面服务器的浏览器端。Rust 管理下载、文件校验、推理进程和流式输出。引擎独立运行。四个引擎按 [Engine API v1 与 Metrics v1](spec/ENGINE_V1.md) 独立构建与发布。
 

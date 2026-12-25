@@ -8,6 +8,7 @@
     "dev": "vite --host 127.0.0.1 --strictPort",
     "build": "tsc --noEmit && vite build",
     "build:server": "npm run build && cargo build --locked --release -p fastllm-hub --features web --target-dir target/server",
+    "build:site": "node tools/site.mjs",
     "test:updates": "node --test tests/updates.mjs",
     "test:gateway": "node --test tests/gateway.mjs",
     "test:server": "node --test tests/server.mjs",

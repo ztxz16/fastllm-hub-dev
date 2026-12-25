@@ -357,7 +357,9 @@ export function UpdateCenter({ info }: { info: StudioState }) {
         <b>平台与引擎</b>
         <span>
           FastLLM Hub v{info.version} · {info.models.some((m) => m.supported) ? '引擎已配置' : '未配置引擎'} ·
-          由部署端更新
+          <a href="https://fastllm.com.cn" target="_blank" rel="noreferrer">
+            fastllm.com.cn
+          </a>
         </span>
       </div>
       <div className="fh-detail">

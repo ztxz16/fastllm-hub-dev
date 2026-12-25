@@ -79,13 +79,13 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 
 已结束的推理任务通过 usage 汇总 calls、failed、prompt、cached、tokens、elapsed_ms。调用数和累计耗时包括失败调用，token 合计只含成功调用。CLI 自身报告的 tokens 和任务总耗时 elapsed 独立保留。
 
-先按[节点说明](HEADLESS.md#启用-agent)配置运行环境。适配器使用 [Codex app-server](https://developers.openai.com/codex/app-server/)、[DeepSeek Harness Web](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/web-app/README.md) 和 [OpenCode CLI](https://opencode.ai/docs/cli/)，保留 Harness headless 兼容入口。模型由平台选择，调用者只能选择节点提供的项目名，不能设置 CLI 参数、任意主机路径、软件源、工具或远端推理地址。
+先按[节点说明](HEADLESS.md#启用-agent)配置运行环境。适配器使用 [FastAgent Studio](https://github.com/ztxz16/fastagent)、[Codex app-server](https://developers.openai.com/codex/app-server/)、[DeepSeek Harness Web](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/web-app/README.md) 和 [OpenCode CLI](https://opencode.ai/docs/cli/)，保留 Harness headless 兼容入口。模型由平台选择，调用者只能选择节点提供的项目名，不能设置 CLI 参数、任意主机路径、软件源、工具或远端推理地址。
 
 | 方法 | params | 返回内容 |
 | --- | --- | --- |
-| agent.state | 空对象 | enabled、三个 Agent 的当前版本和安装状态、current 任务、history 摘要与 web 工作区 |
+| agent.state | 空对象 | enabled、四个 Agent 的当前版本和安装状态、current 任务、history 摘要与 web 工作区 |
 | agent.workspace.create | name | 在节点的 `/workspace` 下创建一级项目目录，返回更新后的 agent.state。未启用时 workspaces 为 null |
-| agent.web.open | version、model | 在所选模型上启动或复用 Harness 工作区，返回 id、version、model、path |
+| agent.web.open | version、model、可选 agent | 启动或复用 fastagent 或 dsh（默认）。返回 id、agent、version、model、busy、path |
 | agent.web.close | id | 关闭匹配的工作区并返回 Agent 状态 |
 | agent.install | agent、version | 异步安装任务 id。仅接受内置版本 |
 | agent.select | agent、version | 切换后的 Agent 状态，可选择旧版本 |
@@ -100,9 +100,9 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 
 任务类型为 install 或 run。轮询 agent.read 至状态为 done、failed 或 cancelled。取消后可能短暂处于 cancelling。安装超时 900 秒，运行超时 240 秒。运行期间占用模型的一个请求槽位，暂停模型停止和版本变更。服务只在内存中保存最近 16 个结束任务，连接同一节点的客户端均可读取。客户端提供最多 32 轮历史，每项只允许包含 user 和 assistant 两段文本，合计与本轮正文不超过 48 KiB。对 Codex，agent.read 会提供启动与恢复阶段 phase，成功后返回 thread。下轮可传回同一版本和模型的 thread，使用原生会话恢复，此时 history 应为空。其他 CLI 使用临时进程，FastLLM Hub 注入此前的消息对。附件以 UTF-8 文本合入 prompt，合计最多 32 KiB，JSON 请求仍受传输上限约束。
 
-Harness 官方页面使用独立的会话记录。轮询 agent.state 的 web，启动中 path 为 null，就绪后为当前工作区的相对路径。进程退出时 web 变为 null。桌面 IPC 另返回 surface_port。路径随进程重启作废，调用者无需接触 Harness 登录凭据。官方会话的模型请求进入 metrics.recent，不占用 agent.read 的任务列表。
+FastAgent 和 Harness 原生页面各自管理会话。FastAgent 的任务使用工作区接口，由同一 Studio 进程处理 Web 与 CLI 请求。轮询 agent.state 的 web，启动中 path 为 null，就绪后为当前工作区的相对路径。进程退出时 web 变为 null。桌面 IPC 另返回 surface_port。路径随进程重启作废，调用者无需接触 Harness 登录凭据。官方会话的模型请求进入 metrics.recent，不占用 agent.read 的任务列表。
 
-三个适配器分别对接 fastq4 的 Responses、Messages 和 Chat Completions。FastLLM Hub 在任务期间使用临时回环端点，屏蔽不支持的工具声明，只将公开的正文增量返回 agent.read。模型输出中的操作描述不代表节点执行了命令。客户端需根据 status 判断结果是否完整，服务端按正常流程回收临时目录。
+四个适配器通过公共网关访问所需协议。FastAgent 使用 Studio 的工具控制和隔离环境。FastLLM Hub 在任务期间使用临时回环端点，屏蔽不支持的工具声明，只将公开的正文增量返回 agent.read。模型输出中的操作描述不代表节点执行了命令。客户端需根据 status 判断结果是否完整，服务端按正常流程回收临时目录。
 
 ## 演练任务生命周期
 

@@ -2,6 +2,8 @@
 //! are selected by the server. The caller can only supply text and catalog IDs.
 #[path = "codex.rs"]
 mod codex;
+#[path = "fastagent.rs"]
+mod fastagent;
 #[path = "harness.rs"]
 mod harness;
 #[path = "workspace.rs"]
@@ -46,7 +48,10 @@ pub const METHODS: [&str; 9] = [
 struct Adapter {
     id: String,
     name: String,
+    #[serde(default)]
     package: String,
+    #[serde(default)]
+    files: std::collections::HashMap<String, [String; 2]>,
     #[serde(default)]
     suffix: String,
     entry: String,
@@ -121,16 +126,26 @@ impl Adapter {
         root.join("packages").join(&self.id).join(v)
     }
     fn bin(&self, dir: &Path) -> PathBuf {
+        if self.id == "fastagent" {
+            return dir.join(&self.entry);
+        }
         dir.join("node_modules")
             .join(&self.package)
             .join(&self.entry)
     }
     fn installed(&self, root: &Path, v: &str) -> bool {
-        self.digest(v).is_ok()
-            && self.bin(&self.dir(root, v)).is_file()
-            && self.dir(root, v).join("package-lock.json").is_file()
+        let dir = self.dir(root, v);
+        let companion = if self.id == "fastagent" {
+            "bin/studio-box.sh"
+        } else {
+            "package-lock.json"
+        };
+        self.digest(v).is_ok() && self.bin(&dir).is_file() && dir.join(companion).is_file()
     }
     fn verify(&self, dir: &Path, v: &str) -> Result<()> {
+        if self.id == "fastagent" {
+            return fastagent::verify(self, dir, v);
+        }
         let lock: Value =
             serde_json::from_slice(&fs::read(dir.join("package-lock.json")).map_err(err)?)
                 .map_err(err)?;
@@ -175,8 +190,6 @@ impl Agents {
                 cfg!(target_os = "linux")
                     && cfg!(target_arch = "x86_64")
                     && p.is_absolute()
-                    && p.join("node/bin/node").is_file()
-                    && p.join("node/bin/npm").is_file()
                     && Path::new("/usr/bin/setpriv").is_file()
                     && p.join("jobs").is_dir()
                     && p.join("cache").is_dir()
@@ -193,6 +206,17 @@ impl Agents {
     }
     pub(super) fn enabled(&self) -> bool {
         self.root.is_some()
+    }
+    fn available(&self, a: &Adapter) -> bool {
+        self.root.as_ref().is_some_and(|p| {
+            a.id == "fastagent"
+                || (p.join("node/bin/node").is_file() && p.join("node/bin/npm").is_file())
+        })
+    }
+    pub(super) fn studio_busy(&self) -> bool {
+        self.web
+            .as_ref()
+            .is_some_and(|w| w.busy.load(Ordering::Acquire))
     }
     fn adapter(&self, id: &str) -> Result<Adapter> {
         self.adapters
@@ -232,7 +256,7 @@ impl Agents {
                         json!({"version": v, "installed": installed})
                     })
                     .collect();
-                json!({"id": a.id, "name": a.name, "current": selected, "versions": versions})
+                json!({"id": a.id, "enabled": self.available(a), "name": a.name, "current": selected, "versions": versions})
             })
             .collect();
         let summary = |r: &Report| {
@@ -250,7 +274,7 @@ impl Agents {
             .as_deref()
             .and_then(workspace::runtime)
             .map(|r| workspace::list(&r.join("workspace")));
-        json!({"workspaces":workspaces,"web":self.web.as_ref().map(|w|w.state()),"enabled":self.root.is_some(),"agents":entries,"current":current,"history":past})
+        json!({"browser_installed":self.root.as_ref().is_some_and(|p|p.join("fastagent/bin/bwrap").is_file()&&p.join("fastagent/bin/chromium/chrome-headless-shell").is_file()),"workspaces":workspaces,"web":self.web.as_ref().map(|w|w.state()),"enabled":self.root.is_some(),"agents":entries,"current":current,"history":past})
     }
     pub fn call(
         &mut self,
@@ -299,6 +323,9 @@ impl Agents {
             if !self.web.as_ref().is_some_and(|w| w.id == id) {
                 return Err("工作区已更换".into());
             }
+            if self.studio_busy() {
+                return Err("请先中断 FastAgent 任务或等待任务完成".into());
+            }
             self.close_web();
             return Ok(self.state());
         }
@@ -319,10 +346,19 @@ impl Agents {
             "agent.install" | "agent.select" => {
                 let s = parse::<Selection>(p)?;
                 let a = self.adapter(&s.agent)?;
+                if !self.available(&a) {
+                    return Err("该 Agent 需要 Node.js 与 npm".into());
+                }
+                if self.studio_busy() {
+                    return Err("FastAgent 正在执行任务".into());
+                }
                 a.digest(&s.version)?;
                 if method == "agent.select" {
                     a.select(&root, &s.version)?;
-                    if s.agent == "dsh" && self.web.as_ref().is_some_and(|w| w.version != s.version)
+                    if self
+                        .web
+                        .as_ref()
+                        .is_some_and(|w| w.agent == s.agent && w.version != s.version)
                     {
                         self.close_web();
                     }
@@ -344,6 +380,12 @@ impl Agents {
             }
             "agent.run" => {
                 let run = parse::<Run>(p)?;
+                if run.agent == "fastagent" {
+                    return Err("请使用 FastAgent 工作区接口".into());
+                }
+                if self.studio_busy() {
+                    return Err("FastAgent 正在执行任务".into());
+                }
                 if let Some(name) = run.workspace {
                     if run.agent == "dsh" {
                         return Err("请在 Harness 页面选择项目".into());
@@ -539,24 +581,28 @@ impl Job {
         }
         let temp = Temp(base.join(format!(".install-{}", uuid::Uuid::new_v4())));
         private_dir(&temp.0, INSTALLER, 0o755)?;
-        let mut command = command(&self.root, INSTALLER, &self.root.join("cache"))?;
-        command
-            .current_dir(&temp.0)
-            .arg(self.root.join("node/bin/npm"))
-            .args([
-                "install",
-                "--ignore-scripts",
-                "--no-audit",
-                "--no-fund",
-                "--save-exact",
-                "--fetch-retries=2",
-                "--registry=https://registry.npmjs.org",
-            ])
-            .arg(format!(
-                "{}@{}{}",
-                self.adapter.package, self.version, self.adapter.suffix
-            ));
-        self.execute(command, None, 900)?;
+        if self.adapter.id == "fastagent" {
+            fastagent::install(self, &temp.0)?;
+        } else {
+            let mut command = command(&self.root, INSTALLER, &self.root.join("cache"))?;
+            command
+                .current_dir(&temp.0)
+                .arg(self.root.join("node/bin/npm"))
+                .args([
+                    "install",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                    "--save-exact",
+                    "--fetch-retries=2",
+                    "--registry=https://registry.npmjs.org",
+                ])
+                .arg(format!(
+                    "{}@{}{}",
+                    self.adapter.package, self.version, self.adapter.suffix
+                ));
+            self.execute(command, None, 900)?;
+        }
         self.adapter.verify(&temp.0, &self.version)?;
         if self.cancelled() {
             return Err("已停止".into());
@@ -844,6 +890,58 @@ fn consume(out: &mut Report, v: &Value, adapter: &str) {
             .tokens
             .saturating_add(v["part"]["tokens"]["output"].as_u64().unwrap_or_default());
     }
+}
+
+pub fn browser_setup(archives: &[&str]) -> Result<()> {
+    let agents = Agents::new(Default::default())?;
+    let root = agents
+        .root
+        .as_deref()
+        .ok_or("需要在 Linux x86_64 节点配置 FASTLLM_HUB_AGENT_HOME")?;
+    let a = agents.adapter("fastagent")?;
+    let version = a.selection(root).ok_or("请先安装并选择 FastAgent")?;
+    let archive = root
+        .join("cache")
+        .join(format!("fastagent-{version}-linux-x86_64.tar.gz"));
+    let data = root.join("fastagent");
+    if !data.exists() {
+        private_dir(&data, RUNNER, 0o700)?
+    }
+    let tmp = Temp(root.join(format!(".browser-{}", uuid::Uuid::new_v4())));
+    private_dir(&tmp.0, 0, 0o755)?;
+    let bundle = tmp.0.join("bundle.tgz");
+    fs::copy(&archive, &bundle)
+        .map_err(|_| "请先将对应版本 FastAgent 压缩包放到节点的 cache 目录")?;
+    fastagent::check(&bundle, a.digest(&version)?)?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&bundle, fs::Permissions::from_mode(0o644)).map_err(err)?;
+    }
+    let out = command(root, RUNNER, &data)?
+        .current_dir(&data)
+        .args(["/usr/bin/tar", "-xOzf"])
+        .arg(&bundle)
+        .arg(format!(
+            "fastagent-{version}-linux-x86_64/studio/install-browser.sh"
+        ))
+        .output()
+        .map_err(err)?;
+    if !out.status.success() || out.stdout.len() > 32768 {
+        return Err("无法从校验通过的发行包读取浏览器安装脚本".into());
+    }
+    let mut cmd = command(root, RUNNER, &data)?;
+    cmd.current_dir(&data)
+        .args(["/bin/bash", "-c"])
+        .arg(String::from_utf8(out.stdout).map_err(err)?)
+        .arg("install-browser");
+    for file in archives {
+        cmd.arg(Path::new(file).canonicalize().map_err(err)?);
+    }
+    if !cmd.status().map_err(err)?.success() {
+        return Err("浏览器组件安装失败，请检查依赖和网络，或传入两份离线归档".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

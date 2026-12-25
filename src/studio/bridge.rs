@@ -45,7 +45,7 @@ impl Bridge {
     pub fn protocol(id: &str) -> Result<&'static str> {
         match id {
             "codex" => Ok("responses"),
-            "dsh" => Ok("messages"),
+            "dsh" | "fastagent" => Ok("messages"),
             "opencode" => Ok("chat/completions"),
             _ => Err("未知的 Agent 协议".into()),
         }
@@ -237,7 +237,17 @@ fn forward(
 ) -> Result<()> {
     let api = Bridge::protocol(&traffic.source)?;
     let mut body: Value = serde_json::from_reader(req.as_reader()).map_err(err)?;
-    adapt(&mut body, api, past, files)?;
+    if traffic.source == "fastagent" {
+        if !body.is_object() || body["model"] != traffic.model {
+            let _ = req.respond(Response::empty(400));
+            return Ok(());
+        }
+        if let Some(n) = body["max_tokens"].as_u64() {
+            body["max_tokens"] = json!(n.min(u64::from(traffic.context)))
+        }
+    } else {
+        adapt(&mut body, api, past, files)?;
+    }
     if stop.load(Ordering::Relaxed) {
         return Ok(());
     }

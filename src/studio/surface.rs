@@ -1,4 +1,4 @@
-//! Multiplex the private Harness surface and FastLLM Hub on one loopback port.
+//! Multiplex private Agent surfaces and FastLLM Hub on one loopback port.
 //! Only the first request chooses a destination. Force Connection: close for
 //! HTTP, so later requests can never inherit the first request's authority.
 use super::err;
@@ -19,6 +19,7 @@ pub(super) struct Target {
     pub prefix: String,
     pub port: u16,
     pub cookie: String,
+    pub socket: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Default)]
@@ -113,14 +114,19 @@ fn serve(
             .and_then(|h| std::str::from_utf8(h.value).ok())
     };
     let host = field("host").unwrap_or("");
-    let native = path.starts_with("/_dsh/");
+    let mount = if path.starts_with("/_fastagent/") {
+        "/_fastagent/"
+    } else {
+        "/_dsh/"
+    };
+    let native = path.starts_with(mount);
     // Only the desktop listener can serve the initial iframe navigation from
     // another origin. Require the exact per-launch path, never an API request.
     let desktop_frame = studio.is_none()
         && method == "GET"
         && field("sec-fetch-dest") == Some("iframe")
         && path
-            .strip_prefix("/_dsh/")
+            .strip_prefix(mount)
             .and_then(|s| s.strip_suffix('/'))
             .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id));
     let upgrade = native && field("upgrade").is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
@@ -184,8 +190,7 @@ fn serve(
             b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
     }
-    let mut up = TcpStream::connect(("127.0.0.1", to))?;
-    up.set_nodelay(true)?;
+
     client.set_nodelay(true)?;
     let conn = if upgrade { "Upgrade" } else { "close" };
     let authority = if native {
@@ -231,8 +236,10 @@ fn serve(
         if field("origin").is_some() {
             head.push_str(&format!("Origin: http://{authority}\r\n"))
         }
-        if let Some(t) = target {
-            head.push_str(&format!("Cookie: {}\r\n", t.cookie))
+        if let Some(t) = &target {
+            if !t.cookie.is_empty() {
+                head.push_str(&format!("Cookie: {}\r\n", t.cookie))
+            }
         } else {
             head.push_str("X-FastLLM-Hub-Surface: 1\r\n")
         }
@@ -241,6 +248,36 @@ fn serve(
         }
     }
     head.push_str("\r\n");
+    if let Some(socket) = target.as_ref().and_then(|t| t.socket.as_ref()) {
+        if upgrade
+            || !matches!(
+                (method, uri),
+                ("GET", "/" | "/app.js" | "/app.css" | "/mark.svg")
+                    | ("POST", "/api/call" | "/api/watch")
+            )
+        {
+            return deny(&mut client);
+        }
+        #[cfg(unix)]
+        {
+            let mut up = std::os::unix::net::UnixStream::connect(socket)?;
+            up.write_all(head.as_bytes())?;
+            let first = (used - end).min(length as usize);
+            up.write_all(&buf[end..end + first])?;
+            let rest = length - first as u64;
+            if io::copy(&mut (&mut client).take(rest), &mut up)? == rest {
+                io::copy(&mut up, &mut client)?;
+            }
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = socket;
+            return deny(&mut client);
+        }
+    }
+    let mut up = TcpStream::connect(("127.0.0.1", to))?;
+    up.set_nodelay(true)?;
     up.write_all(head.as_bytes())?;
     if upgrade {
         up.write_all(&buf[end..used])?;
@@ -291,6 +328,7 @@ mod tests {
             prefix: prefix.clone(),
             port: listener.local_addr().unwrap().port(),
             cookie: "test=stub".into(),
+            socket: None,
         });
         let node = Surface::listen(0, Some(0), None, route.clone()).unwrap();
         let desktop = Surface::listen(0, None, Some(node.port), Route::default()).unwrap();

@@ -611,6 +611,7 @@
           "properties": {
             "agent": {
               "enum": [
+                "fastagent",
                 "codex",
                 "dsh",
                 "opencode"
@@ -650,6 +651,12 @@
             "model"
           ],
           "properties": {
+            "agent": {
+              "enum": [
+                "dsh",
+                "fastagent"
+              ]
+            },
             "version": {
               "$ref": "#/definitions/id"
             },

@@ -28,6 +28,9 @@ pub const HELP: &str = r#"
   serve MODEL|DIR [--port 8000]    start Web UI and authenticated inference API
   probe ENGINE_PORT                  check Engine API and metrics
   attach ENGINE_PORT [--port PORT] expose a local Engine API v1 through Hub
+  agent list | install NAME VERSION | select NAME VERSION
+  agent browser install [CHROME_ZIP VENDOR_TGZ]   optional, on the Linux node
+  agent open | state | threads | send TEXT | diff | interrupt | close
   ps | stop | bench | api-key      manage the current node
   preset list [MODEL]
   preset save NAME [MODEL] [OPTIONS] [--replace]
@@ -591,6 +594,131 @@ fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
     }
 }
 
+fn agent(node: &mut Node, words: &[&str], port: u16) -> Result<()> {
+    if !matches!(node, Node::Remote(_)) {
+        return Err("请先启动 Hub 服务或用 --connect 指定节点".into());
+    }
+    let state = node.call("agent.state", json!({}))?;
+    match words {
+        ["list"] => {
+            println!("{state}");
+            return Ok(());
+        }
+        [action @ ("install" | "select"), name, version] => {
+            let reply = node.call(
+                &format!("agent.{action}"),
+                json!({"agent":name,"version":version}),
+            )?;
+            if *action == "install" {
+                loop {
+                    pause(200)?;
+                    let job = node.call("agent.read", json!({"id":reply["id"]}))?;
+                    match text(&job["status"]) {
+                        "running" | "cancelling" => continue,
+                        "done" => break,
+                        _ => return Err(job["error"].as_str().unwrap_or("安装失败").to_owned()),
+                    }
+                }
+            }
+            println!("{name} {version}");
+            return Ok(());
+        }
+        _ => {}
+    }
+    if !matches!(
+        words,
+        ["open"] | ["state"] | ["threads"] | ["send", _] | ["interrupt"] | ["diff"] | ["close"]
+    ) {
+        return Err("请参阅 fastllm-hub --help 中的 agent 命令".into());
+    }
+    let mut web = state["web"].clone();
+    if matches!(words, ["open"] | ["send", _]) && web.is_null() {
+        let version = state["agents"]
+            .as_array()
+            .and_then(|a| a.iter().find(|v| v["id"] == "fastagent"))
+            .and_then(|a| a["current"].as_str())
+            .ok_or("请先安装 FastAgent")?;
+        let engine = node.state()?;
+        web = node.call(
+            "agent.web.open",
+            json!({"agent":"fastagent","model":active(&engine)?,"version":version}),
+        )?;
+    }
+    if web["agent"] != "fastagent" {
+        return Err("请先打开 FastAgent 工作区".into());
+    }
+    let id = uuid::Uuid::parse_str(text(&web["id"])).map_err(|_| "无效的工作区标识")?;
+    if words == ["close"] {
+        node.call("agent.web.close", json!({"id":id.to_string()}))?;
+        return Ok(());
+    }
+    let path = format!("/_fastagent/{id}/");
+    for _ in 0..50 {
+        if web["path"] == path {
+            break;
+        }
+        pause(100)?;
+        web = node.call("agent.state", json!({}))?["web"].clone();
+        if web["id"] != id.to_string() {
+            return Err("工作区启动失败或已切换".into());
+        }
+    }
+    if web["path"] != path {
+        return Err("工作区尚未就绪".into());
+    }
+    let origin = format!("http://127.0.0.1:{port}");
+    if words == ["open"] {
+        println!("{origin}/#agents/fastagent");
+        return Ok(());
+    }
+    let client: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(12)))
+        .build()
+        .into();
+    let send = |request: Value| -> Result<Value> {
+        let bytes = client
+            .post(format!("{origin}{path}api/call"))
+            .header("Origin", &origin)
+            .header("Content-Type", "application/json")
+            .header("X-Fast-Agent-UI", "1")
+            .send(request.to_string().as_bytes())
+            .map_err(|e| e.to_string())?
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| e.to_string())?;
+        let mut v: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if let Some(err) = v["error"].as_str() {
+            return Err(err.into());
+        }
+        Ok(v["result"].take())
+    };
+    let s = send(json!({"method":"snapshot","params":{},"list":false}))?;
+    let answer = match words {
+        ["state"] => s,
+        ["threads"] => send(json!({"method":"threads","params":{}}))?,
+        _ => {
+            let (method, params) = match words {
+                ["send", prompt] => (
+                    "begin",
+                    json!({"text":prompt,"permission":"review","effort":"adaptive","web_mode":"off","model_revision":s["connection"]["revision"]}),
+                ),
+                ["diff"] => ("diff", json!({})),
+                ["interrupt"] => ("interrupt", json!({"permission":s["thread"]["permission"]})),
+                _ => unreachable!(),
+            };
+            send(
+                json!({"method":method,"params":params,"project":s["thread"]["project"],"thread":s["thread"]["id"],"run":s["run"]}),
+            )?
+        }
+    };
+    println!("{answer}");
+    Ok(())
+}
+
 pub fn run(input: &[&str]) -> Result<()> {
     if input.contains(&"--help") {
         println!("{}", crate::help());
@@ -652,6 +780,7 @@ pub fn run(input: &[&str]) -> Result<()> {
                 }
             }
         }
+        ["agent", args @ ..] => return agent(&mut node, args, port),
         ["run" | "serve", model] => return start(node, a, model, v == "serve"),
         ["list"] => {
             let s = node.state()?;

@@ -39,15 +39,25 @@ import {
   CheckCheck,
   RotateCw,
 } from 'lucide-react'
-import { call, pollVisible, type StudioState, type LocalModel, type Answer, type ChatMessage } from './api'
+import {
+  call,
+  pollVisible,
+  type StudioState,
+  type LocalModel,
+  type Answer,
+  type ChatMessage,
+  type PlanChoice,
+} from './api'
+import { agentRoute } from './agentThreads'
 import { modelLabel } from './metrics'
 import './studio.css'
+
 const LaunchPanel = lazy(async () => ({ default: (await import('./Launch')).LaunchPanel }))
-import type { PlanChoice } from './api'
 const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
 const ModelFit = lazy(async () => ({ default: (await import('./ModelFit')).ModelFit }))
-import { Agents, AgentHome, agentRoute, UpdateCenter } from './Agents'
-
+const Agents = lazy(async () => ({ default: (await import('./Agents')).Agents }))
+const AgentHome = lazy(async () => ({ default: (await import('./Agents')).AgentHome }))
+const UpdateCenter = lazy(async () => ({ default: (await import('./Agents')).UpdateCenter }))
 const ApiService = lazy(async () => ({ default: (await import('./ApiService')).ApiService }))
 type Page = 'chat' | 'library' | 'runtime' | 'dashboard' | 'agents' | 'api'
 type Turn = ChatMessage & { model?: string; output?: Answer }
@@ -687,7 +697,11 @@ export function Studio({ blocked }: { blocked: boolean }) {
     error ||
     (!online ? '与 FastLLM Hub 后台连接中断，正在重连…' : info?.error || (page === 'chat' && model?.error))
   if (page === 'agents' && route && info) {
-    return <Agents key={route.id} id={route.id} threadId={route.thread} go={go} info={info} chatBusy={busy} />
+    return (
+      <Suspense fallback={<p>正在加载 Agent 工作区…</p>}>
+        <Agents key={route.id} id={route.id} threadId={route.thread} go={go} info={info} chatBusy={busy} />
+      </Suspense>
+    )
   }
   return (
     <div className={'fh ' + (drawer ? 'drawer ' : '') + (collapse ? 'collapsed' : '')}>
@@ -946,7 +960,9 @@ export function Studio({ blocked }: { blocked: boolean }) {
           <div className="fh-scroll" key={page}>
             <div className="fh-container">
               {page === 'agents' ? (
-                <AgentHome />
+                <Suspense fallback={<p>正在加载 Agent 列表…</p>}>
+                  <AgentHome />
+                </Suspense>
               ) : page === 'api' ? (
                 <Suspense fallback={<p>正在加载 API 服务…</p>}>
                   <ApiService info={info} go={go} />
@@ -1189,7 +1205,9 @@ export function Studio({ blocked }: { blocked: boolean }) {
                       </div>
                     )}
                   </div>
-                  <UpdateCenter info={info} />
+                  <Suspense fallback={<p>正在加载更新中心…</p>}>
+                    <UpdateCenter info={info} />
+                  </Suspense>
                   <div className="fh-card fh-run">
                     <h2>
                       <HardDrive />

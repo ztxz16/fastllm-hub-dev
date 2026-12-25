@@ -121,7 +121,7 @@ test(
     const agents = await b('agent.state')
     assert.deepEqual(
       agents.agents.map((a) => a.id),
-      ['codex', 'dsh', 'opencode'],
+      ['fastagent', 'codex', 'dsh', 'opencode'],
     )
     assert.equal(agents.current, null)
     assert.deepEqual(agents.history, [])

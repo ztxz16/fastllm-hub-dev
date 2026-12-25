@@ -43,13 +43,26 @@ fastllm-hub serve qwen4 --port 8000 --profile api --concurrency 4
 
 原有 `fastllm-hub serve 17861` 启动空节点，API 初始关闭。`fastllm-hub serve 17862 --connect 17861` 仍可作为 Web 中继。命令行管理的是目标端口上的同一个推理进程。
 
-## 外部引擎
+## 外部引擎和 FastAgent
 
 ```sh
 fastllm-hub attach 8000 --port 17861
 ```
 
 连接本机已启动的 Engine API v1 服务并开启带密钥的公共 API。停止或退出 Hub 时，外部引擎仍由原进程管理。接入范围见[公共协议](../protocol/README.md)。
+
+在另一个终端运行以下命令。使用其他 Hub 端口时追加 `--connect PORT`。
+
+```sh
+fastllm-hub agent list
+fastllm-hub agent install fastagent 0.1.1
+fastllm-hub agent open
+fastllm-hub agent send "阅读当前项目的 README，概括主要功能"
+fastllm-hub agent state
+fastllm-hub agent threads
+```
+
+`send` 在当前项目新建任务，默认关闭联网搜索并使用审阅权限，返回会话 ID。`state` 查询活动会话，`diff` 读取待审阅补丁，`interrupt` 中断当前任务，`close` 关闭空闲工作区。`agent select fastagent VERSION` 可切换已安装版本。
 
 ## 模型与选项
 

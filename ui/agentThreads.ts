@@ -1,7 +1,7 @@
 import type { AgentId, AgentReport, AgentState, AgentTurn } from './api'
 
-export const ids: AgentId[] = ['codex', 'dsh', 'opencode']
-export const names = { codex: 'Codex', dsh: 'DeepSeek Harness', opencode: 'OpenCode' }
+export const ids: AgentId[] = ['fastagent', 'codex', 'dsh', 'opencode']
+export const names = { fastagent: 'FastAgent', codex: 'Codex', dsh: 'DeepSeek Harness', opencode: 'OpenCode' }
 export const statuses = {
   running: '执行中',
   cancelling: '正在停止',
@@ -15,7 +15,7 @@ export function harnessSource(state?: Pick<AgentState, 'web' | 'surface_port'>) 
   if (
     !web ||
     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(web.id) ||
-    web.path !== '/_dsh/' + web.id + '/'
+    web.path !== (web.agent === 'fastagent' ? '/_fastagent/' : '/_dsh/') + web.id + '/'
   )
     return ''
   const port = state?.surface_port
@@ -23,7 +23,7 @@ export function harnessSource(state?: Pick<AgentState, 'web' | 'surface_port'>) 
   return Number.isInteger(port) && port > 0 && port <= 65535 ? 'http://127.0.0.1:' + port + web.path : ''
 }
 export function agentRoute() {
-  const [, id, thread] = location.hash.match(/^#agents\/(codex|dsh|opencode)(?:\/([\da-f-]+))?$/) ?? []
+  const [, id, thread] = location.hash.match(/^#agents\/(fastagent|codex|dsh|opencode)(?:\/([\da-f-]+))?$/) ?? []
   return id ? { id: id as AgentId, thread: thread ?? '' } : null
 }
 export type FileData = { name: string; text: string }

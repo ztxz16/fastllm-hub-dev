@@ -25,6 +25,9 @@ fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let refs: Vec<_> = args.iter().map(String::as_str).collect();
     match refs.as_slice() {
+        ["agent", "browser", "install", archives @ ..] if matches!(archives.len(), 0 | 2) => {
+            fastllm_hub::studio::browser_setup(archives)?
+        }
         [] | ["--help"] | ["help"] => println!("{}", help()),
         ["--version"] => println!("fastllm-hub {}", env!("CARGO_PKG_VERSION")),
         #[cfg(feature = "release-tools")]
@@ -98,7 +101,7 @@ fn run() -> Result<()> {
             )?
         }
         ["run" | "serve" | "list" | "ps" | "stop" | "bench" | "update" | "model" | "pull"
-        | "preset" | "api-key" | "--connect", ..] => model_cli::run(&refs)?,
+        | "preset" | "agent" | "api-key" | "--connect", ..] => model_cli::run(&refs)?,
         #[cfg(feature = "release-tools")]
         other => cli::run(other)?,
         #[cfg(not(feature = "release-tools"))]

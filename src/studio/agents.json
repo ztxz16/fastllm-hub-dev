@@ -1,5 +1,22 @@
 [
   {
+    "id": "fastagent",
+    "name": "FastAgent",
+    "entry": "bin/studio",
+    "versions": [
+      [
+        "0.1.1",
+        "62c0740624908199ac757f3152421a09bb89dc4cc964911fe171812b9217379f"
+      ]
+    ],
+    "files": {
+      "0.1.1": [
+        "00a2b018bc41fadf87ce32751c62da43e867883f846efd9f93f69fee555dedf3",
+        "2992ac193274f7858cbb0275b4ab23e030c1c485683a7411de8251bfc17e1047"
+      ]
+    }
+  },
+  {
     "id": "codex",
     "name": "Codex",
     "package": "@openai/codex",

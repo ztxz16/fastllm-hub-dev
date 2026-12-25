@@ -804,7 +804,10 @@ impl Studio {
                     return Err("已有更新任务".into());
                 }
                 if matches!(p.action.as_str(), "install" | "rollback")
-                    && (self.download.is_some() || self.loading.is_some() || self.engine.is_some())
+                    && (self.download.is_some()
+                        || self.loading.is_some()
+                        || self.engine.is_some()
+                        || self.agents.studio_busy())
                 {
                     return Err("请先停止引擎并暂停下载，运行中的任务不会被打断".into());
                 }

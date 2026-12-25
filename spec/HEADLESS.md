@@ -1,6 +1,6 @@
 # 在无桌面服务器上运行 FastLLM Hub
 
-`fastllm-hub` 单文件内嵌页面和 API。下载需要系统 curl。运行模型需要单独部署选用的引擎和对应 CUDA 运行库。在自己的电脑上打开浏览器。基础服务无需显示器、桌面会话、WebView、浏览器、Node.js 或 Python。可选的 Agent 功能需要在推理节点配置 Node.js 和 npm。Linux 包面向 x86-64，Windows x64 包使用 `fastllm-hub.exe`。
+`fastllm-hub` 单文件内嵌页面和 API。下载需要系统 curl。运行模型需要单独部署选用的引擎和对应 CUDA 运行库。在自己的电脑上打开浏览器。基础服务无需显示器、桌面会话、WebView、浏览器、Node.js 或 Python。FastAgent 可独立运行，另外三个 Agent 需要 Node.js 和 npm。Linux 包面向 x86-64，Windows x64 包使用 `fastllm-hub.exe`。
 
 ## 启动和访问
 
@@ -43,6 +43,28 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17861:127.0.0.1:17861 user@serve
 
 ## 启用 Agent
 
+### FastAgent
+
+使用 Linux x86_64 单用户节点。需要 glibc 2.39、Git、Bash、GNU tar、coreutils、util-linux、iproute2 或 net-tools，以及用户、挂载、进程、网络命名空间和递归只读挂载支持。FastAgent 不使用 npm。下例以普通用户运行，安装前将与 [内置清单](../src/studio/agents.json) 匹配的 Linux 包放入缓存。
+
+```sh
+export FASTLLM_HUB_AGENT_HOME="$HOME/.local/share/fastllm-hub-agents"
+mkdir -p "$FASTLLM_HUB_AGENT_HOME/jobs" "$FASTLLM_HUB_AGENT_HOME/cache"
+chmod 700 "$FASTLLM_HUB_AGENT_HOME"
+cp fastagent-0.1.1-linux-x86_64.tar.gz "$FASTLLM_HUB_AGENT_HOME/cache/"
+fastllm-hub serve 17861
+```
+
+打开「Agent 工作台 → FastAgent → 版本管理」并安装版本，启动上下文至少 4096 的模型。安装优先使用缓存，缺失时尝试下载同版本发布包。私有发布包需要预置缓存。Hub 校验归档及两个运行文件的 SHA-256，选择版本时再次校验。仅信任已发布的原始包。自行打包后需将本次产物的校验值写入清单并重新构建 Hub。
+
+工作区通过私有 Unix 套接字连接，托管时只使用当前模型。Hub 将节点项目目录加入可选列表，FastAgent 的默认工作目录、会话和补丁保存在 Agent 根目录的 `fastagent/`，安装目录为 `packages/fastagent/<版本>`。切换前先完成或中断任务。FastAgent 与 Harness 同时只打开一个原生工作区。启用联网搜索可能会向外部服务发送搜索词。默认安装不含 Chromium 组件。
+
+需要浏览器功能时，在同一 Linux 节点以相同用户、相同 Agent 根目录执行 `fastllm-hub agent browser install`。先在 cache 中放入对应 FastAgent 原始发行包。安装器仅从校验过的包读取脚本，需有 curl、unzip、tar 和 sha256sum。也可在命令后依次传入匹配的 Chrome ZIP 和提供 bwrap 的归档路径。运行管理会显示组件是否已安装，实际可用性还取决于系统库和命名空间权限。
+
+Windows 原生批处理程序 `fastagent.exe` 使用 Messages API 和 Docker 或 Podman 的 Linux 容器，配置 `FASTAGENT_BASE_URL`、`FASTAGENT_MODEL` 和 `FASTAGENT_API_KEY`。Studio 工作区仍由 Linux 节点提供。
+
+### 其他 Agent
+
 可选功能。Windows 桌面和 Web 共用 Linux x86_64 推理节点上的版本与任务。只需在运行 FastLLM Hub 的节点配置，普通对话无需 Node.js。节点需要 glibc、/usr/bin/setpriv、带 npm 的 Node.js 24。下例假定已将校验过的 Node.js 发行包解压到 /opt/node-v24.24.0-linux-x64，用专用普通用户首次配置。
 
 ```sh
@@ -61,7 +83,6 @@ ln -s /opt/node-v24.24.0-linux-x64 "$FASTLLM_HUB_AGENT_HOME/node"
 
 服务使用[内置版本清单](../src/studio/agents.json)，关闭 npm 安装脚本，核对主包的锁文件版本、完整性字段和入口。传递依赖由 npm 解析。各进程使用独立的运行环境和当前模型的回环接口。只读配置关闭命令与项目文件工具。任务输入包含正文、主动选择的附件以及当前会话的最近消息。Codex 使用 [本地配置模板](../src/studio/codex.toml) 和 [只读提示](../src/studio/codex-instructions.md)，不需要 OpenAI API Key。普通用户启动时进程沿用服务用户身份，这些设置不提供系统级沙箱。仅用于可信的单用户节点。浏览器模式下官方工作区和控制台同源，请只使用受信任的 Agent 发行包。
 
-在独立测试节点启动模型、安装 Harness 和 Codex 并关闭工作区后，可运行 `FASTLLM_HUB_AGENT_TEST_PORT=17861 node --test tests/agent-native.mjs`。测试会生成真实会话并验证模型响应、工作区重启、线程恢复及取消。启用节点工作区并安装 OpenCode 后，还会创建两个测试目录，验证三方接力编辑和跨项目线程隔离。
 
 ### 节点工作区
 
@@ -70,7 +91,7 @@ ln -s /opt/node-v24.24.0-linux-x64 "$FASTLLM_HUB_AGENT_HOME/node"
 安装所需版本后，暂停 Agent 服务，以 root 在仓库根目录执行 `FASTLLM_HUB_AGENT_HOME=/绝对路径 sh examples/prepare-workspaces.sh`，再启动服务。新增 Harness 版本后需再次执行。脚本不迁移旧版会话。运行环境位于 `$FASTLLM_HUB_AGENT_HOME/workspace-runtime`，包括以下目录。
 
 - `home/.dsh` 保存官方 Harness 工作区与会话。Harness 在独立文件系统根下运行，目录选择器默认打开 `/workspace`，侧栏可查看项目文件。
-- `workspace/<项目名>` 由三个 Agent 共用。新建一级目录，或将可信项目副本放入这里，确保 61330 能够读写。项目名支持中英文、数字、空格、连字符、点、下划线和括号。隐藏目录、符号链接和嵌套目录不会出现在 FastLLM Hub 列表中。
+- `workspace/<项目名>` 供各 Agent 共用。新建一级目录，或将可信项目副本放入这里，确保 61330 能够读写。项目名支持中英文、数字、空格、连字符、点、下划线和括号。隐藏目录、符号链接和嵌套目录不会出现在 FastLLM Hub 列表中。
 - Codex、OpenCode 在新会话中点击「打开节点工作区」。选择项目后可直接写文件，切换项目新开会话。Codex 的项目线程按项目独立保存。未选工作区时只处理对话上下文和用户添加的附件。选择浏览器本地文件夹只提供附件，不同步目录。
 
 Harness 和 Codex 文件工具使用 chroot，OpenCode 需要 procfs，使用低权限账户和 OpenCode 自身的目录权限。仅启用文件工具，未启用终端命令。工作区和会话由节点用户共用，没有多租户隔离或网络隔离。请选择可信的单用户环境，不要放入密钥或不受信任的项目。

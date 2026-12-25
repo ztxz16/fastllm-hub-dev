@@ -82,12 +82,13 @@ import { AgentReview, Counts } from './AgentReview'
 import { Updates } from './Updates'
 import './agents.css'
 import './native-agents.css'
-export { agentRoute } from './agentThreads'
 
 function Mark({ id }: { id: AgentId }) {
   return (
     <span className={'ag-logo ' + id} aria-hidden="true">
-      {id === 'codex' ? (
+      {id === 'fastagent' ? (
+        <img width="32" src={new URL('./fastagent.svg', import.meta.url).href} alt="" />
+      ) : id === 'codex' ? (
         <svg
           viewBox="0 0 32 32"
           fill="none"
@@ -191,7 +192,7 @@ function Versions({ node, close, only }: { node: NodeState; close: () => void; o
   }
   return (
     <Modal title="版本管理" close={close}>
-      <p>同一节点共用已安装的版本。切换 Harness 会关闭当前工作区，其他 Agent 从下一轮开始使用新版本。</p>
+      <p>切换 FastAgent 或 Harness 版本会关闭对应工作区，已保存的会话和项目会保留。</p>
       {problem(error || finished?.error || '')}
       {state?.agents
         .filter((a) => !only || a.id === only)
@@ -201,6 +202,7 @@ function Versions({ node, close, only }: { node: NodeState; close: () => void; o
               <Mark id={a.id} />
               {a.name}
             </h2>
+            {state.enabled && a.enabled === false && <small>需要在节点配置 Node.js 和 npm。</small>}
             {a.versions.map((v, i) => (
               <div className="ag-line" key={v.version}>
                 <div>
@@ -223,7 +225,14 @@ function Versions({ node, close, only }: { node: NodeState; close: () => void; o
                 ) : (
                   <button
                     className="fh-btn"
-                    disabled={pending || !!job || !state.enabled || node.offline}
+                    disabled={
+                      pending ||
+                      !!job ||
+                      !state.enabled ||
+                      a.enabled === false ||
+                      node.offline ||
+                      state.web?.busy
+                    }
                     onClick={() => action(v.installed ? 'select' : 'install', a.id, v.version)}
                   >
                     {v.installed ? <RotateCcw /> : <Download />}
@@ -332,7 +341,7 @@ export function UpdateCenter({ info }: { info: StudioState }) {
   const node = useNode()
   const [versions, show] = useState(false)
   const agents = node.state?.agents ?? []
-  const changes = agents.filter((a) => a.current !== a.versions[0]?.version).length
+  const changes = agents.filter((a) => a.enabled !== false && a.current !== a.versions[0]?.version).length
   return (
     <section className="fh-card fh-run">
       <div className="fh-row">
@@ -364,6 +373,11 @@ export function UpdateCenter({ info }: { info: StudioState }) {
           <b>{a.name}</b>
           <span>
             {a.current ? 'v' + a.current : '未安装'}
+            {a.id === 'fastagent' &&
+              a.current &&
+              (node.state?.browser_installed
+                ? ' · 已安装浏览器'
+                : ' · 可在节点执行 fastllm-hub agent browser install')}
             {a.current === a.versions[0]?.version ? ' · 当前推荐版本' : ' · 推荐 v' + a.versions[0]?.version}
           </span>
         </div>
@@ -410,7 +424,8 @@ export function AgentHome() {
       <div className="ag-cards">
         {ids.map((id) => {
           const agent = state?.agents.find((a) => a.id === id)
-          const count = id === 'dsh' ? 0 : readBook(id).threads.filter((t) => !t.archived).length
+          const count =
+            id === 'fastagent' || id === 'dsh' ? 0 : readBook(id).threads.filter((t) => !t.archived).length
           return (
             <a className={'ag-card ' + id} href={url(id)} key={id}>
               <div className="ag-line">
@@ -423,11 +438,13 @@ export function AgentHome() {
                 <span>
                   {state?.current?.agent === id
                     ? statuses[state.current.status]
-                    : id === 'dsh'
-                      ? '官方工作区'
-                      : count
-                        ? count + ' 个会话'
-                        : '进入工作区'}
+                    : id === 'fastagent'
+                      ? '原生工作区'
+                      : id === 'dsh'
+                        ? '官方工作区'
+                        : count
+                          ? count + ' 个会话'
+                          : '进入工作区'}
                 </span>
               </div>
             </a>
@@ -439,7 +456,7 @@ export function AgentHome() {
         节点近期任务
       </h2>
       <Recent node={node} open={view} />
-      <small>各客户端共享最近 16 条任务。Harness 官方会话和 Codex 线程保存在推理节点。</small>
+      <small>各客户端共享最近 16 条任务。FastAgent、Harness 会话和 Codex 线程保存在推理节点。</small>
       {versions && <Versions node={node} close={() => show(false)} />}
       {job && <JobView job={job} node={node} close={() => view(undefined)} />}
     </div>
@@ -565,8 +582,8 @@ type Props = {
 }
 export function Agents(props: Props) {
   const [classic, setClassic] = useState(false)
-  if (props.id === 'dsh' && !props.threadId && !classic)
-    return <Harness {...props} classic={() => setClassic(true)} />
+  if (props.id === 'fastagent' || (props.id === 'dsh' && !props.threadId && !classic))
+    return <AgentStudio {...props} classic={() => setClassic(true)} />
   return (
     <ChatWorkspace
       {...props}
@@ -578,17 +595,20 @@ export function Agents(props: Props) {
   )
 }
 
-function Harness({ info, go, classic }: Props & { classic: () => void }) {
+function AgentStudio({ id, info, go, classic }: Props & { classic: () => void }) {
   const node = useNode()
   const { state, offline, refresh } = node
-  const web = state?.web
-  const src = harnessSource(state)
+  const type = id === 'fastagent' ? 'fastagent' : 'dsh'
+  const other = state?.web && (state.web.agent ?? 'dsh') !== type ? state.web : null
+  const web = other ? null : state?.web
+  const src = web ? harnessSource(state) : ''
   const [versions, show] = useState(false)
   const [error, fail] = useState('')
   const [pending, lock] = useState(false)
   const attempted = useRef('')
   const { id: model, context, protocols, status } = info.engine
-  const version = state?.agents.find((a) => a.id === 'dsh')?.current
+  const selection = state?.agents.find((a) => a.id === type)
+  const version = selection?.current
   const key = JSON.stringify([model, version])
   const reason = offline
     ? '无法连接 Agent 服务'
@@ -597,14 +617,18 @@ function Harness({ info, go, classic }: Props & { classic: () => void }) {
       : !state.enabled
         ? '请连接已启用 Agent 的 Linux 节点。'
         : !version
-          ? '请先安装 DeepSeek Harness。'
-          : !model || status !== 'ready'
-            ? '请先启动模型。'
-            : (context ?? 0) < 4096 || (protocols && !protocols.includes('messages'))
-              ? '请选择支持 Messages 且上下文至少为 4096 的模型。'
-              : state.current
-                ? '正在等待当前任务结束…'
-                : ''
+          ? '请先安装 ' + names[type] + '。'
+          : selection?.enabled === false
+            ? '请在节点配置 Node.js 与 npm。'
+            : other
+              ? '当前正在使用 ' + names[other.agent ?? 'dsh'] + '。切换前请先关闭该工作区。'
+              : !model || status !== 'ready'
+                ? '请先启动模型。'
+                : (context ?? 0) < 4096 || (protocols && !protocols.includes('messages'))
+                  ? '请选择支持 Messages 且上下文至少为 4096 的模型。'
+                  : state.current
+                    ? '正在等待当前任务结束…'
+                    : ''
   async function toggle() {
     if (!model || !version || pending) return
     attempted.current = key
@@ -612,7 +636,7 @@ function Harness({ info, go, classic }: Props & { classic: () => void }) {
     lock(true)
     try {
       if (web) await call('agent.web.close', { id: web.id })
-      else await call('agent.web.open', { model, version })
+      else await call('agent.web.open', { agent: type, model, version })
     } catch (e) {
       fail(errorMessage(e))
     } finally {
@@ -630,23 +654,25 @@ function Harness({ info, go, classic }: Props & { classic: () => void }) {
         <button onClick={() => go('agents')}>
           <ArrowLeft /> FastLLM Hub
         </button>
-        <strong>DeepSeek Harness</strong>
+        <strong>{names[type]}</strong>
         <button className="harness-model" onClick={() => go('runtime')}>
           {modelLabel(info.models.find((m) => m.id === model)) ?? '选择模型'}
         </button>
-        <button onClick={classic}>
-          <History />
-          旧版会话
-        </button>
+        {type === 'dsh' && (
+          <button onClick={classic}>
+            <History />
+            旧版会话
+          </button>
+        )}
         <button onClick={() => show(true)}>
           <Layers3 />
           {version ? 'v' + version : '版本管理'}
         </button>
         {web && (
           <button
-            disabled={pending}
+            disabled={pending || web.busy}
             onClick={toggle}
-            title="停止此节点上的 Harness 工作区"
+            title={web.busy ? '请先停止任务' : '停止当前工作区'}
             aria-label="停止工作区"
           >
             <Square />
@@ -655,11 +681,11 @@ function Harness({ info, go, classic }: Props & { classic: () => void }) {
       </div>
       {error && src && problem(error)}
       {src ? (
-        <iframe title="DeepSeek Harness" referrerPolicy="no-referrer" src={src} key={src} />
+        <iframe title={names[type]} referrerPolicy="no-referrer" src={src} key={src} />
       ) : (
         <div className="harness-start">
-          <Mark id="dsh" />
-          <h2>DeepSeek Harness</h2>
+          <Mark id={type} />
+          <h2>{names[type]}</h2>
           <span role="status">
             {error || reason || (web || pending ? '正在启动官方工作区…' : '工作区已停止')}
           </span>
@@ -667,7 +693,16 @@ function Harness({ info, go, classic }: Props & { classic: () => void }) {
             !pending &&
             !offline &&
             !web &&
-            (!version ? (
+            (other ? (
+              <button
+                className="fh-btn primary"
+                onClick={() => {
+                  location.hash = url(other.agent ?? 'dsh')
+                }}
+              >
+                返回 {names[other.agent ?? 'dsh']}
+              </button>
+            ) : !version ? (
               <button className="fh-btn primary" onClick={() => show(true)}>
                 管理版本
               </button>
@@ -684,7 +719,7 @@ function Harness({ info, go, classic }: Props & { classic: () => void }) {
             ))}
         </div>
       )}
-      {versions && <Versions node={node} only="dsh" close={() => show(false)} />}
+      {versions && <Versions node={node} only={type} close={() => show(false)} />}
     </div>
   )
 }
@@ -784,26 +819,30 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
       nativeThread ? { turns: [], omitted: 0 } : context(thread?.steps ?? [], text, info.engine.context ?? 0),
     [nativeThread, thread, text, info.engine.context],
   )
-  const route = { codex: 'responses', dsh: 'messages', opencode: 'chat/completions' }[id]
+  const route = { fastagent: 'messages', codex: 'responses', dsh: 'messages', opencode: 'chat/completions' }[
+    id
+  ]
   const reason = node.offline
     ? '无法连接 Agent 服务'
     : !state
       ? '正在连接…'
       : !state.enabled
         ? '请连接已配置 Agent 的 Linux 节点。'
-        : !ready
-          ? '请先启动模型'
-          : info.engine.protocols && !info.engine.protocols.includes(route)
-            ? active?.engine + ' 未提供 /v1/' + route + '，请切换模型。'
-            : !agent?.current
-              ? '请先安装 ' + names[id]
-              : (info.engine.context ?? 0) < 4096
-                ? '请将模型上下文调到 4096 或更高。'
-                : chatBusy
-                  ? '模型正在生成对话。'
-                  : bytes > 32768 || size(JSON.stringify(text)) > 64000
-                    ? '内容超过 32 KiB 或请求大小限制，请减少正文或附件。'
-                    : ''
+        : agent?.enabled === false
+          ? '请在节点配置 Node.js 与 npm。'
+          : !ready
+            ? '请先启动模型'
+            : info.engine.protocols && !info.engine.protocols.includes(route)
+              ? active?.engine + ' 未提供 /v1/' + route + '，请切换模型。'
+              : !agent?.current
+                ? '请先安装 ' + names[id]
+                : (info.engine.context ?? 0) < 4096
+                  ? '请将模型上下文调到 4096 或更高。'
+                  : chatBusy
+                    ? '模型正在生成对话。'
+                    : bytes > 32768 || size(JSON.stringify(text)) > 64000
+                      ? '内容超过 32 KiB 或请求大小限制，请减少正文或附件。'
+                      : ''
   function change(p?: Panel, t?: Thread) {
     show(p)
     inspect(t)
@@ -1783,7 +1822,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
           {workspaces && (
             <>
               <p>
-                项目保存在推理节点的 /workspace 下，三个 Agent 共用。选中后可直接读写文件，无法执行终端命令。
+                项目保存在推理节点的 /workspace 下，多个 Agent 共用。选中后可直接读写文件，无法执行终端命令。
                 {thread && '切换工作区将新建会话。'}
               </p>
               <form

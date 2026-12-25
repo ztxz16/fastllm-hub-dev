@@ -46,7 +46,7 @@ curl -N -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" -H 'Content-Type: applic
 | 推测提议、接受 | 严格模式 MTP / DFlash2 | MTP | DSpark | DFlash2 |
 | 批量图回放、预填充回放行数 | 严格模式 | 未上报 | 未上报 | 有，按整步 CUDA Graph 统计 |
 
-OpenCode 使用 Chat，Codex 使用 Responses，DeepSeek Harness 使用 Messages。缺少相应路径时客户端和服务端都会阻止执行。支持路由不能保证适配所有 CLI 版本和工具事件。fastdsv41 带工具的请求可能集中发出结果，不能由一个输出片段推算 Decode。
+OpenCode 使用 Chat，Codex 使用 Responses，FastAgent 与 DeepSeek Harness 使用 Messages。查询 `native_protocols`、`translated_protocols` 可区分引擎原生能力和网关补充的接口。支持路由不能保证适配所有 CLI 版本和工具事件。fastdsv41 带工具的请求可能集中发出结果，不能由一个输出片段推算 Decode。
 
 ## 指标与缺失值
 

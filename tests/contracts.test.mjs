@@ -13,7 +13,7 @@ test('agent tasks accept catalog IDs and text only', () => {
   const adapters = json('src/studio/agents.json')
   assert.deepEqual(
     adapters.map((a) => a.id),
-    ['codex', 'dsh', 'opencode'],
+    ['fastagent', 'codex', 'dsh', 'opencode'],
   )
   assert.ok(valid('agent.state', {}))
   assert.ok(valid('agent.web.open', { model: 'fastq4', version: '0.3.0-rc.4' }))
@@ -23,12 +23,19 @@ test('agent tasks accept catalog IDs and text only', () => {
   assert.ok(valid('agent.read', { id: 'job-1' }))
   for (const a of adapters) {
     for (const [version, hash] of a.versions) {
-      assert.match(hash, /^sha512-[A-Za-z0-9+/]{86}==$/)
+      assert.match(hash, a.id === 'fastagent' ? /^[0-9a-f]{64}$/ : /^sha512-[A-Za-z0-9+/]{86}==$/)
       const choice = { agent: a.id, version }
       assert.ok(valid('agent.install', choice))
       assert.ok(valid('agent.select', choice))
       assert.ok(!valid('agent.install', { ...choice, url: 'other' }))
       const run = { ...choice, model: 'fastq4', prompt: 'review' }
+      if (a.id === 'fastagent') {
+        assert.equal(a.files[version].length, 2)
+        for (const file of a.files[version]) assert.match(file, /^[0-9a-f]{64}$/)
+        assert.ok(valid('agent.web.open', { ...choice, model: 'fastq4' }))
+        assert.ok(!valid('agent.run', run))
+        continue
+      }
       assert.ok(valid('agent.run', run))
       const thread = '01a2a234-28bb-7ae1-8175-6715fafcab21'
       assert.equal(valid('agent.run', { ...run, thread }), a.id === 'codex')

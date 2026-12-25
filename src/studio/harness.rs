@@ -11,11 +11,14 @@ use std::process::Child;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Open {
+    agent: Option<String>,
     version: String,
     model: String,
 }
 
 pub(super) struct Web {
+    pub agent: String,
+    pub busy: Arc<AtomicBool>,
     pub id: String,
     pub(super) version: String,
     model: String,
@@ -24,7 +27,7 @@ pub(super) struct Web {
     started: Instant,
     active: Arc<AtomicBool>,
     _bridge: Bridge,
-    _session: Temp,
+    _session: Option<Temp>,
 }
 impl Web {
     pub fn state(&self) -> Value {
@@ -35,7 +38,7 @@ impl Web {
             .unwrap()
             .as_ref()
             .map(|t| format!("{}/", t.prefix));
-        json!({"id":self.id,"version":self.version,"model":self.model,"path":path})
+        json!({"id":self.id,"agent":self.agent,"busy":self.busy.load(Ordering::Acquire),"version":self.version,"model":self.model,"path":path})
     }
     fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
@@ -101,6 +104,7 @@ fn login(line: &str, prefix: &str) -> Option<Target> {
         port,
         prefix: prefix.to_owned(),
         cookie,
+        socket: None,
     })
 }
 pub(super) fn configure(
@@ -135,7 +139,23 @@ impl Agents {
         metrics: Shared,
     ) -> Result<Value> {
         let open = parse::<Open>(p)?;
+        let agent = open.agent.as_deref().unwrap_or("dsh");
+        if let Some(w) = &self.web {
+            if w.agent == agent && w.version == open.version && w.model == open.model {
+                return Ok(w.state());
+            }
+            return Err("请先关闭当前 Agent 工作区".into());
+        }
+        if agent == "fastagent" {
+            return self.open_fastagent(root, open.version, open.model, engine, metrics);
+        }
+        if agent != "dsh" {
+            return Err("未知工作区类型".into());
+        }
         let a = self.adapter("dsh")?;
+        if !self.available(&a) {
+            return Err("Harness 需要 Node.js 与 npm".into());
+        }
         if a.selection(&root).as_ref() != Some(&open.version) {
             return Err("请先安装并选择 Harness 版本".into());
         }
@@ -144,12 +164,6 @@ impl Agents {
             .ok_or("请先启动所选模型")?;
         if !e.supports("messages") || e.launch.context < 4096 {
             return Err("Harness 需要支持 Messages 且上下文至少为 4096 的模型".into());
-        }
-        if let Some(w) = &self.web {
-            if w.version == open.version && w.model == open.model {
-                return Ok(w.state());
-            }
-            return Err("请先停止原有 Harness 工作区".into());
         }
         let dir = a.dir(&root, &open.version);
         a.verify(&dir, &open.version)?;
@@ -256,6 +270,8 @@ impl Agents {
             }
         });
         let web = Web {
+            agent: "dsh".into(),
+            busy: Default::default(),
             id,
             child,
             version: open.version,
@@ -264,7 +280,141 @@ impl Agents {
             route: self.route.clone(),
             active,
             _bridge: bridge,
-            _session: session,
+            _session: Some(session),
+        };
+        let result = web.state();
+        self.web = Some(web);
+        Ok(result)
+    }
+}
+
+impl Agents {
+    fn open_fastagent(
+        &mut self,
+        root: PathBuf,
+        version: String,
+        model: String,
+        engine: Option<&Engine>,
+        metrics: Shared,
+    ) -> Result<Value> {
+        let a = self.adapter("fastagent")?;
+        if a.selection(&root).as_ref() != Some(&version) {
+            return Err("请先安装并选择 FastAgent".into());
+        }
+        let e = engine
+            .filter(|e| e.launch.id == model)
+            .ok_or("请先启动所选模型")?;
+        if !e.supports("messages") || e.launch.context < 4096 {
+            return Err("模型需要支持 Messages 或 Chat 且上下文至少为 4096".into());
+        }
+        if ![
+            "/usr/sbin/ip",
+            "/usr/bin/ip",
+            "/usr/sbin/ifconfig",
+            "/sbin/ip",
+        ]
+        .iter()
+        .any(|p| Path::new(p).is_file())
+        {
+            return Err("FastAgent 沙箱需要 iproute2 或 net-tools，请在推理节点安装后重试".into());
+        }
+        for exe in [
+            "/usr/bin/git",
+            "/usr/bin/unshare",
+            "/usr/bin/mount",
+            "/usr/bin/findmnt",
+            "/bin/bash",
+            "/usr/sbin/chroot",
+        ] {
+            if !Path::new(exe).is_file() {
+                return Err(format!("FastAgent 沙箱缺少 {exe}"));
+            }
+        }
+        let dir = a.dir(&root, &version);
+        a.verify(&dir, &version)?;
+        let data = root.join("fastagent");
+        if !data.exists() {
+            private_dir(&data, RUNNER, 0o700)?
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let prefix = format!("/_fastagent/{id}");
+        let bridge = Bridge::launch(
+            e.port,
+            vec![],
+            None,
+            Traffic {
+                totals: None,
+                history: metrics,
+                context: e.launch.context,
+                model: model.clone(),
+                source: "fastagent".into(),
+            },
+            Some(self.slot.clone()),
+            true,
+            e.native_protocol("messages"),
+        )?;
+        let mut cmd = command(&root, RUNNER, &data)?;
+        if let Some(rt) = workspace::runtime(&root) {
+            cmd.env("FASTAGENT_HUB_PROJECTS", rt.join("workspace"));
+        }
+        let mut child = cmd
+            .current_dir(&data)
+            .arg(a.bin(&dir))
+            .arg("--hub")
+            .env("FASTAGENT_HUB_MODEL", &model)
+            .env("FASTAGENT_HUB_INSTANCE", &id)
+            .env("FASTAGENT_HUB_CONTEXT", e.launch.context.to_string())
+            .env("FASTAGENT_HUB_ENDPOINT", &bridge.endpoint)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(err)?;
+        let out = child.stdout.take().unwrap();
+        let socket = data.join("runs/hub/http.sock");
+        let route = Arc::downgrade(&self.route.0);
+        let active = Arc::new(AtomicBool::new(true));
+        let live = active.clone();
+        let busy = Arc::new(AtomicBool::new(false));
+        let running = busy.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(out)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                match line.as_str() {
+                    "fastagent ready v1" => {
+                        let Some(target) = route.upgrade() else { break };
+                        let mut t = target.lock().unwrap();
+                        if !live.load(Ordering::Acquire) {
+                            break;
+                        }
+                        *t = Some(Target {
+                            port: 0,
+                            prefix: prefix.clone(),
+                            socket: Some(socket.clone()),
+                            cookie: String::new(),
+                        });
+                    }
+                    "fastagent busy 1" => running.store(true, Ordering::Release),
+                    "fastagent busy 0" => running.store(false, Ordering::Release),
+                    _ => {}
+                }
+            }
+            running.store(false, Ordering::Release);
+        });
+        let web = Web {
+            agent: "fastagent".into(),
+            busy,
+            child,
+            id,
+            version,
+            model,
+            started: Instant::now(),
+            route: self.route.clone(),
+            active,
+            _bridge: bridge,
+            _session: None,
         };
         let result = web.state();
         self.web = Some(web);

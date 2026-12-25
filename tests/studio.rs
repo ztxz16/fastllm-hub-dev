@@ -58,10 +58,11 @@ fn agent_catalog_and_rejected_requests_do_not_launch_jobs() {
     let mut s = Studio::new().unwrap();
     let before = rpc(&mut s, "agent.state", json!({}));
     let agents = before["result"]["agents"].as_array().unwrap();
-    assert_eq!(agents.len(), 3);
+    assert_eq!(agents.len(), 4);
+    assert_eq!(agents[0]["id"], "fastagent");
     for agent in agents {
         let versions = agent["versions"].as_array().unwrap();
-        assert!(versions.len() >= 2);
+        assert!(!versions.is_empty());
         let choice = json!({"agent":agent["id"],"version":versions[0]["version"],"url":"other"});
         assert!(rpc(&mut s, "agent.install", choice)["error"].is_string());
     }

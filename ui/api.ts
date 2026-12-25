@@ -258,10 +258,16 @@ export type Metrics = {
   samples: Sample[]
   saved: boolean
 }
-export type AgentId = 'codex' | 'dsh' | 'opencode'
+export type AgentId = 'fastagent' | 'codex' | 'dsh' | 'opencode'
 export type AgentTurn = { user: string; assistant: string }
 export type AgentVersion = { version: string; installed: boolean }
-export type AgentInfo = { id: AgentId; name: string; current: string | null; versions: AgentVersion[] }
+export type AgentInfo = {
+  enabled?: boolean
+  id: AgentId
+  name: string
+  current: string | null
+  versions: AgentVersion[]
+}
 export type TaskUsage = {
   calls: number
   failed: number
@@ -288,10 +294,18 @@ export type AgentReport = {
   error: string | null
   tokens: number
 }
-export type HarnessWeb = { id: string; version: string; model: string; path: string | null }
+export type AgentWeb = {
+  agent?: 'fastagent' | 'dsh'
+  busy?: boolean
+  id: string
+  version: string
+  model: string
+  path: string | null
+}
 export type AgentState = {
+  browser_installed?: boolean
   workspaces?: string[] | null
-  web?: HarnessWeb | null
+  web?: AgentWeb | null
   surface_port?: number
   enabled: boolean
   agents: AgentInfo[]
@@ -331,7 +345,7 @@ type Routes = {
   'bench.run': [{ id: string }, { id: string }]
   'agent.state': [null, AgentState]
   'agent.workspace.create': [{ name: string }, AgentState]
-  'agent.web.open': [{ version: string; model: string }, HarnessWeb]
+  'agent.web.open': [{ agent?: 'fastagent' | 'dsh'; version: string; model: string }, AgentWeb]
   'agent.web.close': [{ id: string }, AgentState]
   'agent.install': [AgentChoice, { id: string }]
   'agent.select': [AgentChoice, AgentState]

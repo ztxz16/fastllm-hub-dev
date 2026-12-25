@@ -10,6 +10,7 @@ export const ratio = (amount: number, us: number): OptionalRate =>
 export const sources: Record<string, string> = {
   chat: '对话',
   api: '外部 API',
+  fastagent: 'FastAgent',
   codex: 'Codex',
   dsh: 'DeepSeek Harness',
   opencode: 'OpenCode',

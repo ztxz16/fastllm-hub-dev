@@ -2,6 +2,7 @@
 //! The legacy planner and tool exercises remain isolated and never receive launch data.
 pub mod acceptance;
 mod agents;
+pub use agents::browser_setup;
 mod bridge;
 mod engine;
 pub mod gateway;
@@ -526,6 +527,9 @@ impl Studio {
         self.engine.as_ref()?.child.as_ref().map(|ch| ch.0.id())
     }
     fn stop_idle(&mut self) -> Result<()> {
+        if self.agents.studio_busy() {
+            return Err("FastAgent 正在执行任务".into());
+        }
         self.gateway.slot.close(false)?;
         self.planner.invalidate();
         self.agents.close_web();

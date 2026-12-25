@@ -18,6 +18,9 @@ test('Harness loads only the matching mount from this node or the desktop loopba
   const path = '/_dsh/' + id + '/'
   const web = { id, path }
   assert.equal(harnessSource({ web }), path)
+  const fast = { ...web, agent: 'fastagent', path: '/_fastagent/' + id + '/' }
+  assert.equal(harnessSource({ web: fast }), fast.path)
+  assert.equal(harnessSource({ web: { ...fast, path } }), '')
   assert.equal(harnessSource({ web, surface_port: 17861 }), 'http://127.0.0.1:17861' + path)
   for (const surface_port of [0, -1, 65536, 1.5, '8080'])
     assert.equal(harnessSource({ web, surface_port }), '')

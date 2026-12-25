@@ -24,7 +24,7 @@ fastllm-hub run muse --context 16K --concurrency 2
 | 项目 | 验收结果 |
 |---|---|
 | [Launch v1](LAUNCH_V1.md) | Linux x86-64、glibc、单张 SM120a，FP8 Block、BF16 KV、严格内存模式。最大上下文 131072，并发上限 64，预填充分块上限 8192，加载线程上限 64，实际配置需满足资源预算 |
-| 推测与缓存 | 支持前缀缓存和 DFlash2，受管草稿最多 7 个 token。无手动阈值、常驻 KV 或专家混推 |
+| 推测与缓存 | 支持前缀缓存和 DFlash2。受管启动选用 DFlash2 时，草稿长度自动档按历史接受率和耗时在 0、3、7 个候选之间切换，计划中的 7 表示上限。显式指定 1 至 7 使用固定长度。无手动阈值、常驻 KV 或专家混推 |
 | [Engine API v1](ENGINE_V1.md) | 支持健康检查、模型列表、能力查询、Chat Completions JSON 和 SSE。网关按声明开放 Chat。未开放传统 Completions、Responses 或 Messages |
 | Agent | OpenCode 可通过 Chat Completions 对话。Codex 和 DeepSeek Harness 分别需要 Responses 和 Messages 接口，暂不可用 |
 | Metrics v1 | 请求、用量、KV、前缀、推测、批量解码回放、预填充回放行数及耗时。图计数仅覆盖整步 CUDA Graph |

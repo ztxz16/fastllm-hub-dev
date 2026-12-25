@@ -110,7 +110,7 @@ cargo build --locked --release --workspace --features web
 | src/release.rs、src/cli.rs | 本地打包、差分恢复、签名和临时目录发布 |
 | src/studio/、ui/Studio.tsx | 模型下载与校验、进程管理、对话和运行界面 |
 | src/studio/agents.rs、src/studio/harness.rs、src/studio/surface.rs、src/studio/codex.rs、src/studio/bridge.rs、ui/Agents.tsx、ui/agentThreads.ts、ui/AgentReview.tsx | 版本管理、Agent 任务执行与历史结果 |
-| src/studio/planner.rs、ui/Launch.tsx、spec/launch_v1.h | 自动规划、参数预设和启动前复核 |
+| src/studio/planner.rs、ui/Launch.tsx、spec/LAUNCH_V1.md | 自动规划、参数预设和启动前复核 |
 | src/studio/gateway.rs、ui/ApiService.tsx | 本机推理入口、协议转发与密钥管理 |
 | src/studio/metrics.rs、src/studio/hardware.rs、ui/Dashboard.tsx | 请求统计、资源采集与性能测试 |
 | src/control.rs、src/server.rs | 版本化接口、任务状态机和回环 HTTP |

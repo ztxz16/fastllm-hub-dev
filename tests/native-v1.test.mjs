@@ -3,8 +3,14 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { capabilities, snapshot } from './v1-schema.mjs'
+
+// The C++ fixture consumes the same headers as the engines. Normal Hub
+// builds and schema-only tests have no Runtime or CUDA dependency.
+const sdk = process.env.FASTLLM_RUNTIME_DIR || '../fastllm-runtime'
+const include = join(sdk, 'include')
+const hasProducer = existsSync(join(include, 'fastllm_runtime/hub/fastllm_hub_v1.h'))
 
 const id = { schema: 1, engine: 'example', model: 'test', instance: 'a' }
 
@@ -63,7 +69,12 @@ test('v1 distinguishes null and zero, and requires complete counter groups', () 
 test(
   'the C++ producer implements both schemas and the request lifecycle',
   {
-    skip: process.platform === 'win32' || !process.env.CXX,
+    skip:
+      process.platform === 'win32' ||
+      !process.env.CXX ||
+      (!hasProducer &&
+        !process.env.FASTLLM_RUNTIME_DIR &&
+        'Set FASTLLM_RUNTIME_DIR for the C++ fixture'),
   },
   () => {
     const dir = mkdtempSync(join(tmpdir(), 'fh-v1-'))
@@ -71,6 +82,8 @@ test(
       const bin = join(dir, 'fixture')
       execFileSync(process.env.CXX, [
         '-std=c++17',
+        '-I',
+        include,
         '-pthread',
         '-Wall',
         '-Wextra',
@@ -84,6 +97,7 @@ test(
         .split('\n')
         .map((v) => JSON.parse(v))
       assert.ok(capabilities(caps))
+      assert.equal(caps.image_input, true)
       assert.equal(caps.model, '测试\n"model\\')
       for (const v of [initial, busy, done]) {
         assert.ok(snapshot(v), JSON.stringify(snapshot.errors))

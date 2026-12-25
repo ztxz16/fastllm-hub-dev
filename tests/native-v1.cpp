@@ -1,12 +1,12 @@
 // Standalone producer fixture for native-v1.test.mjs
-#include "../spec/fastllm_hub_v1.h"
+#include <fastllm_runtime/hub/fastllm_hub_v1.h>
 #include <cassert>
 #include <cstdio>
 #include <string>
 #include <thread>
 
 int main() {
-    fhv1::Profile profile{"example", "测试\n\"model\\", 4096, 1, true, false, true, false, "mtp"};
+    fhv1::Profile profile{"example", "测试\n\"model\\", 4096, 1, true, false, true, false, "mtp", true};
     fhv1::Meter meter;
     fhv1::Json out;
     auto dump = [](fhv1::View v) { assert(!v.empty()); std::printf("%.*s\n", int(v.size()), v.data()); };

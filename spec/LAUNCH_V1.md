@@ -44,7 +44,7 @@ K 为 1024 tokens。自动项按模型支持和资源余量调整。API 优先�
 | nemo_nano | fastnano | 原生 KV、MTP，PP 不启用 MTP，threads 传给加载线程 |
 | deepseek_v41 | fastdsv41 | DSpark、Engram 映射或主存、分组专家缓存，当前构建要求 SM120 |
 
-每个引擎独立维护 launch_policy.h，内置 [launch_v1.h](launch_v1.h) 和 [launch_cli.h](launch_cli.h) 的副本。两个头文件需与 [CLI 规范](CLI_V1.md) 保持一致。标准输出为 JSON，诊断写到标准错误。检查模型时读取配置、分片索引和有大小上限的 safetensors 头部，无需加载权重或进行 CUDA 预热。
+引擎维护各自的 `launch_policy.h`，并引用 Runtime 的 [Launch v1 和 CLI 头文件](https://github.com/ztxz16/fastllm-runtime/tree/main/include/fastllm_runtime/hub)。公共代码解析[统一参数](CLI_V1.md)、搜索候选方案并输出计划。策略继承 `fhlaunch::LaunchDefaults`，负责检查权重、能力与预算，输出原生参数，可覆盖帮助和草稿上限。标准输出为 JSON，诊断写到标准错误。检查模型时读取配置、分片索引和有大小上限的 safetensors 头部，无需加载权重或进行 CUDA 预热。
 
 ```sh
 fastq4 --describe-json

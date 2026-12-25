@@ -79,10 +79,10 @@ fastllm-hub stage catalog.json preview /trusted/preview.pub catalog.sig 1 fastq4
 
 ## 6. 安装与切换
 
-节点管理员从独立可信渠道核对公钥后，在服务使用的相同数据目录配置源。GitHub 和 ModelScope 仓库名使用实际的 owner/repo。预览和稳定频道各自维护序号。没有配置时不自动联网。
+节点管理员从独立可信渠道核对公钥后，在服务使用的相同数据目录配置源。省略仓库名时，Hub 使用 [GitHub Releases](https://github.com/ztxz16/fastllm-hub/releases) 和 [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub)。预览和稳定频道各自维护序号。没有配置时不自动联网。
 
 ```sh
-fastllm-hub update init stable public.key "$GITHUB_REPO" "$MODELSCOPE_REPO"
+fastllm-hub update init stable public.key
 fastllm-hub update check
 fastllm-hub update install "$PACKAGE_ID"
 fastllm-hub update status
@@ -91,7 +91,9 @@ fastllm-hub update unpin fastq4
 fastllm-hub update rollback fastq4
 ```
 
-- 稳定源读取 GitHub Releases 的 `latest/download`。预览源读取 `download/hub-preview`。可选的 ModelScope 镜像读取 `master/<频道>/`。各处均放置完全相同的 catalog.json、catalog.sig 和以 SHA-256 命名的文件。先上传对象，最后切换清单。发布端应使用独立的公开二进制仓库或预置离线包，客户端不会转发私有仓库凭据。
+- 稳定版使用 GitHub 最新正式发行，预览版使用 `hub-preview` 标签。主源不可用或校验失败时，Hub 尝试 ModelScope 的 `master/<频道>/`。清单与签名必须来自同一源。组件对象按签名清单中的长度和 SHA-256 校验。更新中心和 `update check` 显示实际提供清单的源。
+- 私有测试期间，在节点数据目录的 `releases-v1/` 下按需放置 `github.token` 或 `modelscope.token`，每个文件只写对应的只读访问令牌，权限限服务账号。GitHub 只需发行仓库的 Contents 读取权限。两个文件分别只用于上面的官方仓库。使用支持跨主机重定向凭据隔离的最新系统 curl。浏览器登录不会给节点授权。未配置令牌的源使用匿名访问。
+- 自建发布源可用 `fastllm-hub update init stable public.key OWNER/REPO [MIRROR_OWNER/REPO]`，只给一个仓库时不启用镜像。预览频道将 `stable` 改为 `preview`。
 - 离线源使用 `fastllm-hub update offline preview public.key DIRECTORY`。源配置命令只在节点本地运行。检查、安装、版本锁和回滚也可使用工作台的运行管理。检查返回适配本机的包 ID。安装按 ID，锁定和回滚按组件名。
 - 在工作台检查更新后，选择当前版本的「校验并修复」，或再次运行 `fastllm-hub update install <包 ID>`。文件完好时跳过安装，修复损坏副本时保留原有的回滚目标。
 - 更新前停止模型并暂停下载。引擎在隔离目录校验并探测后才切换，首次启动失败且有上一版时回滚。用户回滚不降低频道序号。应用程序安装不会覆盖正在运行的文件。用 `update path fastllm-hub` 查看路径，或用 `update exec fastllm-hub serve 17861` 启动选定版本。桌面端、独立网关和 FastAgent CLI 同理。Studio 的版本管理独立，见[节点配置](HEADLESS.md#fastagent)。
@@ -104,6 +106,18 @@ fastllm-hub update rollback fastq4
 配方包含 channel、ttlDays、publicKey、reviewedNotices 和 entries。每项指定 repo（本地源码仓库）、source（提交）、id、version、kind、target、files（可执行文件或库的路径列表），以及可选的 requires 与 base（上一版本原文目录）。路径相对运行目录。Linux 引擎还须提供 compileCommands，指向构建时生成的 compile_commands.json。正式构建须指定外部 FASTLLM_SIGNING_SEED_FILE，校验各仓库干净且 HEAD 与配方一致，核对第三方声明和公钥。首次使用 initialRelease=true。后续提供 previous 指向上一份签名发布目录，minimumSequence 设置允许的最低序号。组件变更要升版，未变的组件可省略。
 
 仅限预演时添加 `--rehearse`，只允许 preview 新目录。临时密钥随进程结束清理，输出含 REHEARSAL.txt。存在此标记或 INCOMPLETE 时禁止发布。
+
+### 同步发行频道
+
+在源码仓库中运行下列命令。准备好 Git、Git LFS、提交身份和经独立渠道核对的公钥。用同一份正式签名目录作为两边的输入。
+
+1. 运行 `node tools/mirror.mjs SIGNED_DIR TRUSTED_PUBLIC_KEY`，在临时 Git 仓库检查签名、有效期、文件清单、对象摘要和 LFS 指针。默认不上传。
+2. 在 [发行仓库](https://github.com/ztxz16/fastllm-hub) 建立 Release 草稿，上传签名目录中的全部文件，保留原始名称和内容。稳定版使用唯一版本标签并设为最新正式版。预览版使用 `hub-preview` 并标记为预发行。核对附件后发布。
+3. 运行 `node tools/mirror.mjs SIGNED_DIR TRUSTED_PUBLIC_KEY --push`。Git 使用发布机单独配置的魔搭写入凭据。工具将当前频道的清单、签名、声明和对象作为一次提交推到镜像的 `master`。另一个频道保持原样。拒绝序号回退和同序号不同清单。网络失败后可用原目录重试。
+
+GitHub 和 ModelScope 的仓库权限各自管理。发布机的写入权限与节点的下载权限分开配置。签名种子留在构建环境。
+
+### 构建和检查
 
 Linux 引擎发布时使用 `-DFASTLLM_PORTABLE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`，避免将构建机的本机 CPU 选项用于所有通用源文件。保留专用指令集的独立编译单元。FastNano 的常规 Linux 目标已不使用 native 调优。Windows 单独核对所选目标的最低指令集。构建 Rust 产物时可用 `--remap-path-prefix` 映射用户目录与 Cargo 缓存路径。将以下命令中的目录替换为实际克隆位置。
 
@@ -118,4 +132,4 @@ node tools/inventory.mjs .local/review ../fastllm-runtime ../fastq4 ../fastnano 
 1. 版本、来源提交、依赖清单和使用许可齐备。核对模型卡条款和二进制分发权。不要把权重、用户日志、缓存、开发目录、凭据或签名种子放入附件。
 2. 为每个目标单独记录可用引擎、驱动、CUDA、CPU 指令集和外部库。SM 匹配只负责选择候选，优化覆盖与实际可用性需分别验收。
 3. 在空目录检查签名、全量安装、旧版更新、增量失败回退、回滚和锁定。用独立网关检查接口，模型验收覆盖启动、首条回复和停止。
-4. 检查两个源的文件摘要一致，以及未登录客户端下载是否可用。公钥通过独立受信渠道分发。留存上一份签名目录，在到期前签发新序号。
+4. 检查两个源的文件摘要一致。私有频道验证授权下载及匿名拒绝，公开后再验证匿名下载。公钥通过独立受信渠道分发。留存上一份签名目录，在到期前签发新序号。

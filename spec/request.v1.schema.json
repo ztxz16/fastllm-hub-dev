@@ -5,6 +5,25 @@
     {
       "type": "object",
       "additionalProperties": false,
+      "required": ["version", "request_id", "method", "params"],
+      "properties": {
+        "version": {"const": 1},
+        "request_id": {"$ref": "#/definitions/id"},
+        "method": {"const": "bench.run"},
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": {"$ref": "#/definitions/id"},
+            "instance": {"$ref": "#/definitions/id"}
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
       "required": [
         "version",
         "request_id",
@@ -381,7 +400,6 @@
             "agent.read",
             "agent.cancel",
             "agent.web.close",
-            "bench.run",
             "model.verify"
           ]
         },

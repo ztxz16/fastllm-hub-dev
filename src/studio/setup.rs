@@ -602,12 +602,15 @@ impl Studio {
                 } else {
                     0
                 };
-                self.start_engine(Start {
-                    id: req.id.clone(),
-                    plan_id: Some(key.clone()),
-                    candidate: Some(candidate),
-                    context: None,
-                })?;
+                self.start_engine(
+                    Start {
+                        id: req.id.clone(),
+                        plan_id: Some(key.clone()),
+                        candidate: Some(candidate),
+                        context: None,
+                    },
+                    Some(s.token.clone()),
+                )?;
                 return Ok(true);
             }
             Stage::Failed(_) => {}

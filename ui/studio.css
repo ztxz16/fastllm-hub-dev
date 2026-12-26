@@ -897,6 +897,12 @@
 .fh-modal:has(.fh-import) {width:min(560px,100%)}
 .fh-modal:has(.fh-community) {width:min(910px,100%);min-width:0}
 .fh-modal .fh-community {min-width:0}
+.fh-feed-version{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
+.fh-feed-version span{margin-right:auto}
+.fh-feed-version small:not(:empty){width:100%;overflow-wrap:anywhere}
+.fh-feed-version small:empty{display:none}
+.fh-import .fh-replay-option{display:flex;align-items:center;gap:8px;line-height:1.6}
+.fh-import .fh-replay-option input{width:auto;accent-color:var(--accent)}
 @media(max-width:680px){
   .fh-backdrop:has(.fh-community){padding:6px;grid-template-columns:minmax(0,1fr)}
   .fh-modal:has(.fh-community){padding:14px;max-height:97dvh}

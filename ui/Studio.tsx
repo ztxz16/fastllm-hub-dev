@@ -65,6 +65,8 @@ import {
   type FileCommand,
 } from './Downloads'
 import type { SharedLaunch } from './share'
+import type { Entry } from '../vendor/fastllm-bench/core/catalog.js'
+import { useReplay } from './useReplay'
 import './studio.css'
 import './guide.css'
 const Storage = lazy(() => import('./Storage'))
@@ -364,7 +366,9 @@ export function Studio({ blocked }: { blocked: boolean }) {
     | null
   >(null)
   const [shareText, setShareText] = useState('')
-  const [communityCode, setCommunityCode] = useState('')
+  const [reference, setReference] = useState<Entry>()
+  const [autoMeasure, setAutoMeasure] = useState(true)
+  const replay = useReplay(info, online)
   const reproducing = panel === 'reproduce'
   const [shared, setShared] = useState<SharedLaunch>()
   const [target, setTarget] = useState<LocalModel>()
@@ -450,7 +454,11 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const ready = engine?.status === 'ready',
     loading = engine?.status === 'loading' || engine?.status === 'stopping'
   const canChat =
-    online && ready && active?.id === model?.id && (engine?.protocols?.includes('chat/completions') ?? true)
+    online &&
+    ready &&
+    !replay.pending &&
+    active?.id === model?.id &&
+    (engine?.protocols?.includes('chat/completions') ?? true)
   const chat = conversations.find((c) => c.id === current)
   const turns = chat?.turns ?? []
   const filtered = (filter === 'download' ? inventory : ranked).filter(
@@ -587,7 +595,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
     lock(true)
     alert('')
     checkDownload(undefined)
-    if (options?.shared) setPanel(null)
+    if (options?.shared) {
+      if (reproducing && reference) setShareText(reference.s.code)
+      setPanel(null)
+    }
     ++seq.current
     try {
       const state =
@@ -598,8 +609,14 @@ export function Studio({ blocked }: { blocked: boolean }) {
       setInfo(state)
       if (m) {
         choose(m.id)
-        go('chat')
-      }
+        if (reproducing && options?.shared && reference && autoMeasure && state.setup?.token) {
+          replay.schedule(reference, state.setup.token)
+          go('dashboard')
+        } else {
+          replay.cancel()
+          go('chat')
+        }
+      } else replay.cancel()
     } catch (e) {
       alert(String(e).replace(/^Error: /, ''))
       refreshAdvice()
@@ -1063,6 +1080,26 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </div>
         </div>
         {loading && engine && <StartupProgress engine={engine} name={active?.name ?? engine.id ?? ''} />}
+        {replay.task && (replay.task.phase !== 'done' || page !== 'dashboard') && (
+          <div className={'guide-stage ' + replay.task.phase} role="status">
+            <span>
+              {replay.task.error ||
+                (replay.task.phase === 'waiting'
+                  ? '模型就绪后自动测速 · 4 轮'
+                  : replay.running
+                    ? '复现测速 · 第 ' + replay.task.round + ' / 4 轮'
+                    : '复现测速完成')}
+            </span>
+            {page !== 'dashboard' && (
+              <button className="fh-text" onClick={() => go('dashboard')}>
+                查看仪表盘
+              </button>
+            )}
+            <button className="fh-text" onClick={replay.cancel}>
+              {replay.pending ? '取消测速' : '关闭'}
+            </button>
+          </div>
+        )}
         {setup && (
           <div className={'guide-stage ' + setup.stage} role="status">
             {preparing ? <LoaderCircle size={16} className="fh-spin" /> : <CircleAlert size={16} />}
@@ -1299,7 +1336,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
                 </Suspense>
               ) : page === 'dashboard' ? (
                 <Suspense fallback={<p>正在加载仪表盘…</p>}>
-                  <Dashboard info={info} go={go} />
+                  <Dashboard info={info} go={go} replay={replay.task} dismiss={replay.cancel} />
                 </Suspense>
               ) : page === 'library' ? (
                 <>
@@ -1777,8 +1814,9 @@ export function Studio({ blocked }: { blocked: boolean }) {
             <Community
               info={info}
               advice={advice}
-              useCode={(code) => {
-                setCommunityCode(code)
+              useCode={(entry) => {
+                setReference(entry)
+                setAutoMeasure(true)
                 setPanel('reproduce')
               }}
             />
@@ -1792,7 +1830,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
         >
           <Suspense fallback={<p>正在读取模型库…</p>}>
             <ShareImport
-              text={reproducing ? communityCode : shareText}
+              text={reproducing ? (reference?.s.code ?? '') : shareText}
+              measure={reproducing ? { enabled: autoMeasure, toggle: setAutoMeasure } : undefined}
               change={reproducing ? undefined : setShareText}
               back={reproducing ? () => setPanel('community') : undefined}
               advice={advice}

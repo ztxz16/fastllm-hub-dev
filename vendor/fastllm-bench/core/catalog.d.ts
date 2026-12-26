@@ -9,7 +9,7 @@ export type Run = {
     code: string;
     date: string;
     gpus: GPU[];
-    origin: 'capture' | 'acceptance' | 'local';
+    origin: 'capture' | 'acceptance' | 'community' | 'local';
     engineBuild: string | null;
     runtime: string | null;
     hub: string | null;
@@ -76,7 +76,7 @@ export declare function aggregate(data: Catalog): {
     group: string;
     gpus: GPU[];
     date: string;
-    origin: "local" | "capture" | "acceptance";
+    origin: "local" | "capture" | "acceptance" | "community";
     gpu: string;
     decode: number;
     low: number;
@@ -146,7 +146,7 @@ export declare function search(entries: Entry[], q?: Query, node?: GPU[]): {
     group: string;
     gpus: GPU[];
     date: string;
-    origin: "local" | "capture" | "acceptance";
+    origin: "local" | "capture" | "acceptance" | "community";
     gpu: string;
     decode: number;
     low: number;

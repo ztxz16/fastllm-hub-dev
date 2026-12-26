@@ -23,6 +23,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct Launch {
+    pub setup_token: Option<String>,
     pub draft: Option<PathBuf>,
     pub kind: String,
     pub id: String,

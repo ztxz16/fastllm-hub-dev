@@ -257,6 +257,7 @@ export type StudioState = {
     command?: string | null
     image_input?: boolean
     instance?: string
+    setup_token?: string | null
     gpus?: string | null
     pid?: number | null
     device?: string
@@ -466,7 +467,7 @@ type Routes = {
   'api.configure': [{ enabled: boolean }, ServiceState]
   'api.rotate': [null, ServiceState]
   'api.key': [null, { key: string }]
-  'bench.run': [{ id: string }, { id: string }]
+  'bench.run': [{ id: string; instance?: string }, { id: string }]
   'agent.state': [null, AgentState]
   'agent.workspace.create': [{ name: string }, AgentState]
   'agent.web.open': [{ agent?: 'fastagent' | 'dsh'; version: string; model: string }, AgentWeb]

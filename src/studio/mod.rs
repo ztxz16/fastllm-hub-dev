@@ -125,6 +125,12 @@ struct Id {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BenchRequest {
+    id: String,
+    instance: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Start {
     id: String,
     context: Option<u32>,
@@ -273,6 +279,7 @@ impl Studio {
         let caps = native::Capabilities::attach(port)?;
         let native = native::Probe::initial(port, Some(&caps));
         let launch = Launch {
+            setup_token: None,
             kind: caps.engine.clone(),
             draft: None,
             id: caps.model.clone(),
@@ -451,7 +458,7 @@ impl Studio {
                 "context":e.launch.context,"plan":e.launch.plan.as_ref().map(|p|&p.plan),
                 "options":e.launch.plan.as_ref().map(|p|&p.options),
                 "concurrency":self.gateway.slot.capacity(),"prefix_cache":e.caps.as_ref().map(|c|c.prefix_cache),
-                "instance":e.instance.to_string(),"gpus":e.launch.plan.as_ref().map(|p|&p.devices),"pid":self.pid(),"attached":e.child.is_none(),"device":e.device,"loaded_ms":e.loaded_ms
+                "instance":e.instance.to_string(),"setup_token":e.launch.setup_token,"gpus":e.launch.plan.as_ref().map(|p|&p.devices),"pid":self.pid(),"attached":e.child.is_none(),"device":e.device,"loaded_ms":e.loaded_ms
             })
         } else if let Some(t) = &self.loading {
             let elapsed = t.started.elapsed();
@@ -511,7 +518,7 @@ impl Studio {
         self.engine = None;
         Ok(())
     }
-    fn start_engine(&mut self, s: Start) -> Result<()> {
+    fn start_engine(&mut self, s: Start, setup_token: Option<String>) -> Result<()> {
         let (model, program, path) = self.resolve(&s.id)?;
         fs::create_dir_all(&self.home).map_err(err)?;
         let mut weights = vec![];
@@ -559,6 +566,7 @@ impl Studio {
         };
         let kind = model.kind();
         let launch = Launch {
+            setup_token,
             kind: kind.to_owned(),
             draft: model.draft.clone(),
             id: s.id.clone(),
@@ -747,7 +755,7 @@ impl Studio {
             }
             "engine.plan.read" => return self.planner.read(&parse::<Id>(params)?.id),
             "engine.start" => {
-                self.start_engine(parse(params)?)?;
+                self.start_engine(parse(params)?, None)?;
                 self.setup = None;
             }
             "engine.stop" => {
@@ -763,7 +771,16 @@ impl Studio {
             "chat.send" | "bench.run" => {
                 let bench = method == "bench.run";
                 let p: Generate = if bench {
-                    let id = parse::<Id>(params)?.id;
+                    let BenchRequest { id, instance } = parse(params)?;
+                    if let Some(expected) = instance {
+                        if self
+                            .engine
+                            .as_ref()
+                            .is_none_or(|e| e.instance.to_string() != expected)
+                        {
+                            return Err("模型实例已变化，已停止测速".into());
+                        }
+                    }
                     Generate {
                         id,
                         messages: vec![engine::Message {

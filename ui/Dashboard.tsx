@@ -1,5 +1,8 @@
 import { BenchCard } from './BenchCard'
-import { measure, workload, report as makeReport, type BenchReport, type Round } from './bench'
+import { workload, type BenchReport } from './bench'
+import { runBench } from './runBench'
+import type { Replay } from './useReplay'
+import { Comparison } from './Comparison'
 import { useEffect, useState, useRef } from 'react'
 import {
   Activity,
@@ -302,8 +305,12 @@ function Hardware({ data }: { data?: Metrics }) {
 export function Dashboard({
   info,
   go,
+  replay,
+  dismiss,
 }: {
   info: StudioState
+  replay?: Replay
+  dismiss: () => void
   go: (page: 'chat' | 'library' | 'runtime') => void
 }) {
   const [minutes, setRange] = useState(1440)
@@ -312,59 +319,32 @@ export function Dashboard({
   const [notice, report] = useState('')
   const [card, show] = useState<BenchReport>()
   const [round, step] = useState(0)
-  const stop = useRef(false)
+  const stop = useRef<AbortController | undefined>(undefined)
+  const comparing = replay?.phase === 'waiting' || replay?.phase === 'running'
   useEffect(
     () => () => {
-      stop.current = true
+      stop.current?.abort()
     },
     [],
   )
   async function run(total: number) {
-    stop.current = false
+    if (comparing || testing) return
+    const controller = new AbortController()
+    stop.current = controller
     test(true)
     report('')
     show(undefined)
-    const rounds: Round[] = []
     try {
-      for (let n = 1; n <= total; n++) {
-        step(n)
-        if (stop.current) return
-        const state = await call('studio.state', null)
-        if (state.engine.instance !== info.engine.instance || state.engine.id !== info.engine.id)
-          throw Error('模型已切换，请重新测试。')
-        const job = await call('bench.run', { id: info.engine.id! })
-        let complete = false
-        for (let i = 0; i < 600; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 350))
-          if (stop.current) {
-            await call('chat.cancel', job)
-            return
-          }
-          const reply = await call('chat.read', job)
-          if (!reply.done) continue
-          if (reply.error) throw Error(reply.error)
-          if (reply.finish === 'cancelled') throw Error('测试已取消')
-          if (total > 1) rounds.push(measure(reply))
-          complete = true
-          break
-        }
-        if (!complete) {
-          await call('chat.cancel', job)
-          throw Error('测试超时')
-        }
-      }
-      if (total > 1) {
-        const state = await call('studio.state', null)
-        if (state.engine.instance !== info.engine.instance) throw Error('模型已切换，请重新测试。')
-        show(makeReport(state, await call('metrics.recent', null), rounds))
-      }
+      const card = await runBench(info, total, controller.signal, step)
+      if (controller.signal.aborted) return
+      if (card) show(card)
       filter('benchmark')
       setModel(info.engine.id!)
       setRange(1440)
       move(0)
       setRefresh((v) => v + 1)
     } catch (e) {
-      report(String(e))
+      if (!controller.signal.aborted) report(String(e))
     } finally {
       test(false)
       step(0)
@@ -531,7 +511,7 @@ export function Dashboard({
         </span>
         <button
           className="fh-btn"
-          disabled={!ready || testing || !!data?.phase}
+          disabled={!ready || comparing || testing || !!data?.phase}
           onClick={() => run(1)}
           title="固定提示词，温度 0，最多生成 128 tokens"
         >
@@ -542,7 +522,7 @@ export function Dashboard({
           <button
             className="fh-text"
             onClick={() => {
-              stop.current = true
+              stop.current?.abort()
             }}
           >
             第 {round} 轮 · 停止
@@ -550,7 +530,7 @@ export function Dashboard({
         ) : (
           <button
             className="fh-btn"
-            disabled={!ready || !!data?.phase || !info.engine.plan || !info.engine.instance}
+            disabled={!ready || comparing || !!data?.phase || !info.engine.plan || !info.engine.instance}
             onClick={() => run(workload.rounds)}
             title="固定输入连续测试 4 次，本地生成速度图和可复现报告"
           >
@@ -558,6 +538,7 @@ export function Dashboard({
           </button>
         )}
       </div>
+      {replay?.card && <Comparison task={replay} close={dismiss} />}
       {card && <BenchCard value={card} close={() => show(undefined)} />}
       {notice && <div className="fh-error">{notice}</div>}
       {source === 'benchmark' && (

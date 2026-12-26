@@ -261,7 +261,7 @@ fn listen(
                 None => plain("Invalid request", 400),
             }
         };
-        let policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+        let policy = "default-src 'self'; connect-src 'self' https://fastllm.com.cn/bench/api/v1/; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
         for (k, v) in [
             ("Cache-Control", "no-store"),
             ("X-Content-Type-Options", "nosniff"),

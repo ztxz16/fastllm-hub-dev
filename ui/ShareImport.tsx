@@ -59,6 +59,7 @@ export function ShareImport({
   text,
   change,
   back,
+  measure,
   info,
   busy,
   download,
@@ -78,6 +79,7 @@ export function ShareImport({
   text: string
   change?: (value: string) => void
   back?: () => void
+  measure?: { enabled: boolean; toggle: (v: boolean) => void }
   info: StudioState
   busy: boolean
   download: (m: LocalModel, includeDraft?: boolean) => void
@@ -174,6 +176,16 @@ export function ShareImport({
                   </div>
                 ))}
               </section>
+              {ready && measure && (
+                <label className="fh-replay-option">
+                  <input
+                    type="checkbox"
+                    checked={measure.enabled}
+                    onChange={(e) => measure.toggle(e.target.checked)}
+                  />
+                  启动后自动测速并对比，共 4 轮，每轮最多 128 token。请保持页面打开，结果不会自动上传。
+                </label>
+              )}
               {ready ? (
                 <InstallPlan
                   key={s.code + String(needsDraft) + m.status}

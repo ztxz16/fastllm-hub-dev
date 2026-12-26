@@ -213,6 +213,10 @@ pub(super) fn command(id: &str, options: &Value, p: &Value) -> Result<String> {
         if p[k].is_null() || p[k] == "native" || p[k] == "single" {
             continue;
         }
+        // For Muse a positive explicit width switches auto:N to a fixed window.
+        if id == "fastmuse" && k == "draft_tokens" && options[k].as_u64().unwrap_or(0) == 0 {
+            continue;
+        }
         flags[k] = p[k].clone();
     }
     flags["prefix_cache"] = json!(if p["prefix_cache"] == true {
@@ -233,6 +237,15 @@ pub(super) fn command(id: &str, options: &Value, p: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn muse_command_preserves_dynamic_window() {
+        let plan = json!({"speculative":"dflash2", "draft_tokens":7});
+        for (width, fixed) in [(0, false), (7, true)] {
+            let cmd = command("fastmuse", &json!({"draft_tokens":width}), &plan).unwrap();
+            assert!(cmd.contains("--speculative dflash2"));
+            assert_eq!(cmd.contains("--draft-tokens 7"), fixed);
+        }
+    }
     #[test]
     fn cli_units_round_trip() {
         let mut opts = json!({});

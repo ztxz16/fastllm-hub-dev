@@ -542,6 +542,7 @@
 .db-share canvas {width:min(100%,850px);justify-self:center;border-radius:12px}
 .db-sharebar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .db-sharebar b {margin-right:auto}
+.db-sharebar input {flex:1;min-width:110px;padding:9px;border:1px solid var(--border);border-radius:8px;color:var(--accent);font-family:monospace}
 .db-share pre {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
 .db-share small {line-height:1.55}
 .db-share summary {cursor:pointer;font-size:13px}

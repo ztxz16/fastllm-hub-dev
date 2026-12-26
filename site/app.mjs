@@ -1,6 +1,8 @@
-import { draw } from '../ui/benchCanvas'
+import { draw, qrNotice } from '../ui/benchCanvas'
 import { report, measure, hardware, describe, fmt, markdown } from '../ui/bench'
+import { models, parseShare, shareSummary } from '../ui/share'
 const $ = (s) => document.querySelector(s)
+$('#qr-notice').textContent = qrNotice
 let en = false,
   active
 const all = []
@@ -116,6 +118,29 @@ function parse(input) {
   const v = report(info, { hardware: { total: ram, gpus } }, rows)
   // Imported files can contain arbitrary commands. Never present them as instructions.
   v.command = null
+  if (!cli && x.share_code != null) {
+    const s = parseShare(x.share_code)
+    if (
+      !s ||
+      s.options.engine !== v.engine ||
+      s.revision !== v.revision ||
+      s.options.context !== c.context ||
+      s.options.concurrency !== c.slots ||
+      s.mode !== c.mode ||
+      s.options.speculative !== c.speculative ||
+      s.draft !== c.draft ||
+      s.options.chunk !== c.chunk ||
+      s.options.prefix_cache !== (c.prefix ? 'on' : 'off') ||
+      (s.options.parallel ?? 'single') !== c.parallel ||
+      (s.options.gpu_mib || null) !== c.gpu_budget_mib ||
+      ['precision', 'kv', 'memory'].some(
+        (k) => (s.options[k] ?? 'auto') !== (c[k] === 'native' ? 'auto' : c[k]),
+      ) ||
+      (v.quant !== models[s.id][1] && v.quant !== 'Safetensors')
+    )
+      throw Error()
+    v.share_code = s.code
+  }
   v.date = stamp
   v.weights = model.local || x.weights === 'local' ? 'local' : 'catalog'
   return v
@@ -164,7 +189,45 @@ function table() {
     ]),
   ]
 }
+function renderShare() {
+  const raw = active ? active.share_code : location.hash.slice(1)
+  const s = raw && parseShare(raw)
+  $('#shared').hidden = !raw
+  $('#copied').textContent = ''
+  $('#copy-code').hidden = $('#shared-code').hidden = !s
+  $('#shared-title').textContent = s
+    ? models[s.id].slice(0, 2).join(' · ')
+    : t('配置码无效或版本不受支持', 'Invalid or unsupported settings code')
+  $('#shared-settings').textContent = s ? shareSummary(s, en) : ''
+  $('#shared-help').textContent = s
+    ? (s.revision
+        ? 'Revision ' + s.revision
+        : t('参考配置，权重版本未知', 'Reference only, unknown revision')) +
+      ' · ' +
+      t(
+        '在 FastLLM Hub 的「模型库 → 导入配置」粘贴配置码，检查硬件与所需文件。',
+        'Paste this code in FastLLM Hub → Model library → Import settings to check hardware and files.',
+      )
+    : ''
+  $('#shared-code').value = s ? s.code : ''
+  $('#copy-code').textContent = t('复制配置码', 'Copy settings code')
+}
+$('#copy-code').onclick = async () => {
+  const field = $('#shared-code')
+  field.select()
+  try {
+    await navigator.clipboard.writeText(field.value)
+    $('#copied').textContent = t('已复制', 'Copied')
+  } catch {
+    $('#copied').textContent = t('已选中，请手动复制', 'Selected. Copy manually.')
+  }
+}
+window.addEventListener('hashchange', () => {
+  active = undefined
+  render()
+})
 function render() {
+  renderShare()
   document.documentElement.lang = en ? 'en' : 'zh-CN'
   $('#language').textContent = t('English', '中文')
   document.querySelectorAll('[data-i]').forEach((el) => (el.textContent = copy[el.dataset.i][+en]))

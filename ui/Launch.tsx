@@ -11,6 +11,7 @@ import {
   type LaunchPlan,
 } from './api'
 import './launch.css'
+import { planChanges, shareCode, type SharedLaunch } from './share'
 
 const profiles = { auto: '自动', chat: '对话', agent: 'Agent', api: 'API 吞吐', long: '长上下文' } as const
 const names: Record<string, string> = {
@@ -89,12 +90,14 @@ function Estimate({ plan: p, budget }: { plan: LaunchPlan; budget: number }) {
 }
 export function LaunchPanel({
   model,
+  shared,
   initial,
   active,
   disabled,
   onStart,
 }: {
   model: LocalModel
+  shared?: SharedLaunch
   initial?: LaunchOptions
   active?: LocalModel
   disabled: boolean
@@ -118,7 +121,17 @@ export function LaunchPanel({
   const [advanced, expand] = useState(false)
   const preview = waiting || error ? undefined : last
   const plan = preview?.plans[index]
+  const changes = shared && preview && plan && planChanges(shared, plan, preview.devices.length, options)
   const command = preview?.commands?.[index]
+  const code =
+    plan &&
+    shareCode(model, {
+      plan,
+      options: { draft_tokens: 0, ...options },
+      context: plan.context,
+      concurrency: plan.concurrency,
+      prefix_cache: plan.prefix_cache,
+    })
   const desc = last?.description
   const limits = desc?.limits
   const single = desc?.parallel.length === 0
@@ -467,6 +480,13 @@ export function LaunchPanel({
             preview &&
             plan && (
               <>
+                {changes && (
+                  <small role="status">
+                    {changes.length
+                      ? '与分享配置不同 · ' + changes.join('、')
+                      : '本机规划通过 · 与分享的启动参数一致'}
+                  </small>
+                )}
                 <small>
                   {preview.hardware.find((g) => g.id === preview.devices[0])?.name} · GPU{' '}
                   {preview.devices.join(' + ')} · {label(plan.parallel)}
@@ -534,27 +554,30 @@ export function LaunchPanel({
             ? '将停止 ' + active.name + '，保留聊天记录。'
             : '留空的参数由引擎规划，已指定的值保持固定。'}
         </small>
-        {command && (
-          <button className="fh-btn" title={command} onClick={() => copyCommand(command)}>
-            {clipboard?.command === command && clipboard.ok ? (
-              <>
-                <Check />
-                已复制
-              </>
-            ) : (
-              <>
-                <Copy />
-                复制命令
-              </>
-            )}
-          </button>
+        {[code, command].map(
+          (line) =>
+            line && (
+              <button key={line} className="fh-btn" title={line} onClick={() => copyCommand(line)}>
+                {clipboard?.command === line && clipboard.ok ? (
+                  <>
+                    <Check />
+                    已复制
+                  </>
+                ) : (
+                  <>
+                    <Copy />
+                    {line === code ? '复制配置码' : '复制命令'}
+                  </>
+                )}
+              </button>
+            ),
         )}
-        {command && clipboard?.command === command && !clipboard.ok && (
+        {clipboard && !clipboard.ok && [code, command].includes(clipboard.command) && (
           <textarea
             className="lp-command"
-            aria-label="启动命令，选中后手动复制"
+            aria-label="已选中，请手动复制"
             readOnly
-            value={command}
+            value={clipboard.command}
             autoFocus
             onFocus={(e) => e.target.select()}
             onClick={(e) => e.currentTarget.select()}

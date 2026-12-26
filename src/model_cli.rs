@@ -973,10 +973,10 @@ pub fn run(input: &[&str]) -> Result<()> {
             if model["local"] != true {
                 m["name"] = model["name"].clone()
             }
-            let mut engine = select(
-                e,
-                &["id", "context", "concurrency", "prefix_cache", "command"],
-            );
+            let mut engine = select(e, &["id", "context", "concurrency", "prefix_cache"]);
+            if !text(&e["command"]).contains(" --devices ") {
+                engine["command"] = e["command"].clone();
+            }
             engine["plan"] = select(
                 &e["plan"],
                 &[
@@ -988,9 +988,23 @@ pub fn run(input: &[&str]) -> Result<()> {
                     "memory",
                     "chunk",
                     "parallel",
+                    "threshold",
+                    "resident",
                 ],
             );
-            engine["options"] = select(&e["options"], &["gpu_mib"]);
+            engine["plan"]["estimate_mib"] = select(&e["plan"]["estimate_mib"], &["peak", "host"]);
+            engine["options"] = select(
+                &e["options"],
+                &[
+                    "gpu_mib",
+                    "host_mib",
+                    "profile",
+                    "offload",
+                    "threads",
+                    "engram",
+                    "draft_tokens",
+                ],
+            );
             println!(
                 "{}",
                 json!({"schema":"fastllm.capture.v1","os":s["os"],"version":s["version"],"timestamp":fastllm_hub::control::timestamp(),"model":m,"engine":engine,"gpus":selected,"ram":hw["hardware"]["total"],"rounds":rounds})

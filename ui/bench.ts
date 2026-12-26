@@ -1,4 +1,5 @@
 import type { Answer, StudioState, Metrics } from './api'
+import { models, parseShare, shareBase, shareCode } from './share.ts'
 
 function median(xs: (number | null)[]) {
   if (xs.length !== 3 || xs.some((n) => n == null || !Number.isFinite(n))) return null
@@ -47,13 +48,6 @@ export function summarizeBench(rounds: Round[]) {
     hit: warm.reduce((n, r) => n + r.cached, 0) / rounds[0].prompt / 3,
   }
 }
-const known: Record<string, string> = {
-  fastq4: 'Qwen4 35B A3B',
-  'fastq4-fp8': 'Qwen4 35B A3B',
-  fastnano: 'NemoChonk Nano 95B A7B',
-  fastmuse: 'Muse Glimmer 30B',
-  fastdsv41: 'DeepSeek V4.1 Flash',
-}
 const safe = (s?: string | null) =>
   typeof s === 'string' && /^[a-zA-Z0-9 ._+(),·-]{1,92}$/.test(s) ? s : null
 export function report(info: StudioState, metrics: Metrics | undefined, rounds: Round[]) {
@@ -70,8 +64,8 @@ export function report(info: StudioState, metrics: Metrics | undefined, rounds: 
   const command =
     typeof e.command === 'string' &&
     /^fastllm-hub serve [a-zA-Z0-9._-]+( --[a-z-]+ [a-zA-Z0-9,._-]+)*$/.test(e.command) &&
-    (!m.local || Object.hasOwn(known, m.id))
-      ? e.command
+    (!m.local || Object.hasOwn(models, m.id))
+      ? e.command.replace(/ --devices [0-9,]+/g, '')
       : null
   return {
     schema: 'fastllm.bench.v1',
@@ -83,8 +77,8 @@ export function report(info: StudioState, metrics: Metrics | undefined, rounds: 
     temperature: 0,
     streams: 1,
     model: m.local
-      ? Object.hasOwn(known, m.id)
-        ? known[m.id]
+      ? Object.hasOwn(models, m.id)
+        ? models[m.id as keyof typeof models][0]
         : 'Local model'
       : (safe(m.name) ?? safe(m.id) ?? 'Model'),
     engine: safe(m.engine),
@@ -109,6 +103,7 @@ export function report(info: StudioState, metrics: Metrics | undefined, rounds: 
       parallel: safe(p.parallel),
     },
     command,
+    share_code: shareCode(m, e),
     rounds,
     median: summarizeBench(rounds),
   }
@@ -128,6 +123,8 @@ export function hardware(r: BenchReport) {
 }
 export function describe(r: BenchReport, en: boolean) {
   const c = r.config
+  const shared = r.share_code && parseShare(r.share_code)
+  const adaptive = shared && shared.id === 'fastmuse' && shared.draft && !shared.options.draft_tokens
   return [
     r.engine,
     c.mode,
@@ -135,7 +132,11 @@ export function describe(r: BenchReport, en: boolean) {
     'KV ' + c.kv,
     'CTX ' + c.context,
     '×' + c.slots,
-    c.speculative === 'off' ? (en ? 'No draft' : '无推测') : c.speculative + ' ×' + c.draft,
+    c.speculative === 'off'
+      ? en
+        ? 'No draft'
+        : '无推测'
+      : c.speculative + (adaptive ? ' auto:' : ' ×') + c.draft,
     c.gpu_budget_mib ? 'GPU limit ' + fmt(c.gpu_budget_mib / 1024) + ' GiB' : null,
   ]
     .filter(Boolean)
@@ -187,6 +188,12 @@ export function markdown(r: BenchReport, en: boolean) {
           '~~~',
         ]
       : []),
-    r.site,
+    ...(r.share_code
+      ? [
+          '',
+          (en ? 'Import in FastLLM Hub' : '导入 FastLLM Hub') + '  ' + r.share_code,
+          shareBase + r.share_code,
+        ]
+      : [r.site]),
   ].join('\n')
 }

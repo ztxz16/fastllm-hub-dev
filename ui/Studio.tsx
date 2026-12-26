@@ -50,9 +50,11 @@ import {
 } from './api'
 import { agentRoute } from './agentThreads'
 import { modelLabel } from './metrics'
+import type { SharedLaunch } from './share'
 import './studio.css'
 
 const LaunchPanel = lazy(async () => ({ default: (await import('./Launch')).LaunchPanel }))
+const ShareImport = lazy(async () => ({ default: (await import('./ShareImport')).ShareImport }))
 const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
 const ModelFit = lazy(async () => ({ default: (await import('./ModelFit')).ModelFit }))
 const Agents = lazy(async () => ({ default: (await import('./Agents')).Agents }))
@@ -311,7 +313,9 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const [chosen, choose] = useState('')
   const [drawer, showDrawer] = useState(false)
   const [collapse, setCollapse] = useState(false)
-  const [panel, setPanel] = useState<'models' | 'options' | 'delete' | 'switch' | null>(null)
+  const [panel, setPanel] = useState<'models' | 'options' | 'delete' | 'switch' | 'import' | null>(null)
+  const [shareText, setShareText] = useState('')
+  const [shared, setShared] = useState<SharedLaunch>()
   const [target, setTarget] = useState<LocalModel>()
   const [deleteId, setDeleteId] = useState('')
   const [query, search] = useState('')
@@ -395,7 +399,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
     go('chat')
     setTimeout(() => input.current?.focus(), 50)
   }
-  function configureLaunch(m: LocalModel) {
+  function configureLaunch(m: LocalModel, preset?: SharedLaunch) {
+    setShared(preset)
     setTarget(m)
     setPanel('switch')
   }
@@ -1031,6 +1036,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
                         {info?.free_bytes != null && ' · 磁盘可用 ' + format(info.free_bytes)}
                       </p>
                     </div>
+                    <button className="fh-btn" disabled={!online || !info} onClick={() => setPanel('import')}>
+                      <FileDown />
+                      导入配置
+                    </button>
                     <label className="fh-search">
                       <Search />
                       <input
@@ -1361,13 +1370,34 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </button>
         </Modal>
       )}
+      {panel === 'import' && info && (
+        <Modal title="导入配置" close={() => setPanel(null)}>
+          <Suspense fallback={<p>正在读取模型库…</p>}>
+            <ShareImport
+              text={shareText}
+              change={setShareText}
+              info={info}
+              busy={pending || busy || loading || !online}
+              downloading={!!download}
+              preview={configureLaunch}
+              runtime={() => go('runtime')}
+              download={(model) => {
+                setPanel(null)
+                checkDownload({ model })
+              }}
+            />
+          </Suspense>
+        </Modal>
+      )}
       {panel === 'switch' && target && (
         <Modal title="启动配置" close={() => setPanel(null)}>
           <Suspense fallback={<p>正在加载启动配置…</p>}>
             <LaunchPanel
               key={target.id + ':' + (engine?.pid ?? 'idle')}
+              shared={shared}
               initial={
-                active?.id === target.id ? (engine?.options ?? { context: engine?.context }) : undefined
+                shared?.options ??
+                (active?.id === target.id ? (engine?.options ?? { context: engine?.context }) : undefined)
               }
               model={target}
               active={active}

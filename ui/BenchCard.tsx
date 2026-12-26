@@ -2,12 +2,23 @@ import { useEffect, useState, useRef } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Download, Copy, Languages } from 'lucide-react'
 import { markdown, type BenchReport } from './bench'
-import { draw } from './benchCanvas'
+import { draw, qrNotice } from './benchCanvas'
 
 export function BenchCard({ value, close }: { value: BenchReport; close: () => void }) {
   const [en, english] = useState(false),
     [msg, note] = useState('')
   const canvas = useRef<HTMLCanvasElement>(null)
+  const code = useRef<HTMLInputElement>(null)
+  async function copyCode() {
+    if (!code.current) return
+    code.current.select()
+    try {
+      await navigator.clipboard.writeText(code.current.value)
+      note('已复制配置码 · 在模型库选择「导入配置」')
+    } catch {
+      note('已选中配置码，请手动复制')
+    }
+  }
   useEffect(() => {
     draw(canvas.current!, value, en)
     note('')
@@ -74,6 +85,21 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
         </button>
       </div>
       <canvas ref={canvas} role="img" aria-label={markdown(value, en)} />
+      {value.share_code && (
+        <div className="db-sharebar">
+          <input
+            ref={code}
+            aria-label="配置码"
+            readOnly
+            value={value.share_code}
+            onClick={(e) => e.currentTarget.select()}
+          />
+          <button className="fh-btn" onClick={copyCode}>
+            <Copy />
+            复制配置码
+          </button>
+        </div>
+      )}
       <small>仅本地生成，包含硬件与运行参数，已排除路径、对话、密钥和设备编号。分享前请核对配置。</small>
       {value.command && (
         <details>
@@ -82,6 +108,10 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
         </details>
       )}
       <small role="status">{msg}</small>
+      <details>
+        <summary>二维码组件许可</summary>
+        <pre>{qrNotice}</pre>
+      </details>
     </section>
   )
 }

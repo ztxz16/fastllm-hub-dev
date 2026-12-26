@@ -893,6 +893,13 @@
   margin-left: auto;
   color: var(--accent);
 }
+.fh-modal:has(.fh-import) {width:min(560px,100%)}
+.fh-import {display:grid;gap:12px;line-height:1.65;font-size:13px;overflow-wrap:anywhere}
+.fh-import textarea {font:13px/1.5 monospace;word-break:break-all}
+.fh-import section {border-radius:10px;padding:12px 15px;background:#f3f7f6}
+.fh-import strong {color:var(--accent);font-size:14px}
+.fh-import small {font-size:12px;color:#596c68}
+.fh-import .fh-row {flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .fh-modal select,
 .fh-modal textarea {
   padding: 9px 11px;

@@ -151,6 +151,8 @@ pub fn alias(id: &str) -> &str {
 pub fn model_id(name: &str) -> String {
     let s = name.to_ascii_lowercase();
     match s.as_str() {
+        "qwen4-dflash2" => "fastq4-dflash2".into(),
+        "muse-dflash2" => "fastmuse-dflash2".into(),
         "qwen4" | "qwen4-35b" | "qwen4-35b-nvfp4" | "qwen4-35b-a3b-nvfp4" => "fastq4".into(),
         "qwen4-fp8" | "qwen4-35b-fp8" | "qwen4-35b-a3b-fp8" => "fastq4-fp8".into(),
         "nano" | "nemo-nano" => "fastnano".into(),

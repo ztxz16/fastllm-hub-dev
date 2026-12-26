@@ -23,6 +23,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct Launch {
+    pub draft: Option<PathBuf>,
     pub kind: String,
     pub id: String,
     pub program: PathBuf,
@@ -35,7 +36,7 @@ pub struct Engine {
     pub caps: Option<Capabilities>,
     pub native: Probe,
     pub child: Option<ChildGuard>,
-    pub _weights: Option<File>,
+    pub _weights: Vec<File>,
     pub port: u16,
     pub launch: Launch,
     pub instance: uuid::Uuid,
@@ -70,7 +71,7 @@ impl Launch {
     pub fn start(
         self,
         cancel: Arc<AtomicBool>,
-        weights: Option<File>,
+        weights: Vec<File>,
         progress: Arc<Mutex<super::startup::Progress>>,
     ) -> Result<Engine> {
         let started = Instant::now();
@@ -86,6 +87,7 @@ impl Launch {
             .map(|s| format!("CUDA · GPU {s}"))
             .unwrap_or_else(|| "CUDA".into());
         let mut cmd = super::models::engine_command(&self.program)?;
+        super::Model::set_draft(&mut cmd, &self.kind, self.draft.as_deref());
         super::hidden(&mut cmd);
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(err)?;
         let port = listener.local_addr().map_err(err)?.port();

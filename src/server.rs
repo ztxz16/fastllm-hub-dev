@@ -133,7 +133,8 @@ fn listen(
     let host = format!("127.0.0.1:{port}");
     let localhost = format!("localhost:{port}");
     if let Some(studio) = svc.as_mut() {
-        studio.listen(port)
+        studio.listen(port);
+        studio.enable_downloads();
     }
     if !launch.as_ref().is_some_and(|l| l.2) {
         println!("FastLLM Hub {MODE} http://{host}/ (loopback only)");
@@ -159,6 +160,9 @@ fn listen(
         #[cfg(target_os = "linux")]
         if STOPPING.load(Ordering::Relaxed) {
             return Ok(());
+        }
+        if let Some(studio) = svc.as_mut() {
+            studio.tick();
         }
         if let (Some((id, enabled)), Some(studio)) = (&starting, svc.as_mut()) {
             let state =

@@ -3,14 +3,15 @@ use crate::catalog::Result;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     env,
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        Mutex,
     },
     thread,
     time::Duration,
@@ -30,7 +31,13 @@ pub struct Model {
     pub intro: String,
     pub files: Vec<Part>,
     #[serde(skip)]
-    local: Option<PathBuf>,
+    pub(super) local: Option<PathBuf>,
+    #[serde(skip)]
+    pub(super) root: Option<PathBuf>,
+    #[serde(skip)]
+    pub(super) draft: Option<PathBuf>,
+    #[serde(skip)]
+    pub(super) imported: bool,
 }
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 pub struct Part {
@@ -38,7 +45,75 @@ pub struct Part {
     sha256: String,
     size: u64,
 }
+#[path = "reuse.rs"]
+mod reuse;
+pub(super) use reuse::Reuse;
+use reuse::{detach_partial, identity};
 impl Model {
+    pub(super) fn contained(&self, dir: &Path) -> bool {
+        dir.canonicalize().is_ok_and(|base| {
+            self.files.iter().all(|p| {
+                dir.join(&p.name)
+                    .canonicalize()
+                    .is_ok_and(|file| file.starts_with(&base))
+            })
+        })
+    }
+    pub(super) fn disk_bytes(
+        &self,
+        dir: &Path,
+        seen: &mut BTreeSet<(u64, u64)>,
+        reuse: &Reuse,
+    ) -> u64 {
+        [self.path(dir), self.staged(dir)]
+            .iter()
+            .filter(|d| d.is_dir())
+            .map(|base| {
+                self.files
+                    .iter()
+                    .map(|p| {
+                        let file = base.join(&p.name);
+                        let n = bytes(&file);
+                        if n == p.size
+                            && reuse.duplicate(p)
+                            && identity(&file).is_some_and(|(key, _)| !seen.insert(key))
+                        {
+                            return 0;
+                        }
+                        n
+                    })
+                    .sum::<u64>()
+            })
+            .sum()
+    }
+    pub(super) fn base<'a>(&'a self, dir: &'a Path) -> &'a Path {
+        self.root.as_deref().unwrap_or(dir)
+    }
+    pub(super) fn is_draft(&self) -> bool {
+        matches!(self.id.as_str(), "fastq4-dflash2" | "fastmuse-dflash2")
+    }
+    pub(super) fn draft_id(&self) -> Option<&'static str> {
+        match self.id.as_str() {
+            "fastq4" | "fastq4-fp8" => Some("fastq4-dflash2"),
+            "fastmuse" => Some("fastmuse-dflash2"),
+            _ => None,
+        }
+    }
+    pub(super) fn draft_key(kind: &str) -> Option<&'static str> {
+        match kind {
+            "fastq4" => Some("FASTLLM_HUB_FASTQ4_DFLASH_DIR"),
+            "fastmuse" => Some("FASTLLM_HUB_FASTMUSE_DFLASH_DIR"),
+            _ => None,
+        }
+    }
+    pub(super) fn set_draft(cmd: &mut Command, kind: &str, path: Option<&Path>) {
+        if let Some(key) = Self::draft_key(kind) {
+            cmd.env_remove(key);
+            if let Some(p) = path {
+                cmd.env(key, p);
+            }
+        }
+    }
     #[cfg(any(feature = "release-tools", test))]
     pub(super) fn same_snapshot(&self, other: &Self) -> bool {
         self.id == other.id
@@ -49,6 +124,7 @@ impl Model {
             && self.quant == other.quant
             && self.files == other.files
             && self.local == other.local
+            && self.root == other.root
     }
 
     pub fn kind(&self) -> &'static str {
@@ -64,10 +140,28 @@ impl Model {
         self.local.is_some()
     }
     pub fn from_directory(dir: &Path) -> Result<Self> {
-        let path = dir.canonicalize().map_err(err)?;
+        Self::recognize(dir, false)
+    }
+    pub(super) fn scan_directory(dir: &Path) -> Result<Self> {
+        Self::recognize(dir, true)
+    }
+    fn recognize(dir: &Path, scan: bool) -> Result<Self> {
+        let path = super::storage::canonical(dir)?;
+        let invalid = "模型规格与当前支持的变体不符";
         let (id, family, quant, index, required) = if path.join("params.json").is_file()
             && path.join("consolidated.safetensors.index.json").is_file()
         {
+            if scan {
+                let p = path.join("params.json");
+                if !(1..=64 * 1024 * 1024).contains(&bytes(&p)) {
+                    return Err(invalid.into());
+                }
+                let c: serde_json::Value =
+                    serde_json::from_reader(File::open(p).map_err(err)?).map_err(err)?;
+                if c["dim"] != 3072 || c["n_layers"] != 72 || c["vocab_size"] != 262144 {
+                    return Err(invalid.into());
+                }
+            }
             (
                 "fastnano",
                 "nemo_nano",
@@ -83,6 +177,28 @@ impl Model {
             let c: serde_json::Value =
                 serde_json::from_reader(File::open(config).map_err(err)?).map_err(err)?;
             let index = "model.safetensors.index.json";
+            if scan {
+                let (hidden, vocab, layers) = match c["model_type"].as_str() {
+                    Some("qwen4_moe")
+                        if matches!(
+                            c["quantization_config"]["quant_method"].as_str(),
+                            Some("modelopt" | "fp8")
+                        ) =>
+                    {
+                        (2048, 248320, 40)
+                    }
+                    Some("muse_glimmer") => (6656, 202048, 52),
+                    Some("deepseek_v41") => (5120, 129280, 40),
+                    _ => return Err(invalid.into()),
+                };
+                let text = c.get("text_config").unwrap_or(&c);
+                if text["hidden_size"] != hidden
+                    || text["vocab_size"] != vocab
+                    || text["num_hidden_layers"] != layers
+                {
+                    return Err(invalid.into());
+                }
+            }
             match c["model_type"].as_str() {
                 Some("qwen4_moe") => {
                     let packed = c["quantization_config"]["quant_method"] == "modelopt";
@@ -124,9 +240,12 @@ impl Model {
             repo: String::new(),
             revision: String::new(),
             quant: quant.into(),
-            intro: "命令行挂载的本地权重".into(),
+            intro: "节点已有权重，仅读取文件，不会修改原目录。".into(),
             files,
             local: Some(path),
+            root: None,
+            draft: None,
+            imported: false,
         })
     }
     pub fn catalog(_home: &Path) -> Result<Vec<Model>> {
@@ -161,7 +280,63 @@ impl Model {
                 model.intro = "节点管理员提供的本地权重，Hub 不会修改原目录。".into();
             }
         }
+        // Separate, embedded allowlist. A model catalog update cannot inject a draft.
+        let drafts: Vec<Self> =
+            serde_json::from_slice(include_bytes!("drafts.json")).map_err(err)?;
+        for mut d in drafts {
+            if models
+                .iter()
+                .any(|m| m.id == d.id || m.file.eq_ignore_ascii_case(&d.file))
+            {
+                return Err("模型与内置草稿目录冲突".into());
+            }
+            if let Some(path) = Self::draft_key(d.kind())
+                .and_then(env::var_os)
+                .map(PathBuf::from)
+            {
+                d.files = if path.is_absolute() {
+                    Self::external_draft(&path, d.kind()).unwrap_or_default()
+                } else {
+                    vec![]
+                };
+                d.local = Some(path);
+                d.repo.clear();
+                d.revision.clear();
+            }
+            models.push(d);
+        }
         Ok(models)
+    }
+    pub(super) fn external_draft(path: &Path, kind: &str) -> Option<Vec<Part>> {
+        let cfg = path.join("config.json");
+        if !(1..=1024 * 1024).contains(&bytes(&cfg)) {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(cfg).ok()?).ok()?;
+        let (width, vocab, block, layers) = match kind {
+            "fastq4" => (2048, 248320, 8, [19, 23, 27, 31, 35]),
+            "fastmuse" => (6656, 202048, 16, [1, 13, 25, 37, 49]),
+            _ => return None,
+        };
+        if v["architectures"][0] != "DFlash2DraftModel"
+            || v["hidden_size"] != width
+            || v["vocab_size"] != vocab
+            || v["dflash_config"]["block_size"] != block
+            || v["dflash_config"]["target_layer_ids"] != serde_json::json!(layers)
+        {
+            return None;
+        }
+        ["config.json", "model.safetensors"]
+            .into_iter()
+            .map(|name| {
+                let size = bytes(&path.join(name));
+                (size > 0).then_some(Part {
+                    name: name.into(),
+                    size,
+                    sha256: String::new(),
+                })
+            })
+            .collect()
     }
     pub(super) fn parse_index(bytes: &[u8]) -> Result<Vec<Model>> {
         if bytes.len() > 4 * 1024 * 1024 {
@@ -190,6 +365,10 @@ impl Model {
         for m in &models {
             if !crate::catalog::token(&m.id)
                 || m.kind() == "unsupported"
+                || m.is_draft()
+                || ["Qwen4-35B-A3B-Dflash2", "Muse-Glimmer-30B-DFlash2"]
+                    .iter()
+                    .any(|n| m.file.eq_ignore_ascii_case(n))
                 || !ids.insert(&m.id)
                 || !safe(&m.file)
                 || [".part", ".lock", ".invalid"]
@@ -256,7 +435,7 @@ impl Model {
         self.files.iter().map(|f| f.size).sum()
     }
     pub fn staged(&self, dir: &Path) -> PathBuf {
-        dir.join(format!("{}.part", self.file))
+        self.base(dir).join(format!("{}.part", self.file))
     }
     pub fn progress(&self, dir: &Path) -> u64 {
         if self.local() {
@@ -278,7 +457,9 @@ impl Model {
         !path.is_symlink()
             && self.complete(path)
             && !path.join(".invalid").try_exists().unwrap_or(true)
-            && self.check_marker(path).is_ok()
+            && self
+                .check_marker(path)
+                .is_ok_and(|managed| managed || !self.is_draft())
     }
     pub fn complete(&self, path: &Path) -> bool {
         !self.files.is_empty()
@@ -293,7 +474,7 @@ impl Model {
         if let Some(p) = &self.local {
             return p.clone();
         }
-        dir.join(&self.file)
+        self.base(dir).join(&self.file)
     }
 }
 // Operator-provided directories are read-only. Inspect their index once, and
@@ -314,6 +495,7 @@ fn local_parts(path: &Path, index: &str, required: &[&str]) -> Option<Vec<Part>>
         .into_values()
         .collect::<std::collections::BTreeSet<_>>();
     if names.is_empty()
+        || names.len() > 2048
         || names
             .iter()
             .any(|n| !n.ends_with(".safetensors") || n.contains(['/', '\\', ':']))
@@ -372,6 +554,10 @@ pub(super) fn free_space(_: &Path) -> Option<u64> {
 
 impl Model {
     pub(super) fn lock(&self, dir: &Path, exclusive: bool) -> Result<File> {
+        let dir = self.base(dir);
+        if self.root.is_some() && (!dir.is_dir() || super::storage::canonical(dir)? != dir) {
+            return Err("存储位置不可用，请检查挂载".into());
+        }
         fs::create_dir_all(dir).map_err(err)?;
         let file = File::options()
             .create(true)
@@ -408,27 +594,87 @@ impl Model {
         let path = self.path(dir);
         !self.local() && !path.is_symlink() && self.check_marker(&path).unwrap_or(false)
     }
-    pub(super) fn verify(&self, dir: &Path, cancel: &AtomicBool) -> Result<()> {
-        let _lock = self.lock(dir, true)?;
+    pub(super) fn verify(
+        &self,
+        dir: &Path,
+        cancel: &AtomicBool,
+        progress: &Progress,
+        repair: bool,
+    ) -> Result<()> {
+        self.verify_with(dir, cancel, progress, repair, &fetch)
+    }
+    fn verify_with(
+        &self,
+        dir: &Path,
+        cancel: &AtomicBool,
+        progress: &Progress,
+        repair: bool,
+        get: &Transfer<'_>,
+    ) -> Result<()> {
         if self.local() {
-            return Err("本地挂载模型不在下载清单中".into());
+            return Err("外部模型只读".into());
         }
+        let _lock = self.lock(dir, true)?;
         let folder = self.path(dir);
         if folder.is_symlink() {
             return Err("检测到外部链接".into());
         }
         let managed = self.check_marker(&folder)?;
+        if repair && !managed {
+            return Err("只能修复 Hub 管理的模型".into());
+        }
+        let stage = self.staged(dir);
+        if repair && stage.is_dir() && !stage.is_symlink() {
+            reuse::clear_scratch(&stage)?;
+        }
         let guard = folder.join(".invalid");
         if managed && !guard.try_exists().map_err(err)? {
             File::create_new(&guard).map_err(err)?;
         }
         for p in &self.files {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已暂停".into());
+            }
             let file = folder.join(&p.name);
             if file.is_symlink() {
                 return Err("检测到外部链接".into());
             }
-            p.check(&file, cancel)
-                .map_err(|e| format!("{} · {e}", p.name))?;
+            if file.try_exists().map_err(err)? && p.check(&file, cancel, progress)? {
+                continue;
+            }
+            if !repair {
+                return Err(format!("{} · 缺失、大小或 SHA-256 与清单不符", p.name));
+            }
+            // Never overwrite the installed copy until the replacement has passed verification.
+            if stage.is_symlink() {
+                return Err("临时目录不能是符号链接".into());
+            }
+            fs::create_dir_all(&stage).map_err(err)?;
+            let temp = stage.join(&p.name);
+            if temp.is_symlink() {
+                return Err("临时文件不能是符号链接".into());
+            }
+            if progress.reuse.restore(p, &temp, cancel, progress)? {
+                fs::rename(&temp, &file).map_err(err)?;
+                let _ = fs::remove_dir(&stage);
+                continue;
+            }
+            if free_space(self.base(dir)).is_some_and(|n| n < p.size.saturating_sub(bytes(&temp))) {
+                return Err(format!("{} · 修复空间不足", p.name));
+            }
+            if bytes(&temp) < p.size {
+                detach_partial(&temp)?;
+                progress.transferring.store(1, Ordering::Relaxed);
+                *progress.current.lock().unwrap() = p.name.clone();
+                let result = get(&self.source(p), &temp, p.size, &|| {
+                    cancel.load(Ordering::Relaxed)
+                });
+                progress.transferring.store(0, Ordering::Relaxed);
+                result.map_err(|e| format!("{} · {e}", p.name))?;
+            }
+            p.confirm(&temp, cancel, progress)?;
+            fs::rename(&temp, &file).map_err(err)?;
+            let _ = fs::remove_dir(&stage);
         }
         if managed {
             fs::remove_file(guard).map_err(err)?;
@@ -436,8 +682,11 @@ impl Model {
         Ok(())
     }
     pub(super) fn remove(&self, dir: &Path, partial: bool) -> Result<()> {
+        if self.local() {
+            return Err("仅能移除由 Hub 下载的权重".into());
+        }
         let _lock = self.lock(dir, true)?;
-        if self.local() || (!partial && !self.managed(dir)) {
+        if !partial && !self.managed(dir) {
             return Err("仅能移除由 Hub 下载的权重".into());
         }
         let path = if partial {
@@ -447,6 +696,9 @@ impl Model {
         };
         if path.is_symlink() {
             return Err("目录为外部链接".into());
+        }
+        if partial {
+            reuse::clear_scratch(&path)?;
         }
         for entry in fs::read_dir(&path).map_err(err)? {
             let e = entry.map_err(err)?;
@@ -479,27 +731,47 @@ impl Model {
 }
 
 impl Part {
-    pub fn check(&self, path: &Path, cancel: &AtomicBool) -> Result<()> {
+    fn check(&self, path: &Path, cancel: &AtomicBool, progress: &Progress) -> Result<bool> {
+        *progress.current.lock().unwrap() = self.name.clone();
         let mut f = File::open(path).map_err(err)?;
         if f.metadata().map_err(err)?.len() != self.size {
-            return Err("文件大小与模型清单不一致".into());
+            return Ok(false);
         }
         let mut h = Sha256::new();
         let mut buf = vec![0; 1024 * 1024];
+        let start = progress.checked.load(Ordering::Relaxed);
         loop {
             if cancel.load(Ordering::Relaxed) {
-                return Err("已取消".into());
+                return Err("已暂停".into());
             }
             let n = f.read(&mut buf).map_err(err)?;
             if n == 0 {
                 break;
             }
             h.update(&buf[..n]);
+            progress.checked.fetch_add(n as u64, Ordering::Relaxed);
         }
         if format!("{:x}", h.finalize()) != self.sha256 {
-            return Err("SHA-256 校验失败，拒绝加载该文件".into());
+            progress.checked.store(start, Ordering::Relaxed);
+            return Ok(false);
         }
-        Ok(())
+        progress.files.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
+    }
+    fn confirm(&self, path: &Path, cancel: &AtomicBool, progress: &Progress) -> Result<()> {
+        if path.is_symlink() {
+            return Err("临时文件不能是符号链接".into());
+        }
+        if self.check(path, cancel, progress)? {
+            return Ok(());
+        }
+        if bytes(path) >= self.size {
+            fs::remove_file(path).map_err(err)?;
+        }
+        Err(format!(
+            "{} · 分片大小或 SHA-256 校验失败，请重试",
+            self.name
+        ))
     }
 }
 pub fn data_home() -> Result<PathBuf> {
@@ -559,80 +831,174 @@ fn bytes(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-pub fn download(
-    model: &Model,
-    dir: &Path,
-    cancel: Arc<AtomicBool>,
-    verifying: Arc<AtomicBool>,
-) -> Result<()> {
-    fs::create_dir_all(dir).map_err(err)?;
-    let dest = dir.join(&model.file);
-    let stage = model.staged(dir);
-    let _lock = model.lock(dir, true)?;
-    if dest.exists() {
-        return Err("目标目录已存在，请先检查模型目录".into());
+type Transfer<'a> = dyn Fn(&str, &Path, u64, &dyn Fn() -> bool) -> Result<()> + Sync + 'a;
+// Two bounded transfers feed one verifier. The staging directory is never launchable.
+#[derive(Default)]
+pub(super) struct Progress {
+    pub reuse: Reuse,
+    pub reused: AtomicU64,
+    pub checked: AtomicU64,
+    pub files: AtomicUsize,
+    pub current: Mutex<String>,
+    pub transferring: AtomicUsize,
+}
+
+impl Model {
+    pub(super) fn pending(&self, dir: &Path) -> u64 {
+        self.size().saturating_sub(self.progress(dir))
     }
-    if stage.is_symlink() {
-        return Err("临时目录不能是符号链接".into());
-    }
-    fs::create_dir_all(&stage).map_err(err)?;
-    if let Some(free) = free_space(dir) {
-        let need = model.size().saturating_sub(model.progress(dir));
-        if free < need {
-            return Err(format!(
-                "剩余磁盘空间不足，需要 {:.1} GiB，可用 {:.1} GiB",
-                need as f64 / 1073741824.,
-                free as f64 / 1073741824.
-            ));
+    pub(super) fn fingerprint(&self) -> String {
+        let mut h = Sha256::new();
+        for s in [
+            &self.id,
+            &self.repo,
+            &self.revision,
+            &self.file,
+            &self.family,
+            &self.quant,
+        ] {
+            h.update(s.as_bytes());
+            h.update([0]);
         }
+        if let Some(path) = &self.local {
+            h.update(path.as_os_str().as_encoded_bytes());
+        }
+        for p in &self.files {
+            h.update(p.name.as_bytes());
+            h.update(p.size.to_le_bytes());
+            h.update(p.sha256.as_bytes());
+        }
+        // A recovered task must never be redirected when its storage record disappears.
+        if let Some(root) = &self.root {
+            h.update(root.as_os_str().as_encoded_bytes());
+        }
+        format!("{:x}", h.finalize())
     }
-    for part in &model.files {
+    fn source(&self, p: &Part) -> String {
+        format!(
+            "https://www.modelscope.cn/models/{}/resolve/{}/{}",
+            self.repo, self.revision, p.name
+        )
+    }
+    pub(super) fn transfer(
+        &self,
+        dir: &Path,
+        cancel: &AtomicBool,
+        progress: &Progress,
+    ) -> Result<()> {
+        self.transfer_with(dir, cancel, progress, &fetch)
+    }
+    fn transfer_with(
+        &self,
+        dir: &Path,
+        cancel: &AtomicBool,
+        progress: &Progress,
+        get: &Transfer<'_>,
+    ) -> Result<()> {
+        if self.local() {
+            return Err("外部模型只读".into());
+        }
+        let _lock = self.lock(dir, true)?;
+        let dest = self.path(dir);
+        let stage = self.staged(dir);
+        if dest.try_exists().map_err(err)? || dest.is_symlink() {
+            return Err("目标目录已存在，已保留原文件".into());
+        }
+        if stage.is_symlink() {
+            return Err("临时目录不能是符号链接".into());
+        }
+        fs::create_dir_all(&stage).map_err(err)?;
+        reuse::clear_scratch(&stage)?;
+        // Verify reused files once, before the space check and any remote I/O.
+        let mut restored = BTreeSet::new();
+        for part in &self.files {
+            if progress
+                .reuse
+                .restore(part, &stage.join(&part.name), cancel, progress)?
+            {
+                restored.insert(&part.name);
+            }
+        }
+        if free_space(self.base(dir)).is_some_and(|free| free < self.pending(dir)) {
+            return Err("磁盘空间不足，请释放空间后重试".into());
+        }
+        // A bounded channel stops workers from filling the disk far ahead of verification.
+        let next = AtomicUsize::new(0);
+        let stopped = AtomicBool::new(false);
+        thread::scope(|scope| -> Result<()> {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Result<&Part>>(1);
+            for _ in 0..2 {
+                let (tx, next, stage, stopped, restored) =
+                    (tx.clone(), &next, &stage, &stopped, &restored);
+                scope.spawn(move || {
+                    while !cancel.load(Ordering::Relaxed) && !stopped.load(Ordering::Relaxed) {
+                        let Some(part) = self.files.get(next.fetch_add(1, Ordering::Relaxed))
+                        else {
+                            break;
+                        };
+                        if restored.contains(&part.name) {
+                            continue;
+                        }
+                        let temp = stage.join(&part.name);
+                        let result = (|| {
+                            if temp.is_symlink() {
+                                return Err("临时文件不能是符号链接".to_owned());
+                            }
+                            if bytes(&temp) < part.size {
+                                detach_partial(&temp)?;
+                                progress.transferring.fetch_add(1, Ordering::Relaxed);
+                                let r = get(&self.source(part), &temp, part.size, &|| {
+                                    cancel.load(Ordering::Relaxed)
+                                        || stopped.load(Ordering::Relaxed)
+                                });
+                                progress.transferring.fetch_sub(1, Ordering::Relaxed);
+                                r?;
+                            }
+                            Ok(part)
+                        })()
+                        .map_err(|e| format!("{} · {e}", part.name));
+                        let failed = result.is_err();
+                        if failed && stopped.swap(true, Ordering::Relaxed) {
+                            // Preserve the first error when another transfer has been interrupted.
+                            break;
+                        }
+                        if tx.send(result).is_err() || failed {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(tx);
+            for item in rx {
+                let part = item?;
+                let temp = stage.join(&part.name);
+                if let Err(e) = part.confirm(&temp, cancel, progress) {
+                    stopped.store(true, Ordering::Relaxed);
+                    return Err(e);
+                }
+            }
+            Ok(())
+        })?;
         if cancel.load(Ordering::Relaxed) {
             return Err("已暂停".into());
         }
-        let temp = stage.join(&part.name);
-        if temp.is_symlink() {
-            return Err("临时文件不能是符号链接".into());
+        if progress.files.load(Ordering::Relaxed) != self.files.len() {
+            return Err("分片未全部通过校验".into());
         }
-        if bytes(&temp) < part.size {
-            let url = format!(
-                "https://www.modelscope.cn/models/{}/resolve/{}/{}",
-                model.repo, model.revision, part.name
-            );
-            fetch(&url, &temp, part.size, &cancel)?;
+        let marker = stage.join(".fastllm-hub");
+        if marker.exists() {
+            fs::remove_file(&marker).map_err(err)?
         }
-        verifying.store(true, Ordering::Relaxed);
-        if let Err(reason) = part.check(&temp, &cancel) {
-            if !cancel.load(Ordering::Relaxed) && bytes(&temp) >= part.size {
-                fs::rename(
-                    &temp,
-                    dir.join(format!("{}.invalid-{}", part.name, uuid::Uuid::new_v4())),
-                )
-                .map_err(err)?;
-            }
-            return Err(format!("{} · {reason}", part.name));
+        use std::io::Write;
+        File::create_new(marker)
+            .and_then(|mut f| f.write_all(self.revision.as_bytes()))
+            .map_err(err)?;
+        if dest.try_exists().map_err(err)? {
+            return Err("目标已存在".into());
         }
-        verifying.store(false, Ordering::Relaxed);
+        fs::rename(stage, dest).map_err(err)
     }
-    if cancel.load(Ordering::Relaxed) {
-        return Err("已暂停".into());
-    }
-    if dest.exists() {
-        return Err("目标目录已存在，已保留原文件".into());
-    }
-    let marker = stage.join(".fastllm-hub");
-    if marker.exists() {
-        fs::remove_file(&marker).map_err(err)?;
-    }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(marker)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, model.revision.as_bytes()))
-        .map_err(err)?;
-    fs::rename(stage, dest).map_err(err)
 }
-
 pub(super) fn curl() -> Result<PathBuf> {
     Ok(if cfg!(windows) {
         PathBuf::from(env::var_os("SystemRoot").ok_or("缺少 SystemRoot")?).join("System32/curl.exe")
@@ -640,7 +1006,7 @@ pub(super) fn curl() -> Result<PathBuf> {
         PathBuf::from("curl")
     })
 }
-fn fetch(url: &str, temp: &Path, size: u64, cancel: &AtomicBool) -> Result<()> {
+fn fetch(url: &str, temp: &Path, size: u64, cancel: &dyn Fn() -> bool) -> Result<()> {
     let mut cmd = Command::new(curl()?);
     hidden(&mut cmd);
     cmd.args([
@@ -679,15 +1045,21 @@ fn fetch(url: &str, temp: &Path, size: u64, cancel: &AtomicBool) -> Result<()> {
     .stderr(Stdio::null());
     let mut worker = ChildGuard::launch(&mut cmd).map_err(|e| format!("不能启动系统 curl：{e}"))?;
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel() {
             return Err("已暂停".into());
         }
         if let Some(status) = worker.0.try_wait().map_err(err)? {
             if !status.success() {
-                return Err(format!(
-                    "下载中断，curl 退出码 {}。检查网络后可继续下载",
-                    status.code().unwrap_or(-1)
-                ));
+                let code = status.code().unwrap_or(-1);
+                let reason = match code {
+                    6 | 7 | 28 | 52 | 55 | 56 => "网络连接异常，检查网络后重试",
+                    18 | 33 | 36 => "连接中断或续传失败，请重试",
+                    22 => "ModelScope 拒绝请求，请核对版本和访问权限",
+                    23 => "写入失败，请检查磁盘空间和目录权限",
+                    60 => "证书校验失败，请检查系统时间与证书",
+                    _ => "下载中断，重试可继续下载",
+                };
+                return Err(format!("{reason}（curl {code}）"));
             }
             break;
         }
@@ -719,13 +1091,18 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let lock = m.lock(&root, false).unwrap();
         assert!(m.remove(&root, false).is_err());
-        assert!(m.verify(&root, &cancel).is_err());
+        assert!(m
+            .verify(&root, &cancel, &Progress::default(), false)
+            .is_err());
         drop(lock);
-        assert!(m.verify(&root, &cancel).is_err());
+        assert!(m
+            .verify(&root, &cancel, &Progress::default(), false)
+            .is_err());
         assert!(!m.installed(&path));
         fs::write(&file, b"{}").unwrap();
         assert!(!m.installed(&path));
-        m.verify(&root, &cancel).unwrap();
+        m.verify(&root, &cancel, &Progress::default(), false)
+            .unwrap();
         assert!(m.installed(&path));
         let mut other = m.clone();
         other.intro = "new description".into();
@@ -733,7 +1110,9 @@ mod tests {
         other.revision = "f".repeat(40);
         assert!(!other.same_snapshot(&m));
         assert!(!other.installed(&path));
-        assert!(other.verify(&root, &cancel).is_err());
+        assert!(other
+            .verify(&root, &cancel, &Progress::default(), false)
+            .is_err());
         assert!(other.remove(&root, false).is_err());
         assert!(m.installed(&path));
         fs::write(path.join("keep"), b"mine").unwrap();

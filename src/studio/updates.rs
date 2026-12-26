@@ -512,7 +512,20 @@ fn package_files<'a>(cat: &'a Catalog, p: &'a Package) -> Result<Vec<&'a Artifac
     Ok(files)
 }
 
-fn install(dir: &Path, id: &str, c: &Config, state: &mut Store) -> Result<Value> {
+fn installation_space(files: &[&Artifact]) -> u64 {
+    files.iter().map(|f| f.content.bytes + f.full.bytes).sum()
+}
+
+fn install(
+    dir: &Path,
+    id: &str,
+    c: &Config,
+    state: &mut Store,
+    expected: Option<&str>,
+) -> Result<Value> {
+    if expected.is_some_and(|digest| state.floors.get(&c.channel).is_none_or(|v| v.1 != digest)) {
+        return Err("发布清单已变化，请重新确认安装方案".into());
+    }
     let cat = c.cached(dir, state)?;
     let p = cat.package(id)?;
     let (name, entry) = component(p)?;
@@ -550,10 +563,7 @@ fn install(dir: &Path, id: &str, c: &Config, state: &mut Store) -> Result<Value>
             repair = true;
         }
     }
-    let space: u64 = required
-        .iter()
-        .map(|f| f.content.bytes + f.full.bytes)
-        .sum();
+    let space = installation_space(&required);
     if models::free_space(dir).is_some_and(|free| free < space) {
         return Err("磁盘剩余空间不足以暂存并安装组件".into());
     }
@@ -754,7 +764,7 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
                 "channel": cat.channel, "count": cat.packages.len(), "origin": origin,
             }))
         }
-        "install" => install(&dir, id, &cfg(&dir)?, &mut state),
+        "install" => install(&dir, id, &cfg(&dir)?, &mut state, None),
         "rollback" => {
             if state.pinned.contains(id) {
                 return Err("组件已锁定，请先解除版本锁定".into());
@@ -808,6 +818,86 @@ fn summary(dir: &Path) -> Result<Value> {
     }))
 }
 
+// Advisory reads use the same verified receipt, dependencies and target checks
+// as the installer. Only fetch a signed index if there is no valid receipt.
+pub(super) struct Offers {
+    catalog: Catalog,
+    state: Store,
+    digest: String,
+    hardware: Vec<(u16, u32)>,
+}
+impl Offers {
+    pub(super) fn read(home: &Path) -> Result<Self> {
+        let dir = root(home);
+        if BUILTIN.is_none() && !dir.join("sources.json").exists() {
+            return Err("节点未配置可信发布源，请使用官方便携包或在运行管理中配置。".into());
+        }
+        let config = cfg(&dir)?;
+        let mut state = store(&dir)?;
+        let catalog = match config.cached(&dir, &state) {
+            Ok(cat) => cat,
+            Err(_) => {
+                fs::create_dir_all(&dir).map_err(err)?;
+                config.refresh(&dir, &mut state)?.0
+            }
+        };
+        let digest = state.floors[&config.channel].1.clone();
+        Ok(Self {
+            catalog,
+            state,
+            digest,
+            hardware: devices(),
+        })
+    }
+    pub(super) fn engine(&self, kind: &str, sms: &[u32]) -> Result<Value> {
+        if self.state.pinned.contains(kind) {
+            return Err("引擎版本已锁定，请在更新中心检查。".into());
+        }
+        if env::var_os(format!("FASTLLM_HUB_{}", kind.to_ascii_uppercase())).is_some() {
+            return Err("管理员指定的引擎路径不可用，请检查节点设置。".into());
+        }
+        let active = self.state.slots.get(kind).and_then(|s| s.active.as_ref());
+        let p = self
+            .catalog
+            .packages
+            .iter()
+            .filter(|p| {
+                p.kind == Kind::Engine
+                    && p.target.backend == "cuda"
+                    && component(p).is_ok_and(|(name, _)| name == kind)
+                    && active.is_none_or(|a| a.version <= p.version)
+                    && compatible(p, &self.hardware)
+            })
+            .filter_map(|p| {
+                sms.iter()
+                    .position(|&sm| sm == p.target.sm as u32)
+                    .map(|i| (i, p))
+            })
+            .min_by(|(i, a), (j, b)| i.cmp(j).then_with(|| b.version.cmp(&a.version)))
+            .map(|(_, p)| p)
+            .ok_or_else(|| {
+                format!(
+                    "当前发布清单没有适配 {}、可见 GPU 和驱动的 {kind} 包。",
+                    env::consts::OS
+                )
+            })?;
+        let files = package_files(&self.catalog, p)?;
+        let bytes: u64 = files.iter().map(|f| f.full.bytes).sum();
+        let space = installation_space(&files);
+        let libraries: BTreeSet<_> = p
+            .requires
+            .iter()
+            .filter_map(|id| self.catalog.package(id).ok())
+            .chain([p])
+            .flat_map(|pkg| &pkg.system_libraries)
+            .collect();
+        Ok(
+            json!({"id":p.id,"version":p.version,"sm":p.target.sm,"runtime":p.requires,
+            "bytes":bytes,"space":space,"libraries":libraries,"digest":self.digest}),
+        )
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Manager {
     pub(super) task: Option<JoinHandle<Result<Value>>>,
@@ -817,9 +907,39 @@ pub(super) struct Manager {
 }
 pub(super) const METHODS: [&str; 2] = ["release.state", "release.run"];
 impl Studio {
+    fn release_job(&mut self, run: impl FnOnce() -> Result<Value> + Send + 'static) {
+        self.updates.job = uuid::Uuid::new_v4().to_string();
+        self.updates.error = None;
+        self.updates.result = Value::Null;
+        self.updates.task = Some(thread::spawn(run));
+    }
+    pub(super) fn install_for_setup(&mut self, id: String, digest: String) -> Result<()> {
+        if self.updates.task.is_some()
+            || self.engine.is_some()
+            || self.loading.is_some()
+            || self.downloads.busy()
+            || self.agents.studio_busy()
+        {
+            return Err("请先停止引擎并暂停下载，运行中的任务不会被打断".into());
+        }
+        let dir = root(&self.home);
+        self.release_job(move || {
+            let _lock = lock(&dir)?;
+            install(&dir, &id, &cfg(&dir)?, &mut store(&dir)?, Some(&digest))
+        });
+        Ok(())
+    }
+    pub(super) fn setup_install_done(&self) -> Result<bool> {
+        if let Some(e) = &self.updates.error {
+            return Err(e.clone());
+        }
+        Ok(self.updates.task.is_none())
+    }
+
     pub(super) fn refresh_installation(&mut self, component: &str) -> Result<()> {
         if component == "models" {
             let mut next = Model::catalog(&self.home)?;
+            self.storage.bind(&self.dir, &mut next)?;
             for local in self.models.iter().filter(|model| model.local()) {
                 next.retain(|m| m.id != local.id);
                 next.push(local.clone());
@@ -832,13 +952,7 @@ impl Studio {
             };
             self.verified.retain(|id| unchanged(id));
             self.failed_checks.retain(|id, _| unchanged(id));
-            if self
-                .download_error
-                .as_ref()
-                .is_some_and(|(id, _)| !unchanged(id))
-            {
-                self.download_error = None;
-            }
+            self.downloads.refresh(&self.dir, &next)?;
             self.models = next;
         } else if let Some(kind) = ENGINES.into_iter().find(|&k| k == component) {
             self.programs.remove(kind);
@@ -849,6 +963,7 @@ impl Studio {
             return Ok(());
         }
         self.planner.invalidate();
+        self.advisor = Default::default();
         self.preflight = Default::default();
         Ok(())
     }
@@ -871,6 +986,9 @@ impl Studio {
                         if let Err(e) = self.refresh_installation(component) {
                             self.updates.error = Some(e)
                         }
+                    }
+                    if v["available"].is_array() || v.get("pinned").is_some() {
+                        self.advisor = Default::default();
                     }
                     self.updates.result = v
                 }
@@ -905,19 +1023,12 @@ impl Studio {
                     return Err("请等待模型启动完成再更改组件".into());
                 }
                 if matches!(p.action.as_str(), "install" | "rollback")
-                    && (self.download.is_some()
-                        || self.engine.is_some()
-                        || self.agents.studio_busy())
+                    && (self.downloads.busy() || self.engine.is_some() || self.agents.studio_busy())
                 {
                     return Err("请先停止引擎并暂停下载，运行中的任务不会被打断".into());
                 }
                 let home = self.home.clone();
-                self.updates.job = uuid::Uuid::new_v4().to_string();
-                self.updates.result = Value::Null;
-                self.updates.error = None;
-                self.updates.task = Some(thread::spawn(move || {
-                    execute(&home, &p.action, p.id.as_deref().unwrap_or(""))
-                }))
+                self.release_job(move || execute(&home, &p.action, p.id.as_deref().unwrap_or("")))
             }
             "release.state" if params == json!({}) => {}
             _ => return Err("invalid release request".into()),

@@ -38,7 +38,7 @@ struct Save {
 }
 
 fn check(models: &[Model], id: &str, name: &str) -> Result<()> {
-    if !models.iter().any(|m| m.id == id) {
+    if !models.iter().any(|m| m.id == id && !m.is_draft()) {
         return Err("未找到模型".into());
     }
     if name.is_empty()

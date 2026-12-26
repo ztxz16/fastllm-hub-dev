@@ -21,6 +21,13 @@ pub const HELP: &str = r#"
   list                              available models and installation status
   pull MODEL                        download or resume a catalog model
   model verify MODEL                verify downloaded file hashes
+  model repair MODEL                verify and replace damaged managed files
+  storage list | add DIR | default ID | remove ID
+  storage scan ID | import ID KEY | detach MODEL
+  downloads list                    show download and verification tasks
+  downloads add MODEL [--storage ID] [--with-draft]
+  downloads add|pause|resume|next|cancel MODEL
+                                    manage the running Hub node queue
   model remove MODEL confirm        remove a Hub-managed download
   model discard MODEL confirm       discard a partial download
   run MODEL|DIR [OPTIONS]           start in the foreground or use a running node
@@ -63,6 +70,8 @@ pub const HELP: &str = r#"
 const DEFAULT: u16 = 17861;
 #[derive(Default)]
 struct Args {
+    storage: Option<String>,
+    draft: bool,
     connect: Option<u16>,
     port: Option<u16>,
     preset: Option<String>,
@@ -98,6 +107,10 @@ impl Args {
             if !seen.insert(flag) {
                 return Err(format!("参数重复 {flag}"));
             }
+            if flag == "--with-draft" && value.is_none() {
+                a.draft = true;
+                continue;
+            }
             if matches!(flag, "--dry-run" | "--json" | "--replace") {
                 if value.is_some() {
                     return Err(format!("{flag} 不接受参数"));
@@ -114,6 +127,7 @@ impl Args {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| format!("{flag} 缺少参数"))?;
             match flag {
+                "--storage" => a.storage = Some(value.into()),
                 "--connect" => {
                     a.connect = Some(
                         value
@@ -148,6 +162,11 @@ impl Args {
             }
         }
         let verb = a.words.first().map(String::as_str).ok_or("缺少命令")?;
+        if (a.draft || a.storage.is_some())
+            && !(verb == "downloads" && a.words.get(1).is_some_and(|s| s == "add"))
+        {
+            return Err("仅 downloads add 支持 --storage 和 --with-draft".into());
+        }
         let starting = matches!(verb, "run" | "serve");
         let save = verb == "preset" && a.words.get(1).is_some_and(|s| s == "save");
         if (a.port.is_some() && (!starting || a.connect.is_some()))
@@ -458,14 +477,74 @@ fn presets(node: &mut Node, args: &Args, words: &[&str]) -> Result<()> {
     }
     Ok(())
 }
+fn inventory(state: &Value) -> impl Iterator<Item = &Value> {
+    ["models", "drafts"]
+        .into_iter()
+        .filter_map(|k| state[k].as_array())
+        .flatten()
+}
+fn find_item<'a>(state: &'a Value, id: &str) -> Result<&'a Value> {
+    inventory(state)
+        .find(|m| m["id"] == id)
+        .ok_or_else(|| "未找到模型或草稿".into())
+}
+fn storage(node: &mut Node, words: &[&str], as_json: bool) -> Result<()> {
+    let scan = |node: &mut Node, id: &str| -> Result<Value> {
+        node.call("storage.scan", json!({"id":id}))?;
+        loop {
+            pause(120)?;
+            let data = node.call("storage.results", json!({"id":id}))?;
+            if data["scanning"] != true {
+                return Ok(data["items"].clone());
+            }
+        }
+    };
+    let result = match words {
+        ["list"] => node.state()?["locations"].clone(),
+        ["add", path] => {
+            let Node::Local(s) = node else {
+                return Err("请在推理节点本机登记目录".into());
+            };
+            json!({"id":s.register_storage(Path::new(path))?,"path":path})
+        }
+        ["scan", id] => scan(node, id)?,
+        ["import", id, key] => {
+            let entries = scan(node, id)?;
+            if !entries
+                .as_array()
+                .is_some_and(|v| v.iter().any(|m| m["key"] == *key))
+            {
+                return Err("扫描结果已变化".into());
+            }
+            node.call("storage.import", json!({"id":key}))?;
+            json!({"imported":key})
+        }
+        [op @ ("default" | "remove" | "detach"), id] => {
+            let key = if *op == "detach" {
+                launch::model_id(id)
+            } else {
+                id.to_string()
+            };
+            let result = node.call(&format!("storage.{op}"), json!({"id":key}))?;
+            result["locations"].clone()
+        }
+        _ => return Err(crate::help()),
+    };
+    if as_json {
+        println!("{result}")
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?
+        )
+    }
+    Ok(())
+}
 fn pull(node: &mut Node, id: &str, as_json: bool) -> Result<()> {
     let mut state = node.state()?;
     let mut started = false;
     loop {
-        let m = state["models"]
-            .as_array()
-            .and_then(|ms| ms.iter().find(|m| m["id"] == id))
-            .ok_or("未找到该模型，请先运行 fastllm-hub list")?;
+        let m = find_item(&state, id)?;
         match text(&m["status"]) {
             "installed" => {
                 if as_json {
@@ -475,7 +554,18 @@ fn pull(node: &mut Node, id: &str, as_json: bool) -> Result<()> {
                 }
                 return Ok(());
             }
-            "downloading" | "verifying" => {
+            "queued" | "downloading" | "verifying" => {
+                if m["status"] == "queued" && !started && matches!(node, Node::Local(_)) {
+                    state = node.call("model.download", json!({"id":id}))?;
+                    started = true;
+                    continue;
+                }
+                if m["task"]["action"]
+                    .as_str()
+                    .is_some_and(|a| a != "download")
+                {
+                    return Err("该模型有校验或修复任务，使用 downloads list 查看".into());
+                }
                 if !as_json {
                     eprint!(
                         "\r{id}  {}  {} / {} MiB   ",
@@ -492,7 +582,7 @@ fn pull(node: &mut Node, id: &str, as_json: bool) -> Result<()> {
                 }
                 state = node.state()?;
             }
-            "available" | "paused" if !started => {
+            "available" | "paused" | "failed" if !started => {
                 if !as_json {
                     loop {
                         let check = node.call("model.preflight", json!({"id":id}))?;
@@ -796,7 +886,12 @@ pub fn run(input: &[&str]) -> Result<()> {
     let words = std::mem::take(&mut a.words);
     let refs = words.iter().map(String::as_str).collect::<Vec<_>>();
     let v = refs[0];
-    let local_only = v == "serve"
+    let adding = matches!(refs.as_slice(), ["storage", "add", _]);
+    if adding && a.connect.is_some() {
+        return Err("目录只能由节点本机登记".into());
+    }
+    let local_only = adding
+        || v == "serve"
         || a.port.is_some()
         || v == "run" && refs.get(1).is_some_and(|m| is_directory(m));
     let port = a.connect.unwrap_or(DEFAULT);
@@ -848,6 +943,7 @@ pub fn run(input: &[&str]) -> Result<()> {
                 }
             }
         }
+        ["storage", args @ ..] => return storage(&mut node, args, a.json),
         ["agent", args @ ..] => return agent(&mut node, args, port),
         ["run" | "serve", model] => return start(node, a, model, v == "serve"),
         ["list"] => {
@@ -868,15 +964,116 @@ pub fn run(input: &[&str]) -> Result<()> {
             }
         }
         ["pull", model] => return pull(&mut node, &launch::model_id(model), a.json),
-        ["model", "verify", model] => {
+        ["downloads", "list"] => {
+            let state = node.state()?;
+            let mut tasks=inventory(&state)
+                .filter(|m|m["task"].is_object()||m["status"]=="paused")
+                .map(|m|json!({"id":m["id"],"status":m["status"],"bytes":m["bytes"],"size":m["size"],"speed":m["speed"],"task":m["task"],"error":m["error"]}))
+                .collect::<Vec<_>>();
+            tasks.sort_by_key(|m| {
+                m["task"]["position"].as_u64().unwrap_or(
+                    if matches!(text(&m["status"]), "downloading" | "verifying" | "pausing") {
+                        0
+                    } else {
+                        u64::MAX
+                    },
+                )
+            });
+            if a.json {
+                println!("{}", json!({"downloads":state["downloads"],"tasks":tasks}))
+            } else {
+                if let Some(e) = state["downloads"]["error"].as_str() {
+                    eprintln!("{e}")
+                }
+                if tasks.is_empty() {
+                    println!("暂无下载任务")
+                }
+                for m in tasks {
+                    let task = &m["task"];
+                    let status = task["status"].as_str().unwrap_or(text(&m["status"]));
+                    let done = if status == "verifying" {
+                        &task["checked"]
+                    } else {
+                        &m["bytes"]
+                    };
+                    println!(
+                        "{}  {}  {status}  {} / {} MiB  {}",
+                        text(&m["id"]),
+                        text(&task["action"]),
+                        done.as_u64().unwrap_or(0) >> 20,
+                        m["size"].as_u64().unwrap_or(0) >> 20,
+                        text(&m["error"])
+                    );
+                }
+            }
+        }
+        ["downloads", action @ ("add" | "pause" | "resume" | "next" | "cancel"), model] => {
+            if !matches!(node, Node::Remote(_)) {
+                return Err(
+                    "后台队列需要运行中的 Hub 服务，可用 --connect 指定端口。前台下载用 pull"
+                        .into(),
+                );
+            }
+            let mut id = launch::model_id(model);
+            let op = match *action {
+                "add" => "model.download",
+                "pause" => "model.pause",
+                "resume" => "model.resume",
+                "next" => "model.prioritize",
+                _ => "model.cancel",
+            };
+            let state = if *action == "add" && (a.draft || a.storage.is_some()) {
+                let state = node.state()?;
+                let m = find_item(&state, &id)?;
+                let mut data = json!({"id":id,"revision":m["revision"]});
+                if a.draft && m["status"] == "installed" {
+                    let draft = find_item(&state, m["draft_id"].as_str().ok_or("不支持外置草稿")?)?;
+                    if draft["status"] == "installed" {
+                        if a.json {
+                            println!("{draft}")
+                        } else {
+                            println!("主模型和草稿均已就绪")
+                        }
+                        return Ok(());
+                    }
+                    id = text(&draft["id"]).to_string();
+                    data = json!({"id":id,"revision":draft["revision"]});
+                }
+                if let Some(storage) = a.storage {
+                    data["storage"] = json!(storage);
+                }
+                if a.draft && m["status"] != "installed" {
+                    let draft = find_item(&state, m["draft_id"].as_str().ok_or("不支持外置草稿")?)?;
+                    if draft["status"] != "installed" {
+                        data["draft_revision"] = draft["revision"].clone();
+                    }
+                }
+                node.call("model.install", data)?
+            } else {
+                node.call(op, json!({"id":id}))?
+            };
+            let m = find_item(&state, &id)?;
+            if a.json {
+                println!("{m}")
+            } else {
+                println!(
+                    "{id} · {}",
+                    m["task"]["status"].as_str().unwrap_or(text(&m["status"]))
+                )
+            }
+        }
+        ["model", action @ ("verify" | "repair"), model] => {
             let id = launch::model_id(model);
-            node.call("model.verify", json!({"id":id}))?;
+            if *action == "repair" {
+                let s = node.state()?;
+                let m = find_item(&s, &id)?;
+                node.call("model.repair", json!({"id":id,"revision":m["revision"]}))?;
+            } else {
+                node.call("model.verify", json!({"id":id}))?;
+            }
             loop {
                 let state = node.state()?;
-                let m = state["models"]
-                    .as_array()
-                    .and_then(|ms| ms.iter().find(|m| m["id"] == id))
-                    .ok_or("model unavailable")?;
+                let m = find_item(&state, &id)?;
                 if m["verified"] == true {
                     println!(
                         "{}",
@@ -888,7 +1085,7 @@ pub fn run(input: &[&str]) -> Result<()> {
                     );
                     break;
                 }
-                if m["status"] != "verifying" {
+                if !matches!(text(&m["status"]), "queued" | "verifying" | "downloading") {
                     return Err(m["error"]
                         .as_str()
                         .unwrap_or("verification interrupted")
@@ -903,10 +1100,7 @@ pub fn run(input: &[&str]) -> Result<()> {
         ["model", action @ ("remove" | "discard"), model, "confirm"] => {
             let id = launch::model_id(model);
             let state = node.state()?;
-            let m = state["models"]
-                .as_array()
-                .and_then(|ms| ms.iter().find(|m| m["id"] == id))
-                .ok_or("model unavailable")?;
+            let m = find_item(&state, &id)?;
             let s = node.call(
                 "model.remove",
                 json!({"id":id,"revision":m["revision"],"partial":*action=="discard"}),

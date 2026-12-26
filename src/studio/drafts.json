@@ -1,0 +1,46 @@
+[
+  {
+    "id": "fastq4-dflash2",
+    "family": "qwen4",
+    "name": "Qwen4 35B A3B · DFlash2",
+    "file": "Qwen4-35B-A3B-Dflash2",
+    "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+    "quant": "BF16",
+    "intro": "Qwen4 NVFP4 与 FP8 共用的可选草稿",
+    "revision": "16015839bf4aeba5744c1e8124d600c957d67210",
+    "files": [
+      {
+        "name": "config.json",
+        "size": 2072,
+        "sha256": "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"
+      },
+      {
+        "name": "model.safetensors",
+        "size": 790326352,
+        "sha256": "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d"
+      }
+    ]
+  },
+  {
+    "id": "fastmuse-dflash2",
+    "family": "muse_glimmer",
+    "name": "Muse Glimmer 30B · DFlash2",
+    "file": "Muse-Glimmer-30B-DFlash2",
+    "repo": "z-lab/Muse-Glimmer-30B-DFlash2",
+    "quant": "BF16",
+    "intro": "Muse Glimmer 30B 专用草稿",
+    "revision": "756aa5c36b01594b99ef493e9e060b1885a645ac",
+    "files": [
+      {
+        "name": "config.json",
+        "size": 1326,
+        "sha256": "cb684d6f688a22619a63ea1debe7d30c139c195bf3141fd86a763763ab34b5d9"
+      },
+      {
+        "name": "model.safetensors",
+        "size": 5544328424,
+        "sha256": "6613c1523c785a804f6bd6e9d523da8d198e3795fe35a935da380e6f01d0defa"
+      }
+    ]
+  }
+]

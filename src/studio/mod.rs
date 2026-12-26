@@ -4,6 +4,7 @@ pub mod acceptance;
 mod agents;
 pub use agents::browser_setup;
 mod bridge;
+mod downloads;
 mod engine;
 pub mod gateway;
 mod hardware;
@@ -13,7 +14,9 @@ mod models;
 mod native;
 mod planner;
 mod presets;
+mod setup;
 mod startup;
+mod storage;
 pub mod surface;
 #[cfg(feature = "release-tools")]
 pub mod updates;
@@ -104,10 +107,6 @@ struct Task<T, P> {
     started: Instant,
     progress: P,
 }
-struct DownloadProgress {
-    verifying: Arc<AtomicBool>,
-    initial: u64,
-}
 impl<T, P> Task<T, P> {
     fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed)
@@ -133,7 +132,22 @@ struct Start {
     candidate: Option<usize>,
 }
 
-const METHODS: [&str; 22] = [
+const METHODS: [&str; 37] = [
+    "model.recheck",
+    "model.advice",
+    "setup.begin",
+    "setup.cancel",
+    "storage.scan",
+    "storage.results",
+    "storage.default",
+    "storage.import",
+    "storage.detach",
+    "storage.remove",
+    "model.install",
+    "model.repair",
+    "model.resume",
+    "model.cancel",
+    "model.prioritize",
     "model.preflight",
     "model.verify",
     "model.remove",
@@ -164,6 +178,8 @@ pub struct Studio {
     hardware: hardware::Probe,
     planner: planner::Planner,
     preflight: planner::Preflight,
+    advisor: setup::Advisor,
+    setup: Option<setup::Setup>,
     gateway: gateway::Gateway,
     agents: agents::Agents,
     home: PathBuf,
@@ -171,8 +187,9 @@ pub struct Studio {
     models: Vec<Model>,
     programs: std::collections::BTreeMap<&'static str, PathBuf>,
     history: Arc<Mutex<History>>,
-    download: Option<Task<(), DownloadProgress>>,
-    download_error: Option<(String, String)>,
+    downloads: downloads::Queue,
+    storage: storage::Storage,
+    scanner: storage::Scanner,
     verified: std::collections::BTreeSet<String>,
     failed_checks: std::collections::BTreeMap<String, String>,
     loading: Option<Task<Engine, Arc<Mutex<startup::Progress>>>>,
@@ -184,7 +201,10 @@ impl Studio {
     pub fn new() -> Result<Self> {
         let home = models::data_home()?;
         let dir = home.join("models");
-        let models = Model::catalog(&home)?;
+        let mut models = Model::catalog(&home)?;
+        let storage = storage::Storage::read(&dir)?;
+        storage.bind(&dir, &mut models)?;
+        let downloads = downloads::Queue::snapshot(&dir, &models);
         let programs = models::ENGINES
             .into_iter()
             .filter_map(|k| models::program(&home, k).map(|p| (k, p)))
@@ -198,6 +218,8 @@ impl Studio {
             hardware: Default::default(),
             planner: Default::default(),
             preflight: Default::default(),
+            advisor: Default::default(),
+            setup: None,
             agents: agents::Agents::new(gateway.slot.clone())?,
             gateway,
             home,
@@ -205,8 +227,9 @@ impl Studio {
             history,
             programs,
             models,
-            download: None,
-            download_error: None,
+            downloads,
+            storage,
+            scanner: Default::default(),
             verified: Default::default(),
             failed_checks: Default::default(),
             loading: None,
@@ -220,7 +243,7 @@ impl Studio {
     pub fn mount(&mut self, dir: &std::path::Path) -> Result<String> {
         let model = Model::from_directory(dir)?;
         let id = model.id.clone();
-        if self.engine.is_some() || self.loading.is_some() || self.download.is_some() {
+        if self.engine.is_some() || self.loading.is_some() || self.downloads.busy() {
             return Err("节点忙".into());
         }
         self.verified.remove(&id);
@@ -251,6 +274,7 @@ impl Studio {
         let native = native::Probe::initial(port, Some(&caps));
         let launch = Launch {
             kind: caps.engine.clone(),
+            draft: None,
             id: caps.model.clone(),
             context: caps.context,
             plan: None,
@@ -267,7 +291,7 @@ impl Studio {
             port,
             launch,
             child: None,
-            _weights: None,
+            _weights: vec![],
             device: "loopback".into(),
             loaded_ms: 0,
             kv: None,
@@ -280,35 +304,9 @@ impl Studio {
     pub fn surface_route(&self) -> surface::Route {
         self.agents.route.clone()
     }
-    fn tick(&mut self) {
-        #[cfg(feature = "release-tools")]
-        self.poll_update();
-        if self
-            .download
-            .as_ref()
-            .is_some_and(|d| d.handle.is_finished())
-        {
-            let t = self.download.take().unwrap();
-            let id = t.id.clone();
-            let cancelled = t.cancelled();
-            match t.finish() {
-                Ok(()) => {
-                    self.failed_checks.remove(&id);
-                    self.verified.insert(id);
-                }
-                Err(e) if !cancelled => {
-                    if self
-                        .models
-                        .iter()
-                        .any(|m| m.id == id && m.installed(&m.path(&self.dir)))
-                    {
-                        self.failed_checks.insert(id.clone(), e.clone());
-                    }
-                    self.download_error = Some((id, e))
-                }
-                Err(_) => {}
-            }
-        }
+    pub fn tick(&mut self) {
+        self.poll_downloads();
+        self.advance_setup();
         if self
             .loading
             .as_ref()
@@ -387,25 +385,13 @@ impl Studio {
     }
     fn state(&self) -> Value {
         let mut list = vec![];
+        let reuse = models::Reuse::index(&self.dir, &self.models);
+        let locations = self.storage_view(&reuse);
         for m in &self.models {
             let file = m.path(&self.dir);
             let installed = m.installed(&file);
             let offset = m.progress(&self.dir);
-            let active = self.download.as_ref().filter(|d| d.id == m.id);
-            let error = self
-                .download_error
-                .as_ref()
-                .filter(|(id, _)| id == &m.id)
-                .map(|(_, msg)| msg.as_str());
-            let status = if let Some(t) = active {
-                if t.cancelled() {
-                    "pausing"
-                } else if t.progress.verifying.load(Ordering::Relaxed) {
-                    "verifying"
-                } else {
-                    "downloading"
-                }
-            } else if self.failed_checks.contains_key(&m.id) {
+            let status = if self.failed_checks.contains_key(&m.id) {
                 "invalid"
             } else if installed {
                 "installed"
@@ -416,20 +402,37 @@ impl Studio {
             } else {
                 "available"
             };
-            let speed = active
-                .map(|a| {
-                    (offset.saturating_sub(a.progress.initial) as f64
-                        / a.started.elapsed().as_secs_f64().max(0.1)) as u64
-                })
-                .unwrap_or_default();
+            let mut savings = Value::Null;
+            if !installed && !m.local() && !file.exists() {
+                for location in &locations {
+                    let Some(id) = location["id"].as_str() else {
+                        continue;
+                    };
+                    let Ok(root) = self.storage.root(&self.dir, id) else {
+                        continue;
+                    };
+                    let (bytes, linked, files) = reuse.estimate(&self.dir, m, root);
+                    if files > 0 {
+                        savings["bytes"] = json!(bytes);
+                        savings["files"] = json!(files);
+                        savings["links"][id] = json!(linked);
+                    }
+                }
+            }
             list.push(json!({
+                "reuse":savings,
                 "id":m.id, "name":m.name, "file":file.display().to_string(),
+                "storage":self.storage.location(m,&self.dir),"fixed":self.storage.pinned(&m.id)||m.local()||file.exists()||offset>0||self.downloads.pending(&m.id),
+                "imported":m.imported,"draft":m.is_draft(),"draft_id":m.draft_id(),"in_use":self.in_use(&m.id),
                 "managed":m.managed(&self.dir),"revision":m.revision,"verified":installed&&self.verified.contains(&m.id),
                 "repo":m.repo, "size":m.size(), "quant":m.quant, "intro":m.intro,
-                "status":status, "bytes":if installed {m.size()} else {offset}, "speed":speed,
-                "error":error.or_else(||self.failed_checks.get(&m.id).map(String::as_str)), "engine":m.kind(), "family":m.family, "supported":self.programs.contains_key(m.kind()), "local":m.local()
+                "status":status, "bytes":if installed {m.size()} else {offset}, "speed":0,"file_count":m.files.len(),
+                "error":self.failed_checks.get(&m.id), "engine":m.kind(), "family":m.family, "supported":self.programs.contains_key(m.kind()), "local":m.local()
             }));
         }
+        let queue = self.downloads.describe(&mut list);
+        let (drafts, mut list): (Vec<_>, Vec<_>) =
+            list.into_iter().partition(|m| m["draft"] == true);
         let running = if let Some(e) = &self.engine {
             if e.child.is_none() {
                 // External models are selectable only for the lifetime of the attachment.
@@ -462,54 +465,9 @@ impl Studio {
         } else {
             json!({"status":"idle"})
         };
-        let disk = self
-            .dir
-            .ancestors()
-            .find(|p| p.exists())
-            .and_then(models::free_space);
-        json!({"free_bytes":disk,"models":list,"engine":running,"error":self.engine_error,"directory":self.dir.display().to_string(),"runtime":self.programs.get("fastq4"),"runtimes":self.programs,"os":env::consts::OS,"version":env!("CARGO_PKG_VERSION")})
-    }
-    fn start_download(&mut self, id: String, verify: bool) -> Result<()> {
-        if self.download.is_some() {
-            return Err("请先完成或暂停正在下载的模型".into());
-        }
-        let m = self
-            .models
-            .iter()
-            .find(|m| m.id == id)
-            .ok_or("未找到模型")?
-            .clone();
-        let dir = self.dir.clone();
-        if m.local() {
-            return Err("该模型由节点管理员配置，仅支持本地加载".into());
-        }
-        if verify && !m.complete(&m.path(&dir)) {
-            return Err("请先下载完整模型".into());
-        }
-        if !verify && m.path(&dir).exists() {
-            return Err("本地已有同名文件，请检查模型目录".into());
-        }
-        self.verified.remove(&id);
-        let initial = m.progress(&dir);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let verifying = Arc::new(AtomicBool::new(verify));
-        let c = cancel.clone();
-        let v = verifying.clone();
-        self.download_error = None;
-        self.download = Some(Task {
-            id,
-            cancel,
-            progress: DownloadProgress { verifying, initial },
-            started: Instant::now(),
-            handle: thread::spawn(move || {
-                if verify {
-                    m.verify(&dir, &c)
-                } else {
-                    models::download(&m, &dir, c, v)
-                }
-            }),
-        });
-        Ok(())
+        let default = locations.iter().find(|r| r["default"] == true).unwrap();
+        json!({"locations":locations,"drafts":drafts,"downloads":queue,"free_bytes":default["free_bytes"],"models":list,"engine":running,"error":self.engine_error,"directory":default["path"],"runtime":self.programs.get("fastq4"),"runtimes":self.programs,"os":env::consts::OS,"version":env!("CARGO_PKG_VERSION"),
+            "setup":self.setup.as_ref().map(setup::Setup::view), "guided":true})
     }
     fn resolve(&self, id: &str) -> Result<(Model, PathBuf, PathBuf)> {
         if self.loading.is_some() {
@@ -520,8 +478,13 @@ impl Studio {
             .iter()
             .find(|m| m.id == id)
             .ok_or("未找到模型")?;
-        if self.failed_checks.contains_key(id) || self.download.as_ref().is_some_and(|d| d.id == id)
-        {
+        if model.is_draft() {
+            return Err("草稿不能单独启动".into());
+        }
+        if model.imported && !model.contained(&model.path(&self.dir)) {
+            return Err("外部目录已变化，请重新导入".into());
+        }
+        if self.failed_checks.contains_key(id) || self.downloads.pending(id) {
             return Err("模型校验中或已损坏".into());
         }
         let path = model.path(&self.dir);
@@ -533,7 +496,7 @@ impl Studio {
             self.programs.get(kind).cloned().ok_or_else(|| {
                 format!("请在推理节点设置 FASTLLM_HUB_{}", kind.to_ascii_uppercase())
             })?;
-        Ok((model.clone(), program, path))
+        Ok((self.with_draft(model), program, path))
     }
     fn pid(&self) -> Option<u32> {
         self.engine.as_ref()?.child.as_ref().map(|ch| ch.0.id())
@@ -551,11 +514,23 @@ impl Studio {
     fn start_engine(&mut self, s: Start) -> Result<()> {
         let (model, program, path) = self.resolve(&s.id)?;
         fs::create_dir_all(&self.home).map_err(err)?;
-        let weights = if model.local() {
-            None
-        } else {
-            Some(model.lock(&self.dir, false)?)
-        };
+        let mut weights = vec![];
+        if !model.local() {
+            weights.push(model.lock(&self.dir, false)?);
+        }
+        if let Some(p) = &model.draft {
+            let d = self
+                .models
+                .iter()
+                .find(|d| Some(d.id.as_str()) == model.draft_id())
+                .ok_or("草稿已变化")?;
+            if !d.local() {
+                weights.push(d.lock(&self.dir, false)?);
+            }
+            if !d.installed(p) || (d.imported && !d.contained(p)) {
+                return Err("草稿已变化，请重新检查".into());
+            }
+        }
         if !model.installed(&path) {
             return Err("权重发生变化".into());
         }
@@ -585,6 +560,7 @@ impl Studio {
         let kind = model.kind();
         let launch = Launch {
             kind: kind.to_owned(),
+            draft: model.draft.clone(),
             id: s.id.clone(),
             program,
             path,
@@ -640,7 +616,32 @@ impl Studio {
         view
     }
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        if method == "setup.cancel" {
+            self.cancel_setup(parse::<Id>(params)?.id)?;
+            return Ok(self.state());
+        }
+        if method == "studio.state"
+            || method == "setup.begin"
+            || method.starts_with("storage.")
+            || method.starts_with("model.")
+        {
+            self.sync_storage()?;
+        }
         self.tick();
+        if self.setup.as_ref().is_some_and(setup::Setup::running)
+            && matches!(
+                method,
+                "engine.start"
+                    | "release.run"
+                    | "storage.detach"
+                    | "storage.import"
+                    | "model.remove"
+                    | "model.repair"
+                    | "model.verify"
+            )
+        {
+            return Err("正在准备模型，请先取消自动启动或等待完成".into());
+        }
         #[cfg(feature = "release-tools")]
         {
             if updates::METHODS.contains(&method) {
@@ -649,11 +650,24 @@ impl Studio {
             if self.updates.task.is_some()
                 && matches!(
                     method,
-                    "engine.start" | "model.download" | "model.verify" | "model.remove"
+                    "engine.start"
+                        | "model.download"
+                        | "model.install"
+                        | "model.verify"
+                        | "model.remove"
+                        | "model.repair"
+                        | "model.resume"
                 )
             {
                 return Err("请等待组件更新完成".into());
             }
+        }
+        if method.starts_with("storage.") {
+            #[cfg(feature = "release-tools")]
+            if self.updates.task.is_some() {
+                return Err("请等待组件更新完成".into());
+            }
+            return self.storage_call(method, params);
         }
         if method.starts_with("preset.") {
             return presets::manage(&self.home, &self.models, method, params);
@@ -668,6 +682,10 @@ impl Studio {
                 .call(method, params, self.engine.as_ref(), self.history.clone());
         }
         match method {
+            "model.advice" | "model.recheck" if params == json!({}) => {
+                return self.advice(method == "model.recheck")
+            }
+            "setup.begin" => self.begin_setup(params)?,
             "studio.state" if params == json!({}) => {}
             "metrics.recent" if params == json!({}) => return Ok(self.metrics()),
             "model.preflight" => {
@@ -677,12 +695,14 @@ impl Studio {
                     .iter()
                     .find(|m| m.id == id)
                     .ok_or("模型目录已更新，请刷新")?;
+                let model = self.with_draft(model);
                 return self
                     .preflight
-                    .check(model, self.programs.get(model.kind()), self.pid());
+                    .check(&model, self.programs.get(model.kind()), self.pid());
             }
-            "model.download" | "model.verify" => {
-                self.start_download(parse::<Id>(params)?.id, method == "model.verify")?
+            "model.download" | "model.install" | "model.verify" | "model.repair"
+            | "model.pause" | "model.resume" | "model.cancel" | "model.prioritize" => {
+                self.manage_download(method, params)?
             }
             "model.remove" => {
                 #[derive(Deserialize)]
@@ -698,27 +718,24 @@ impl Studio {
                     .iter()
                     .find(|m| m.id == p.id && !m.local() && m.revision == p.revision)
                     .ok_or("请刷新模型列表")?;
-                if self.engine.as_ref().is_some_and(|v| v.launch.id == p.id)
-                    || self.loading.as_ref().is_some_and(|v| v.id == p.id)
-                    || self.download.as_ref().is_some_and(|v| v.id == p.id)
-                {
+                if self.in_use(&p.id) || self.downloads.pending(&p.id) {
                     return Err("请先停止使用模型并暂停下载".into());
                 }
+                self.downloads.own(&self.dir, &self.models)?;
                 model.remove(&self.dir, p.partial)?;
+                self.downloads.forget(&self.dir, &self.models, &p.id)?;
+                if !model.path(&self.dir).exists() && !model.staged(&self.dir).exists() {
+                    self.storage.unpin(&self.dir, &p.id)?;
+                    if let Some(m) = self.models.iter_mut().find(|m| m.id == p.id) {
+                        m.root = None;
+                    }
+                }
                 self.planner.invalidate();
-                self.download_error = None;
+                self.preflight = Default::default();
                 if !p.partial {
                     self.verified.remove(&p.id);
                     self.failed_checks.remove(&p.id);
                 }
-            }
-            "model.pause" => {
-                let id = parse::<Id>(params)?.id;
-                self.download
-                    .as_ref()
-                    .filter(|t| t.id == id)
-                    .ok_or("该下载已结束")?
-                    .stop()
             }
             "engine.plan" => {
                 if let Some(opts) = params.get("options") {
@@ -729,7 +746,10 @@ impl Studio {
                 return self.planner.begin(intent, model, program, path, self.pid());
             }
             "engine.plan.read" => return self.planner.read(&parse::<Id>(params)?.id),
-            "engine.start" => self.start_engine(parse(params)?)?,
+            "engine.start" => {
+                self.start_engine(parse(params)?)?;
+                self.setup = None;
+            }
             "engine.stop" => {
                 let id = parse::<Id>(params)?.id;
                 if let Some(t) = self.loading.as_ref().filter(|t| t.id == id) {
@@ -854,7 +874,7 @@ impl Drop for Studio {
         }
         self.agents.close_web();
         self.engine.take();
-        if let Some(t) = self.download.take() {
+        if let Some(t) = self.downloads.active.take() {
             t.stop();
             let _ = t.finish();
         }

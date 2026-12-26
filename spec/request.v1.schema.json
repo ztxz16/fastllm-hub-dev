@@ -326,6 +326,8 @@
         "method": {
           "enum": [
             "studio.state",
+            "model.advice",
+            "model.recheck",
             "metrics.recent",
             "agent.state",
             "api.state",
@@ -360,8 +362,18 @@
         "method": {
           "enum": [
             "model.preflight",
+            "setup.cancel",
             "model.download",
             "model.pause",
+            "model.resume",
+            "model.prioritize",
+            "model.cancel",
+            "storage.default",
+            "storage.scan",
+            "storage.results",
+            "storage.import",
+            "storage.detach",
+            "storage.remove",
             "engine.stop",
             "engine.plan.read",
             "chat.read",
@@ -952,6 +964,131 @@
               "minLength": 1,
               "maxLength": 64,
               "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "setup.begin"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "ticket"],
+          "properties": {
+            "id": {"$ref": "#/definitions/id"},
+            "ticket": {"$ref": "#/definitions/id"},
+            "storage": {"$ref": "#/definitions/id"},
+            "shared": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["options", "mode", "draft", "peak", "host"],
+              "properties": {
+                "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+                "options": {
+                  "allOf": [
+                    {"$ref": "#/definitions/launchOptions"},
+                    {"not": {"type": "object", "required": ["devices"]}},
+                    {"type": "object", "required": ["engine", "context", "concurrency", "chunk", "draft_tokens", "prefix_cache", "speculative"]}
+                  ]
+                },
+                "mode": {"enum": ["gpu","hybrid"]},
+                "draft": {"type":"integer","minimum":0,"maximum":8},
+                "peak": {"type":"integer","minimum":1,"maximum":1048576},
+                "host": {"type":"integer","minimum":0,"maximum":16777216}
+              }
+            },
+            "draft_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "request_id", "method", "params"],
+      "properties": {
+        "version": {"const": 1},
+        "request_id": {"$ref": "#/definitions/id"},
+        "method": {
+          "const": "model.install"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "revision"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/id"
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "storage": {
+              "$ref": "#/definitions/id"
+            },
+            "draft_revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "request_id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "$ref": "#/definitions/id"
+        },
+        "method": {
+          "const": "model.repair"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "revision"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/id"
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
             }
           }
         }

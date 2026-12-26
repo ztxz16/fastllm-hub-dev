@@ -19,6 +19,9 @@ pub(super) struct Intent {
     pub id: String,
     #[serde(default)]
     options: Options,
+    // A single-card benchmark must not be silently moved to two GPUs.
+    #[serde(skip)]
+    pub(super) single: bool,
 }
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -54,10 +57,10 @@ pub(super) struct Selected {
     pub visible: String,
 }
 #[derive(Clone, Serialize, Debug)]
-struct Gpu {
+pub(super) struct Gpu {
     id: u32,
-    name: String,
-    sm: u32,
+    pub(super) name: String,
+    pub(super) sm: u32,
     total: u32,
     free: u32,
     reclaim: u32,
@@ -65,7 +68,10 @@ struct Gpu {
     uuid: String,
 }
 impl Gpu {
-    fn available(&self) -> u32 {
+    fn supported_by(&self, desc: &Value) -> bool {
+        desc["sm"] == 0 || desc["sm"] == self.sm
+    }
+    pub(super) fn available(&self) -> u32 {
         (self.free + self.reclaim)
             .saturating_sub(1024)
             .min(self.total * 9 / 10)
@@ -202,7 +208,7 @@ pub(super) fn run(cmd: &mut Command, input: Option<&Value>) -> Result<String> {
         thread::sleep(Duration::from_millis(10));
     }
 }
-fn resources(pid: Option<u32>) -> Result<(Vec<Gpu>, u32)> {
+pub(super) fn resources(pid: Option<u32>) -> Result<(Vec<Gpu>, u32)> {
     let smi = |query: &str| {
         run(
             Command::new("nvidia-smi").args([query, "--format=csv,noheader,nounits"]),
@@ -226,9 +232,14 @@ fn resources(pid: Option<u32>) -> Result<(Vec<Gpu>, u32)> {
         host()?.saturating_sub(2048),
     ))
 }
-pub(super) fn probe(program: &Path, kind: &str, request: Option<(&Path, &Value)>) -> Result<Value> {
+pub(super) fn probe(
+    program: &Path,
+    kind: &str,
+    request: Option<(&Path, &Value, Option<&Path>)>,
+) -> Result<Value> {
     let mut cmd = super::models::engine_command(program)?;
-    let raw = if let Some((path, input)) = request {
+    let raw = if let Some((path, input, draft)) = request {
+        Model::set_draft(&mut cmd, kind, draft);
         run(cmd.arg("--plan-json").arg(path), Some(input))?
     } else {
         run(cmd.arg("--describe-json"), None).map_err(|e| {
@@ -289,49 +300,62 @@ impl Preflight {
                 return Ok(json!({"checking":true}));
             }
         }
+        let dflash = Model::draft_key(kind).map(|_| model.draft.is_some());
         let family = model.family.clone();
         let kind = kind.to_owned();
         self.0 = Some((
             model.id.clone(),
             thread::spawn(move || {
-                let desc = probe(&program, &kind, None)?;
-                if desc["family"] != family {
-                    return Err("引擎不支持该模型架构".into());
-                }
+                let desc = describe(&program, &kind, &family)?;
                 let (devices, host) = resources(pid)?;
-                let compatible: Vec<_> = devices
-                    .iter()
-                    .filter(|g| desc["sm"] == 0 || desc["sm"] == g.sm)
-                    .map(|g| json!({"sm":g.sm,"available":g.available()}))
-                    .collect();
-                if compatible.is_empty() {
-                    return Err(format!(
-                        "{kind} 需要 SM{}，当前可见 GPU 不匹配。",
-                        desc["sm"]
-                    ));
-                }
-                // Report only capacity and presence. Never expose device IDs or draft paths.
-                let draft = match kind.as_str() {
-                    "fastq4" => Some("FASTLLM_HUB_FASTQ4_DFLASH_DIR"),
-                    "fastmuse" => Some("FASTLLM_HUB_FASTMUSE_DFLASH_DIR"),
-                    _ => None,
-                };
-                let dflash = draft.map(|key| {
-                    env::var_os(key).map(PathBuf::from).is_some_and(|dir| {
-                        dir.is_absolute()
-                            && dir.join("config.json").is_file()
-                            && dir.join("model.safetensors").is_file()
-                    })
-                });
-                Ok(json!({
-                    "warning":null, "gpus":compatible, "host_mib":host, "dflash":dflash,
-                    "parallel":desc["parallel"], "speculative":desc["speculative"],
-                    "precision":desc["precision"], "memory":desc["memory"], "kv":desc["kv"]
-                }))
+                let (_, mut view) = capacity(&desc, &devices, host)?;
+                view["dflash"] = json!(dflash);
+                view["warning"] = Value::Null;
+                Ok(view)
             }),
         ));
         Ok(json!({"checking":true}))
     }
+}
+
+// Both preflight and installation advice use the planner's order of
+// compatible cards. Capacity reports omit device IDs and filesystem paths.
+pub(super) fn capacity(desc: &Value, devices: &[Gpu], host: u32) -> Result<(Vec<u32>, Value)> {
+    let mut budgets = Vec::new();
+    let mut gpus = Vec::new();
+    for g in devices.iter().filter(|g| g.supported_by(desc)) {
+        let available = g.available();
+        budgets.push(available);
+        gpus.push(json!({"sm":g.sm, "available":available}));
+    }
+    if budgets.is_empty() {
+        return Err(format!(
+            "引擎需要 SM{}，与当前可见 GPU 不匹配。",
+            desc["sm"]
+        ));
+    }
+    let mut view = json!({"gpus":gpus, "host_mib":host});
+    for field in [
+        "parallel",
+        "speculative",
+        "precision",
+        "memory",
+        "kv",
+        "limits",
+    ] {
+        if let Some(value) = desc.get(field) {
+            view[field] = value.clone();
+        }
+    }
+    Ok((budgets, view))
+}
+
+pub(super) fn describe(program: &Path, kind: &str, family: &str) -> Result<Value> {
+    let desc = probe(program, kind, None)?;
+    if desc["family"] != family {
+        return Err("引擎不支持该模型架构".into());
+    }
+    Ok(desc)
 }
 
 struct Preview {
@@ -392,6 +416,7 @@ fn plan(
     path: PathBuf,
     opts: Options,
     pid: Option<u32>,
+    single: bool,
 ) -> Result<Preview> {
     let kind = model.kind();
     if opts
@@ -401,16 +426,13 @@ fn plan(
     {
         return Err("所选引擎与模型架构不兼容".into());
     }
-    let desc = probe(&program, kind, None)?;
-    if desc["family"] != model.family {
-        return Err("引擎不支持该模型架构".into());
-    }
+    let desc = describe(&program, kind, &model.family)?;
     let (all, available) = resources(pid)?;
-    let fits = |g: &&Gpu| desc["sm"] == g.sm || desc["sm"] == 0;
+    let fits = |g: &&Gpu| g.supported_by(&desc);
     let auto = opts.devices.is_empty();
     let dual = opts.parallel.as_deref().is_some_and(|p| p != "auto");
     let parallel = desc["parallel"].as_array().ok_or("引擎未声明并行能力")?;
-    let max_cards = if parallel.is_empty() { 1 } else { 2 };
+    let max_cards = if single || parallel.is_empty() { 1 } else { 2 };
     if opts.devices.len() > max_cards
         || (dual
             && !parallel
@@ -473,7 +495,11 @@ fn plan(
         } else {
             opts.host_mib
         });
-        let mut view = match probe(&program, kind, Some((&path, &input))) {
+        let mut view = match probe(
+            &program,
+            kind,
+            Some((&path, &input, model.draft.as_deref())),
+        ) {
             Ok(v) => v,
             Err(_) if best.is_some() => break,
             Err(e) => return Err(e),
@@ -560,7 +586,7 @@ impl Planner {
             key: key.clone(),
             created: Instant::now(),
             job: Some(thread::spawn(move || {
-                plan(model, program, path, intent.options, pid)
+                plan(model, program, path, intent.options, pid, intent.single)
             })),
             preview: None,
         });
@@ -623,7 +649,11 @@ impl Planner {
         }
         // Re-run before stopping the old engine. A package or checkpoint may
         // have changed while the launch dialog was open.
-        let fresh = probe(program, model.kind(), Some((path, &p.input)))?;
+        let fresh = probe(
+            program,
+            model.kind(),
+            Some((path, &p.input, model.draft.as_deref())),
+        )?;
         if fresh["plans"].get(index) != Some(&selected)
             || fresh["weights_mib"] != p.view["weights_mib"]
         {

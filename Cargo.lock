@@ -858,9 +858,11 @@ name = "fastllm-hub-desktop"
 version = "0.1.0"
 dependencies = [
  "fastllm-hub",
+ "gtk",
  "serde_json",
  "tauri",
  "tauri-build",
+ "windows",
 ]
 
 [[package]]

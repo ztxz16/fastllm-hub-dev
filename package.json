@@ -12,6 +12,7 @@
     "test:updates": "node tools/acceptance.mjs updates",
     "test:gateway": "node tools/acceptance.mjs gateway",
     "test:server": "node tools/acceptance.mjs server",
+    "test:media": "node tools/acceptance.mjs media",
     "test:rust": "node tools/acceptance.mjs rust",
     "desktop": "npm run build && cargo run --locked -p fastllm-hub-desktop",
     "test": "node tools/acceptance.mjs ui"

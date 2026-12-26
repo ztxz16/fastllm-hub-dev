@@ -10,27 +10,84 @@ use std::process::Child;
 
 // Only the node administrator can opt in. No paths, commands or tokens from
 // the HTTP request, the model or an Agent workspace enter this configuration.
-fn fastplugin_env(cmd: &mut Command, root: &Path) -> Result<()> {
-    let Some(config) = env::var_os("FASTPLUGIN_CONFIG") else {
-        return Ok(());
-    };
+fn fastplugin_paths(root: &Path) -> Result<[(&'static str, PathBuf); 3]> {
+    let config = env::var_os("FASTPLUGIN_CONFIG").ok_or("未配置 FastPlugin")?;
     let cli = env::var_os("FASTPLUGIN_CLI").ok_or("FASTPLUGIN_CLI is required")?;
     let node = env::var_os("FASTPLUGIN_NODE")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("node/bin/node"));
-    for (k, p) in [
+    let paths = [
         ("FASTPLUGIN_CONFIG", PathBuf::from(config)),
         ("FASTPLUGIN_CLI", PathBuf::from(cli)),
         ("FASTPLUGIN_NODE", node),
-    ] {
+    ];
+    for (k, p) in &paths {
         if !p.is_absolute() || !p.is_file() {
             return Err(format!(
                 "{k} must point to an installed file (absolute path)"
             ));
         }
-        cmd.env(k, p);
     }
-    Ok(())
+    Ok(paths)
+}
+
+impl Agents {
+    pub(super) fn media_status(&self, agent: &Adapter, selected: Option<&str>) -> &'static str {
+        if env::var_os("FASTPLUGIN_CONFIG").is_none() {
+            return "disabled";
+        }
+        let Some(root) = self.root.as_ref() else {
+            return "no_host";
+        };
+        let Some(version) = selected else {
+            return "no_agent";
+        };
+        if !agent.supports_media(version) {
+            return "upgrade";
+        }
+        if fastplugin_paths(root).is_err() {
+            return "invalid";
+        }
+        "configured"
+    }
+
+    // Probe only during explicit node diagnostics. Run as the same account as
+    // Studio, never as the Hub service account, and expose only known tool names.
+    pub(in crate::studio) fn media_probe(&self) -> Option<Result<(Command, Vec<String>)>> {
+        env::var_os("FASTPLUGIN_CONFIG")?;
+        Some(self.media_command())
+    }
+
+    fn media_command(&self) -> Result<(Command, Vec<String>)> {
+        let root = self
+            .root
+            .as_ref()
+            .ok_or("请在 Linux 节点配置 Agent 运行目录")?;
+        let agent = self.adapter("fastagent")?;
+        let selected = agent.selection(root).ok_or("尚未安装 FastAgent")?;
+        if !agent.supports_media(&selected) {
+            return Err(
+                "当前 FastAgent 安装包未声明媒体支持，请切换到支持 FastPlugin 的版本".into(),
+            );
+        }
+        let [(_, config), (_, cli), (_, node)] = fastplugin_paths(root)?;
+        let mut cmd = command(root, RUNNER, &root.join("fastagent"))?;
+        cmd.current_dir(root)
+            .arg(node)
+            .arg(cli)
+            .arg("tools")
+            .arg("--config")
+            .arg(config);
+        let tools = self
+            .media
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|m| m["capabilities"].as_array().into_iter().flatten())
+            .filter_map(|v| v.as_str().map(|s| s.replace('.', "_")))
+            .collect();
+        Ok((cmd, tools))
+    }
 }
 
 #[derive(Deserialize)]
@@ -332,16 +389,21 @@ impl Agents {
         if !e.supports("messages") || e.launch.context < 4096 {
             return Err("模型需要支持 Messages 或 Chat 且上下文至少为 4096".into());
         }
-        if ![
-            "/usr/sbin/ip",
-            "/usr/bin/ip",
-            "/usr/sbin/ifconfig",
-            "/sbin/ip",
-        ]
-        .iter()
-        .any(|p| Path::new(p).is_file())
+        // Studio 0.1.2 gained its own isolated loopback fallback for minimal Linux images.
+        let fallback = semver::Version::parse(&version)
+            .is_ok_and(|v| v >= semver::Version::new(0, 1, 2))
+            && Path::new("/usr/bin/python3").is_file();
+        if !fallback
+            && ![
+                "/usr/sbin/ip",
+                "/usr/bin/ip",
+                "/usr/sbin/ifconfig",
+                "/sbin/ip",
+            ]
+            .iter()
+            .any(|p| Path::new(p).is_file())
         {
-            return Err("FastAgent 沙箱需要 iproute2 或 net-tools，请在推理节点安装后重试".into());
+            return Err("FastAgent 沙箱需要 iproute2 或 net-tools。0.1.2 起也可使用节点已有的 /usr/bin/python3。".into());
         }
         for exe in [
             "/usr/bin/git",
@@ -382,7 +444,9 @@ impl Agents {
         if let Some(rt) = workspace::runtime(&root) {
             cmd.env("FASTAGENT_HUB_PROJECTS", rt.join("workspace"));
         }
-        fastplugin_env(&mut cmd, &root)?;
+        if env::var_os("FASTPLUGIN_CONFIG").is_some() && a.supports_media(&version) {
+            cmd.envs(fastplugin_paths(&root)?);
+        }
         let mut child = cmd
             .current_dir(&data)
             .arg(a.bin(&dir))

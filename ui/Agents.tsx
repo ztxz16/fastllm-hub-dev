@@ -337,6 +337,48 @@ function JobView({ job, node, close }: { job: AgentReport; node: NodeState; clos
   )
 }
 
+const mediaTools: Record<string, string> = {
+  'image.generate': '文生图',
+  'image.edit': '图片编辑',
+  'video.generate': '文生视频',
+  'video.animate': '首尾帧动画',
+  'world.create': '创建世界',
+  'world.move': '连续移动',
+}
+
+function MediaCatalog({ media }: { media: NonNullable<AgentState['fastplugin']> }) {
+  const note = {
+    disabled: '节点未启用。由管理员配置 FastPlugin 后，FastAgent 可按授权调用媒体工具。',
+    no_host: '请先在 Linux 节点配置 Agent 运行目录。',
+    no_agent: '请安装支持 FastPlugin 的 FastAgent。',
+    upgrade: '请在「管理 Agent 版本」安装 FastAgent 的推荐版本并切换到该版本。',
+    invalid: '插件路径无效。请检查节点的 FastPlugin 配置、CLI 和 Node.js。',
+    configured: '已配置。请运行环境诊断检查在线工具，使用 FastAgent 时需开启写入权限。',
+  }[media.status]
+  return (
+    <details className="fh-plugins">
+      <summary>
+        FastPlugin · {media.catalog.length} 个媒体引擎
+        {media.status === 'disabled'
+          ? ' · 未启用'
+          : media.status === 'configured'
+            ? ' · 已配置'
+            : ' · 需处理'}
+      </summary>
+      <p>{note}</p>
+      {media.catalog.map((m) => (
+        <div key={m.engine} className="fh-detail">
+          <b>{m.name}</b>
+          <span>
+            {m.model} · {m.capabilities.map((c) => mediaTools[c] ?? c).join('、')}
+          </span>
+        </div>
+      ))}
+      <small>以上为兼容清单。媒体服务独立部署，实际可用工具受节点授权和路由限制。</small>
+    </details>
+  )
+}
+
 export function UpdateCenter({ info }: { info: StudioState }) {
   const node = useNode()
   const [versions, show] = useState(false)
@@ -370,6 +412,7 @@ export function UpdateCenter({ info }: { info: StudioState }) {
         </span>
       </div>
       <Updates idle={info.engine.status === 'idle'} />
+      {node.state?.fastplugin && <MediaCatalog media={node.state.fastplugin} />}
       {agents.map((a) => (
         <div className="fh-detail" key={a.id}>
           <b>{a.name}</b>

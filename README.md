@@ -35,6 +35,8 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 
 ## Agent 子页面
 
+在「运行管理 → 更新中心 → FastPlugin」查看[媒体引擎与部署要求](spec/FASTPLUGIN.md)。FastAgent 0.1.2 可通过 FastPlugin 调用节点已授权的图片、视频和交互世界工具。已安装 0.1.1 的用户需在版本管理中安装并切换到 0.1.2。
+
 - FastAgent 使用原生 Studio。项目、会话、文件审阅和撤销记录保存在节点，模型和上下文由 Hub 管理。支持在隔离环境中执行命令，默认审阅后写入。[安装与使用](spec/HEADLESS.md#fastagent)
 - DeepSeek Harness 默认打开随所选版本发布的官方 Web 工作区。顶部可返回 FastLLM Hub、切换版本、停止工作区或访问旧版会话。官方会话保存在推理节点。[启用节点工作区](spec/HEADLESS.md#节点工作区)后，可从原生目录选择器打开项目、浏览文件和保存修改。
 - Codex 使用官方 app-server 创建和恢复线程。FastLLM Hub 提供任务侧栏、输入框和补丁审阅界面。节点保存已发送的内容和回复，本机删除会话只清理客户端记录。

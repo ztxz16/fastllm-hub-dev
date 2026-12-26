@@ -60,7 +60,9 @@ fastllm-hub attach 8000 --port 17861
 
 ```sh
 fastllm-hub agent list
-fastllm-hub agent install fastagent 0.1.1
+fastllm-hub agent plugins
+fastllm-hub agent install fastagent 0.1.2
+fastllm-hub agent select fastagent 0.1.2
 fastllm-hub agent open
 fastllm-hub agent send "阅读当前项目的 README，概括主要功能"
 fastllm-hub agent state

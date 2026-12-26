@@ -55,16 +55,18 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17861:127.0.0.1:17861 user@serve
 
 ## 启用 Agent
 
+可选的图片、视频和交互世界工具通过 [FastPlugin](FASTPLUGIN.md) 接入。使用 `fastllm-hub agent plugins` 查看节点的兼容清单和配置状态。
+
 ### FastAgent
 
-使用 Linux x86_64 单用户节点。需要 glibc 2.39、Git、Bash、GNU tar、coreutils、util-linux、iproute2 或 net-tools，以及用户、挂载、进程、网络命名空间和递归只读挂载支持。FastAgent 不使用 npm。下例以普通用户运行。
+使用 Linux x86_64 单用户节点。需要 glibc 2.39、Git、Bash、GNU tar、coreutils、util-linux，以及用户、挂载、进程、网络命名空间和递归只读挂载支持。沙箱优先使用 iproute2 或 net-tools。FastAgent 0.1.2 起也可使用节点已有的 `/usr/bin/python3` 启用隔离网络的回环接口。FastAgent 不使用 npm。下例以普通用户运行。
 
 ```sh
 export FASTLLM_HUB_AGENT_HOME="$HOME/.local/share/fastllm-hub-agents"
 mkdir -p "$FASTLLM_HUB_AGENT_HOME/jobs" "$FASTLLM_HUB_AGENT_HOME/cache"
 chmod 700 "$FASTLLM_HUB_AGENT_HOME"
 # 可选，离线预置与 Hub 清单匹配的原始包
-# cp fastagent-0.1.1-linux-x86_64.tar.gz "$FASTLLM_HUB_AGENT_HOME/cache/"
+# cp fastagent-0.1.2-linux-x86_64.tar.gz "$FASTLLM_HUB_AGENT_HOME/cache/"
 fastllm-hub serve 17861
 ```
 

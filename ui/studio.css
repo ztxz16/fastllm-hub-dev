@@ -836,6 +836,22 @@
   font-weight: 550;
   margin-top: 3px;
 }
+.fh-plugins {
+  border-block: 1px solid #dfe7e5;
+  padding: 12px 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.fh-plugins summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.fh-plugins .fh-detail {
+  margin-bottom: 8px;
+}
+.fh-plugins .fh-detail b {
+  width: 112px;
+}
 .fh-detail {
   display: flex;
   gap: 15px;

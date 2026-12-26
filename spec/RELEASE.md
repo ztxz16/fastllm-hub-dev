@@ -139,6 +139,8 @@ FastQ4、FastNano、FastMuse 每个 SM 独立打包，Hub 仅显示与节点可�
 
 ### 首装包和运行库
 
+打包 FastAgent 前核对版本清单与归档内的 `bin/studio`、`bin/studio-box.sh`。声明 [FastPlugin](FASTPLUGIN.md) 支持的版本须包含三个配置入口。当前推荐的 Linux x86_64 原包为 `fastagent-0.1.2-linux-x86_64.tar.gz`，应列入 `agentArchives`。0.1.1 仅供回退，不提供媒体工具。媒体引擎及其依赖在各自仓库独立构建与更新。
+
 使用 Node.js 24、Git 和完整版 Hub 组装。构建脚本读取独立核对的公钥文件，将频道和公钥固定到程序中，并映射开发机上的目录。签名种子单独保管，编译无需种子。示例在各自的构建机运行，输出在 `.local/build-<系统>/<目标>/release/`。
 
 ```sh
@@ -180,7 +182,7 @@ GitHub 和 ModelScope 的仓库权限各自管理。发布机的写入权限与�
 Linux 引擎发布时使用 `-DFASTLLM_PORTABLE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`，避免将构建机的本机 CPU 选项用于所有通用源文件。保留专用指令集的独立编译单元。FastNano 的常规 Linux 目标已不使用 native 调优。Windows 单独核对所选目标的最低指令集。构建 Rust 产物时可用 `--remap-path-prefix` 映射用户目录与 Cargo 缓存路径。将以下命令中的目录替换为实际克隆位置。
 
 ```sh
-node tools/inventory.mjs .local/review ../fastllm-runtime ../fastq4 ../fastnano ../fastmuse ../fastdsv41 ../fastagent
+node tools/inventory.mjs .local/review ../fastllm-runtime ../fastq4 ../fastnano ../fastmuse ../fastdsv41 ../fasthy4flash ../fastagent ../fastplugin ../fastqwenimage ../fasth3image ../fasth3 ../fastnomas
 ```
 
 输出为依赖和许可审阅清单，涵盖锁文件中的开发、可选依赖及仓库声明。最终分发范围与许可证文本需按实际二进制核对。

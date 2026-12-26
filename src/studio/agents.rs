@@ -53,6 +53,8 @@ struct Adapter {
     #[serde(default)]
     files: std::collections::HashMap<String, [String; 2]>,
     #[serde(default)]
+    fastplugin: Vec<String>,
+    #[serde(default)]
     suffix: String,
     entry: String,
     versions: Vec<(String, String)>,
@@ -107,6 +109,7 @@ struct Worker {
 }
 pub struct Agents {
     root: Option<PathBuf>,
+    media: Value,
     adapters: Vec<Adapter>,
     work: Option<Worker>,
     history: VecDeque<Report>,
@@ -115,6 +118,10 @@ pub struct Agents {
     pub(super) slot: super::gateway::Slot,
 }
 impl Adapter {
+    fn supports_media(&self, version: &str) -> bool {
+        self.fastplugin.iter().any(|v| v == version)
+    }
+
     fn digest(&self, v: &str) -> Result<&str> {
         self.versions
             .iter()
@@ -196,6 +203,7 @@ impl Agents {
             });
         Ok(Self {
             root,
+            media: serde_json::from_str(include_str!("plugins.json")).map_err(err)?,
             adapters: serde_json::from_str(include_str!("agents.json")).map_err(err)?,
             work: None,
             history: VecDeque::new(),
@@ -243,11 +251,15 @@ impl Agents {
         }
     }
     fn state(&self) -> Value {
+        let mut media_status = "disabled";
         let entries: Vec<_> = self
             .adapters
             .iter()
             .map(|a| {
                 let selected = self.root.as_ref().and_then(|p| a.selection(p));
+                if a.id == "fastagent" {
+                    media_status = self.media_status(a, selected.as_deref());
+                }
                 let versions: Vec<_> = a
                     .versions
                     .iter()
@@ -274,7 +286,12 @@ impl Agents {
             .as_deref()
             .and_then(workspace::runtime)
             .map(|r| workspace::list(&r.join("workspace")));
-        json!({"browser_installed":self.root.as_ref().is_some_and(|p|p.join("fastagent/bin/bwrap").is_file()&&p.join("fastagent/bin/chromium/chrome-headless-shell").is_file()),"workspaces":workspaces,"web":self.web.as_ref().map(|w|w.state()),"enabled":self.root.is_some(),"agents":entries,"current":current,"history":past})
+        json!({
+            "browser_installed":self.root.as_ref().is_some_and(|p|p.join("fastagent/bin/bwrap").is_file()&&p.join("fastagent/bin/chromium/chrome-headless-shell").is_file()),
+            "fastplugin": {"catalog":self.media, "status":media_status},
+            "workspaces":workspaces, "web":self.web.as_ref().map(|w|w.state()),
+            "enabled":self.root.is_some(), "agents":entries, "current":current, "history":past
+        })
     }
     pub fn call(
         &mut self,

@@ -9,6 +9,24 @@ import { zstdDecompressSync } from 'node:zlib'
 const digest = (data) => createHash('sha256').update(data).digest('hex')
 const describe = (file) => ({ bytes: statSync(file).size, sha256: digest(readFileSync(file)) })
 
+// Inspect the versioned Linux bundle without extracting or executing its programs.
+export function studioFiles(file, version, media) {
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  return ['studio', 'studio-box.sh'].map((name) => {
+    const entry = 'fastagent-' + version + '-linux-x86_64/bin/' + name
+    const data = execFileSync('tar', ['-xOf', file, entry], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
+    assert.ok(data.length, 'empty archive member ' + entry)
+    if (name === 'studio') {
+      assert.ok(data.includes('FASTAGENT_HUB_INSTANCE'), 'missing Hub integration')
+      if (media) {
+        for (const field of ['FASTPLUGIN_NODE', 'FASTPLUGIN_CONFIG', 'FASTPLUGIN_CLI'])
+          assert.ok(data.includes(field), 'missing Studio support for ' + field)
+      }
+    }
+    return digest(data)
+  })
+}
+
 // Inspect the ELF dynamic section without invoking a binary or using ldd.
 export function linuxRequirements(pkg, entries, previous, rehearsal) {
   const supplied = new Set(pkg.files.map((file) => basename(file)))
@@ -54,6 +72,11 @@ export function archives({ cfg, feed, output, temp, key, rehearsal }) {
     copyFileSync(file, asset(name))
     const blob = describe(asset(name))
     assert.equal(blob.sha256, pin[1], 'FastAgent archive differs from Hub pin')
+    assert.deepEqual(
+      studioFiles(asset(name), pin[0], pins.fastplugin.includes(pin[0])),
+      pins.files[pin[0]],
+      'Studio files differ from Hub pins',
+    )
     downloads[name] = blob
   }
   for (const os of ['linux', 'windows']) {

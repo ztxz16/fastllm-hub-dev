@@ -431,6 +431,10 @@ export type AgentWeb = {
   path: string | null
 }
 export type AgentState = {
+  fastplugin?: {
+    status: 'disabled' | 'no_host' | 'no_agent' | 'upgrade' | 'invalid' | 'configured'
+    catalog: { engine: string; name: string; model: string; capabilities: string[] }[]
+  }
   browser_installed?: boolean
   workspaces?: string[] | null
   web?: AgentWeb | null

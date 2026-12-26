@@ -29,7 +29,7 @@ for (const repo of [process.cwd(), ...roots]) {
   const files = git('ls-files', '--cached', '--others', '--exclude-standard', '-z')
     .split('\0')
     .filter(Boolean)
-  const notices = files.filter((f) => /(^|\/)(license|notice|copying|copyright)([.\-_][\w.\-]+)?$/i.test(f))
+  const notices = files.filter((f) => /(^|\/)(license|notice|copying|copyright|third[-_]party)([.\-_][\w.\-]+)?$/i.test(f))
   summary.repositories.push({
     name,
     base: git('rev-parse', 'HEAD'),

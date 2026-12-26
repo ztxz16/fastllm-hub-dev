@@ -1,0 +1,26 @@
+[
+  {
+    "engine": "fastqwenimage",
+    "name": "FastQwenImage",
+    "model": "Qwen-Image-2.1",
+    "capabilities": ["image.generate", "image.edit"]
+  },
+  {
+    "engine": "fasth3image",
+    "name": "FastH3Image",
+    "model": "MiniMax-H3-Image",
+    "capabilities": ["image.generate", "image.edit"]
+  },
+  {
+    "engine": "fasth3",
+    "name": "FastH3",
+    "model": "MiniMax-H3 / Pika-H3-Flex",
+    "capabilities": ["video.generate", "video.animate"]
+  },
+  {
+    "engine": "fastnomas",
+    "name": "FastNomas",
+    "model": "HY-NOMAS",
+    "capabilities": ["world.create", "world.move"]
+  }
+]

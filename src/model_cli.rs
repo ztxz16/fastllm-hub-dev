@@ -36,7 +36,7 @@ pub const HELP: &str = r#"
   serve MODEL|DIR [--port 8000]    start Web UI and authenticated inference API
   probe ENGINE_PORT                  check Engine API and metrics
   attach ENGINE_PORT [--port PORT] expose a local Engine API v1 through Hub
-  agent list | install NAME VERSION | select NAME VERSION
+  agent list | plugins | install NAME VERSION | select NAME VERSION
   agent browser install [CHROME_ZIP VENDOR_TGZ]   optional, on the Linux node
   agent open | state | threads | send TEXT | diff | interrupt | close
   ps | stop | bench [card] | api-key      manage the current node
@@ -748,6 +748,11 @@ fn agent(node: &mut Node, words: &[&str], port: u16) -> Result<()> {
     }
     let state = node.call("agent.state", json!({}))?;
     match words {
+        ["plugins"] => {
+            let plugins = state.get("fastplugin").ok_or("请先升级节点上的 Hub")?;
+            println!("{plugins}");
+            return Ok(());
+        }
         ["list"] => {
             println!("{state}");
             return Ok(());

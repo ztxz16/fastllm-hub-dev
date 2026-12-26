@@ -8,6 +8,31 @@ use crate::studio::{
 };
 use std::process::Child;
 
+// Only the node administrator can opt in. No paths, commands or tokens from
+// the HTTP request, the model or an Agent workspace enter this configuration.
+fn fastplugin_env(cmd: &mut Command, root: &Path) -> Result<()> {
+    let Some(config) = env::var_os("FASTPLUGIN_CONFIG") else {
+        return Ok(());
+    };
+    let cli = env::var_os("FASTPLUGIN_CLI").ok_or("FASTPLUGIN_CLI is required")?;
+    let node = env::var_os("FASTPLUGIN_NODE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("node/bin/node"));
+    for (k, p) in [
+        ("FASTPLUGIN_CONFIG", PathBuf::from(config)),
+        ("FASTPLUGIN_CLI", PathBuf::from(cli)),
+        ("FASTPLUGIN_NODE", node),
+    ] {
+        if !p.is_absolute() || !p.is_file() {
+            return Err(format!(
+                "{k} must point to an installed file (absolute path)"
+            ));
+        }
+        cmd.env(k, p);
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Open {
@@ -357,6 +382,7 @@ impl Agents {
         if let Some(rt) = workspace::runtime(&root) {
             cmd.env("FASTAGENT_HUB_PROJECTS", rt.join("workspace"));
         }
+        fastplugin_env(&mut cmd, &root)?;
         let mut child = cmd
             .current_dir(&data)
             .arg(a.bin(&dir))

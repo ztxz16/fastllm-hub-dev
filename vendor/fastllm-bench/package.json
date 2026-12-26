@@ -1,0 +1,22 @@
+{
+  "name": "fastllm-bench",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "source": "https://github.com/ztxz16/fastllm-bench",
+  "revision": "996c7e135ac936e0a42831a4f6e28d112518f335",
+  "sha256": {
+    "core/types.d.ts": "135253a8071b25fb02e3c499b8e729487b4aba7ba28ef59bb923a7cd03d372e6",
+    "core/share.js": "67d22563359294d587e6b7856f8fb1e0d16b13e7d6a0928c58b172082bd83cbd",
+    "core/share.d.ts": "a05286b52cb5cce20846f75320bd580692ad8e04579a1334d0694b14fa321cd1",
+    "core/metrics.js": "8c382e91ad55c92f5c61b55ac7241c1bc5a62db118811becb92678197f8dcfd0",
+    "core/metrics.d.ts": "75015982c5830451ddebd6f566d69a71162feb01213b432d6fbd36ae1483a908",
+    "core/report.js": "bb1052468e8b3711a531662221987dbeb1b0e2cc75d91f29e68914be0855e110",
+    "core/report.d.ts": "9d9468f14f924dedb79d28f47e94190d219eac0826f5df7d626bdca6a06e0655",
+    "render/text.js": "97adee1c2088ec4dca913e5dec0d1ee5584d7879e0305a0a8776b8d68f66064b",
+    "render/text.d.ts": "be203d330ae35fdd36c6380dc8f733830b56d6eb9df69b13ed705d074c445b7a",
+    "render/canvas.js": "924ae5036143bca12aa64b1ad313b5a9d86131cb09d9f1cd8619d7f3cf61636a",
+    "render/canvas.d.ts": "465de2e1740246c2688aba0e099b0b4d43e5a38588999ad4abfc73fb928cd132",
+    "builtin.rs": "2393449de6e4aa064e86f8810f34fe6fa0a202f0b1f2539326bbe217fc19ca65"
+  }
+}

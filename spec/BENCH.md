@@ -16,7 +16,7 @@ fastllm-hub serve qwen4 --port 8000 --context 8K --concurrency 1 --speculative o
 fastllm-hub --connect 8000 bench card --json > result.json
 ```
 
-使用 UTF-8 保存输出。用浏览器打开离线工具，导入一份或多份结果即可比较、切换语言和下载 CSV。工具接受命令行的 `fastllm.capture.v1` 和工作台的 `fastllm.bench.v1`，用逐轮数据重新计算指标。导入文件中的命令不会进入导出结果。每次最多保留 64 份报告，单份不超过 64 KiB。页面在本地处理结果，刷新后清空。构建工具用 `npm ci` 和 `npm run build:site` 生成单文件 `.local/site/index.html`，可独立放到 [fastllm.com.cn](https://fastllm.com.cn) 的静态目录。
+使用 UTF-8 保存输出。用浏览器打开离线工具，导入一份或多份结果即可比较、切换语言和下载 CSV。工具接受命令行的 `fastllm.capture.v1` 和工作台的 `fastllm.bench.v1`，用逐轮数据重新计算指标。导入文件中的命令不会进入导出结果。每次最多保留 64 份报告，单份不超过 64 KiB。页面在本地处理结果，刷新后清空。可以使用 [FastLLM Bench](https://fastllm.com.cn/bench/) 或离线保存的单文件页面。
 
 ## 分享启动配置
 
@@ -28,7 +28,7 @@ fastllm-hub --connect 8000 bench card --json > result.json
 
 分享不包含设备编号、节点地址、文件路径、对话或密钥。校验码用来发现抄写错误，无法证明数据来源或测速真实性。
 
-二维码使用 `https://fastllm.com.cn/bench/#FLH2-…`。将 `npm run build:site` 生成的单文件部署为 `/bench/index.html`。配置只放在 URL 片段中，静态页面在浏览器本地解析。也可以离线将完整链接直接粘贴到 Hub。旧报告缺少必要参数时保留原测速图，不推断配置。
+二维码使用 `https://fastllm.com.cn/bench/#FLH2-…`。配置只放在 URL 片段中，静态页面在浏览器本地解析。也可以离线将完整链接直接粘贴到 Hub。旧报告缺少必要参数时保留原测速图，不推断配置。
 
 ## 指标口径
 
@@ -38,6 +38,8 @@ fastllm-hub --connect 8000 bench card --json > result.json
 - 比较时同时列出显卡物理容量、显存预算、模型版本、上下文、计算精度、KV、推测配置、前缀命中和实际输出。机器型号、内存和驱动缺失时不推算。外部挂载不声明 ModelScope 下载版本。
 - 图片和表格标注本地自测。原始采集未签名，不能用于自动认证。分享前核对配置，勿附带节点密钥、任意启动日志、对话、工作区或外部项目。
 
-## 可复现的 Agent 示例
+## 模块维护
 
-[GPU Shift 01](../examples/gpu-shift/README.md) 是一份独立的排程器练习。给不同助手分别准备干净副本，保留相同任务和预算，记录补丁交付时间、测试通过数及人工干预。它不衡量 GPU 显存或推理速度，离线页面也可下载这三个文件。
+测速统计、报告、图片绘制和分享码由独立的 FastLLM Bench 维护。Hub 提供测速请求、设备选择、文件保存、资源预检和启动。固定版本及文件摘要见 [Bench 清单](../vendor/fastllm-bench/package.json)。单独构建 Hub 无需获取 Bench 仓库。
+
+更新模块时，在 Bench 源码目录执行 `npm run sync -- hub <Hub 目录>`，用相同命令追加 `--check` 校验后随 Hub 提交。网站和离线报告工具在 Bench 中构建。

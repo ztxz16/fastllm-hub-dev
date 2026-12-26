@@ -764,18 +764,14 @@ impl Studio {
                 let bench = method == "bench.run";
                 let p: Generate = if bench {
                     let id = parse::<Id>(params)?.id;
-                    let context =
-                        "A server processes the input and generates a sequence of tokens. "
-                            .repeat(64);
-                    let content=format!("{context}\nList the integers from 1 to 300 in order, separated by spaces. Only return the numbers.");
                     Generate {
                         id,
                         messages: vec![engine::Message {
                             role: "user".into(),
-                            content,
+                            content: crate::bench::prompt(),
                         }],
-                        temperature: 0.,
-                        max_tokens: 128,
+                        temperature: crate::bench::TEMPERATURE,
+                        max_tokens: crate::bench::MAX_TOKENS,
                     }
                 } else {
                     parse(params)?

@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Download, Copy, Languages } from 'lucide-react'
 import { markdown, type BenchReport } from './bench'
-import { draw, qrNotice } from './benchCanvas'
+import { draw, qrNotice } from '../vendor/fastllm-bench/render/canvas.js'
 
 export function BenchCard({ value, close }: { value: BenchReport; close: () => void }) {
   const [en, english] = useState(false),

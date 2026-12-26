@@ -1,6 +1,7 @@
 //! End user commands use the same Studio protocol as the desktop and Web UI.
 use crate::server;
 use fastllm_hub::{
+    bench,
     catalog::Result,
     control::{Request, MAX_REQUEST},
     relay::Relay,
@@ -282,23 +283,11 @@ impl Node {
             if question.is_none() {
                 let n = out["tokens"].as_u64().unwrap_or_default();
                 let first = out["first_us"].as_u64().unwrap_or_default();
-                let dt = out["last_us"]
-                    .as_u64()
-                    .unwrap_or_default()
-                    .saturating_sub(first);
-                let rate = |count: u64, us: u64| {
-                    if us > 0 && count > 0 {
-                        json!(count as f64 * 1e6 / us as f64)
-                    } else {
-                        Value::Null
-                    }
-                };
-                out["decode_tps"] = rate(n.saturating_sub(1), dt);
-                let fresh = out["prompt"]
-                    .as_u64()
-                    .unwrap_or_default()
-                    .saturating_sub(out["cached"].as_u64().unwrap_or_default());
-                out["prefill_tps"] = rate(fresh, first);
+                let last = out["last_us"].as_u64().unwrap_or_default();
+                let prompt = out["prompt"].as_u64().unwrap_or_default();
+                let cached = out["cached"].as_u64().unwrap_or_default();
+                out["decode_tps"] = json!(bench::decode(n, first, last));
+                out["prefill_tps"] = json!(bench::prefill(prompt, cached, first));
                 if !as_json {
                     let speed =
                         |v: &Value| v.as_f64().map_or_else(|| "—".into(), |v| format!("{v:.1}"));
@@ -1135,7 +1124,7 @@ pub fn run(input: &[&str]) -> Result<()> {
             }
             let mut rounds = vec![];
             let _ = node.call("metrics.recent", json!({}))?;
-            for _ in 0..4 {
+            for _ in 0..bench::ROUNDS {
                 let out = node.generate(id, None, 0, true, true)?;
                 if node.state()?["engine"]["instance"] != e["instance"]
                     || out["decode_tps"].is_null()

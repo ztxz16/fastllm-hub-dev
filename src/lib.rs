@@ -1,4 +1,6 @@
 pub const PROTOCOL: u32 = 1;
+#[path = "../vendor/fastllm-bench/builtin.rs"]
+pub mod bench;
 pub mod catalog;
 pub mod control;
 pub mod relay;

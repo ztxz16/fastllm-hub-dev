@@ -1,5 +1,5 @@
 import { BenchCard } from './BenchCard'
-import { measure, report as makeReport, type BenchReport, type Round } from './bench'
+import { measure, workload, report as makeReport, type BenchReport, type Round } from './bench'
 import { useEffect, useState, useRef } from 'react'
 import {
   Activity,
@@ -551,7 +551,7 @@ export function Dashboard({
           <button
             className="fh-btn"
             disabled={!ready || !!data?.phase || !info.engine.plan || !info.engine.instance}
-            onClick={() => run(4)}
+            onClick={() => run(workload.rounds)}
             title="固定输入连续测试 4 次，本地生成速度图和可复现报告"
           >
             四轮测速出图

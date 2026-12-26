@@ -46,6 +46,7 @@ struct Options {
 }
 #[derive(Clone)]
 pub(super) struct Selected {
+    pub mapped_bytes: u64,
     pub options: Value,
     pub input: Value,
     pub plan: Value,
@@ -230,8 +231,9 @@ pub(super) fn probe(program: &Path, kind: &str, request: Option<(&Path, &Value)>
     let raw = if let Some((path, input)) = request {
         run(cmd.arg("--plan-json").arg(path), Some(input))?
     } else {
-        run(cmd.arg("--describe-json"), None)
-            .map_err(|_| "该引擎未提供 Launch v1，请更新引擎或使用兼容启动")?
+        run(cmd.arg("--describe-json"), None).map_err(|e| {
+            format!("无法读取 {kind} 的 Launch v1 描述，请检查运行库或引擎版本。{e}")
+        })?
     };
     let response = raw
         .lines()
@@ -250,6 +252,86 @@ pub(super) fn probe(program: &Path, kind: &str, request: Option<(&Path, &Value)>
         return Err("引擎身份或规划协议不匹配".into());
     }
     Ok(response)
+}
+
+#[derive(Default)]
+pub(super) struct Preflight(Option<(String, thread::JoinHandle<Result<Value>>)>);
+
+impl Preflight {
+    // Only on demand. Do not hold the Studio lock while running either probe.
+    pub fn check(
+        &mut self,
+        model: &Model,
+        program: Option<&PathBuf>,
+        pid: Option<u32>,
+    ) -> Result<Value> {
+        let kind = model.kind();
+        let Some(program) = program.cloned() else {
+            return Ok(
+                json!({"warning":format!("此节点未安装 {kind}。请在运行管理的更新中心安装兼容引擎。")}),
+            );
+        };
+        if let Some((id, job)) = &self.0 {
+            if id == &model.id && job.is_finished() {
+                let outcome = self
+                    .0
+                    .take()
+                    .unwrap()
+                    .1
+                    .join()
+                    .map_err(|_| "环境检查异常退出")?;
+                return Ok(outcome.unwrap_or_else(|e| json!({"warning":e})));
+            }
+            if !job.is_finished() {
+                if id != &model.id {
+                    return Err("另一个模型正在检查环境，请稍后重试".into());
+                }
+                return Ok(json!({"checking":true}));
+            }
+        }
+        let family = model.family.clone();
+        let kind = kind.to_owned();
+        self.0 = Some((
+            model.id.clone(),
+            thread::spawn(move || {
+                let desc = probe(&program, &kind, None)?;
+                if desc["family"] != family {
+                    return Err("引擎不支持该模型架构".into());
+                }
+                let (devices, host) = resources(pid)?;
+                let compatible: Vec<_> = devices
+                    .iter()
+                    .filter(|g| desc["sm"] == 0 || desc["sm"] == g.sm)
+                    .map(|g| json!({"sm":g.sm,"available":g.available()}))
+                    .collect();
+                if compatible.is_empty() {
+                    return Err(format!(
+                        "{kind} 需要 SM{}，当前可见 GPU 不匹配。",
+                        desc["sm"]
+                    ));
+                }
+                // Report only capacity and presence. Never expose device IDs or draft paths.
+                let draft = match kind.as_str() {
+                    "fastq4" => Some("FASTLLM_HUB_FASTQ4_DFLASH_DIR"),
+                    "fastmuse" => Some("FASTLLM_HUB_FASTMUSE_DFLASH_DIR"),
+                    _ => None,
+                };
+                let dflash = draft.map(|key| {
+                    env::var_os(key).map(PathBuf::from).is_some_and(|dir| {
+                        dir.is_absolute()
+                            && dir.join("config.json").is_file()
+                            && dir.join("model.safetensors").is_file()
+                    })
+                });
+                Ok(json!({
+                    "warning":null, "gpus":compatible, "host_mib":host, "dflash":dflash,
+                    "parallel":desc["parallel"], "speculative":desc["speculative"],
+                    "precision":desc["precision"], "memory":desc["memory"], "kv":desc["kv"]
+                }))
+            }),
+        ));
+        Ok(json!({"checking":true}))
+    }
 }
 
 struct Preview {
@@ -563,7 +645,20 @@ impl Planner {
             .join(",");
         let options = p.options.clone();
         self.0.remove(pos);
+        // The Launch v1 table is on-demand for Qwen PLE and mmap Engram.
+        // CPU Engram is copied at startup and stays in the read estimate.
+        let mapped_bytes = if model.kind() == "fastq4"
+            || (model.kind() == "fastdsv41" && input["engram"] != "cpu")
+        {
+            fresh["weights_mib"]["table"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_mul(1 << 20)
+        } else {
+            0
+        };
         Ok(Selected {
+            mapped_bytes,
             options,
             input,
             plan: selected,

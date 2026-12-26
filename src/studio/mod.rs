@@ -13,6 +13,7 @@ mod models;
 mod native;
 mod planner;
 mod presets;
+mod startup;
 pub mod surface;
 #[cfg(feature = "release-tools")]
 pub mod updates;
@@ -96,15 +97,18 @@ impl Drop for ChildGuard {
         let _ = self.0.wait();
     }
 }
-struct Task<T> {
+struct Task<T, P> {
     id: String,
     handle: JoinHandle<Result<T>>,
     cancel: Arc<AtomicBool>,
-    verifying: Arc<AtomicBool>,
     started: Instant,
+    progress: P,
+}
+struct DownloadProgress {
+    verifying: Arc<AtomicBool>,
     initial: u64,
 }
-impl<T> Task<T> {
+impl<T, P> Task<T, P> {
     fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed)
     }
@@ -129,7 +133,8 @@ struct Start {
     candidate: Option<usize>,
 }
 
-const METHODS: [&str; 21] = [
+const METHODS: [&str; 22] = [
+    "model.preflight",
     "model.verify",
     "model.remove",
     "preset.list",
@@ -158,6 +163,7 @@ pub struct Studio {
     demo: Service,
     hardware: hardware::Probe,
     planner: planner::Planner,
+    preflight: planner::Preflight,
     gateway: gateway::Gateway,
     agents: agents::Agents,
     home: PathBuf,
@@ -165,11 +171,11 @@ pub struct Studio {
     models: Vec<Model>,
     programs: std::collections::BTreeMap<&'static str, PathBuf>,
     history: Arc<Mutex<History>>,
-    download: Option<Task<()>>,
+    download: Option<Task<(), DownloadProgress>>,
     download_error: Option<(String, String)>,
     verified: std::collections::BTreeSet<String>,
     failed_checks: std::collections::BTreeMap<String, String>,
-    loading: Option<Task<Engine>>,
+    loading: Option<Task<Engine, Arc<Mutex<startup::Progress>>>>,
     engine: Option<Engine>,
     engine_error: Option<String>,
     chat: Option<Generation>,
@@ -191,6 +197,7 @@ impl Studio {
             demo: Service::fixture()?,
             hardware: Default::default(),
             planner: Default::default(),
+            preflight: Default::default(),
             agents: agents::Agents::new(gateway.slot.clone())?,
             gateway,
             home,
@@ -309,7 +316,11 @@ impl Studio {
         {
             let t = self.loading.take().unwrap();
             #[cfg(feature = "release-tools")]
-            let model_id = t.id.clone();
+            let rollback_kind = if !t.progress.lock().unwrap().timed_out() {
+                self.models.iter().find(|m| m.id == t.id).map(Model::kind)
+            } else {
+                None
+            };
             let cancelled = t.cancelled();
             match t.finish() {
                 Ok(engine) if !cancelled => {
@@ -333,12 +344,7 @@ impl Studio {
                 Err(e) if !cancelled => {
                     self.engine_error = Some(e);
                     #[cfg(feature = "release-tools")]
-                    if let Some(kind) = self
-                        .models
-                        .iter()
-                        .find(|m| m.id == model_id)
-                        .map(Model::kind)
-                    {
+                    if let Some(kind) = rollback_kind {
                         if let Some(program) = self.programs.get(kind) {
                             match updates::health(&self.home, kind, program, false) {
                                 Ok(true) => {
@@ -394,7 +400,7 @@ impl Studio {
             let status = if let Some(t) = active {
                 if t.cancelled() {
                     "pausing"
-                } else if t.verifying.load(Ordering::Relaxed) {
+                } else if t.progress.verifying.load(Ordering::Relaxed) {
                     "verifying"
                 } else {
                     "downloading"
@@ -412,7 +418,7 @@ impl Studio {
             };
             let speed = active
                 .map(|a| {
-                    (offset.saturating_sub(a.initial) as f64
+                    (offset.saturating_sub(a.progress.initial) as f64
                         / a.started.elapsed().as_secs_f64().max(0.1)) as u64
                 })
                 .unwrap_or_default();
@@ -445,7 +451,14 @@ impl Studio {
                 "instance":e.instance.to_string(),"gpus":e.launch.plan.as_ref().map(|p|&p.devices),"pid":self.pid(),"attached":e.child.is_none(),"device":e.device,"loaded_ms":e.loaded_ms
             })
         } else if let Some(t) = &self.loading {
-            json!({"id":t.id,"status":if t.cancelled(){"stopping"}else{"loading"},"elapsed":t.started.elapsed().as_millis()})
+            let elapsed = t.started.elapsed();
+            let progress = t.progress.lock().unwrap();
+            let mut view = progress.view();
+            view["id"] = json!(t.id);
+            view["status"] = json!(if t.cancelled() { "stopping" } else { "loading" });
+            view["elapsed"] = json!(elapsed.as_millis());
+            view["idle_seconds"] = json!(progress.idle(elapsed.as_secs()));
+            view
         } else {
             json!({"status":"idle"})
         };
@@ -486,8 +499,7 @@ impl Studio {
         self.download = Some(Task {
             id,
             cancel,
-            verifying,
-            initial,
+            progress: DownloadProgress { verifying, initial },
             started: Instant::now(),
             handle: thread::spawn(move || {
                 if verify {
@@ -584,13 +596,14 @@ impl Studio {
         let c = cancel.clone();
         self.engine_error = None;
         self.planner.invalidate();
+        let mapped = launch.plan.as_ref().map_or(0, |p| p.mapped_bytes);
+        let progress = Arc::new(Mutex::new(startup::Progress::new(model.size(), mapped)));
         self.loading = Some(Task {
             id: s.id,
             cancel,
             started: Instant::now(),
-            verifying: Arc::new(AtomicBool::new(false)),
-            initial: 0,
-            handle: thread::spawn(move || launch.start(c, weights)),
+            progress: progress.clone(),
+            handle: thread::spawn(move || launch.start(c, weights, progress)),
         });
         Ok(())
     }
@@ -657,6 +670,17 @@ impl Studio {
         match method {
             "studio.state" if params == json!({}) => {}
             "metrics.recent" if params == json!({}) => return Ok(self.metrics()),
+            "model.preflight" => {
+                let id = parse::<Id>(params)?.id;
+                let model = self
+                    .models
+                    .iter()
+                    .find(|m| m.id == id)
+                    .ok_or("模型目录已更新，请刷新")?;
+                return self
+                    .preflight
+                    .check(model, self.programs.get(model.kind()), self.pid());
+            }
             "model.download" | "model.verify" => {
                 self.start_download(parse::<Id>(params)?.id, method == "model.verify")?
             }

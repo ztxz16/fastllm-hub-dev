@@ -359,6 +359,7 @@
         },
         "method": {
           "enum": [
+            "model.preflight",
             "model.download",
             "model.pause",
             "engine.stop",

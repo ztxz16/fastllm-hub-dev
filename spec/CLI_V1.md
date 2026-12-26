@@ -27,7 +27,7 @@ fastllm-hub run qwen4 --preset my-agent --context 32K
 
 - 已有同名模型就绪且未指定启动选项时，`run` 复用进程。指定启动选项会重新规划并启动，替换模型前检查在途请求。只有 `--prompt` 且没有节点时，生成完即释放临时进程。
 - `stop` 卸载当前模型，节点保持可用。`bench` 与仪表盘使用相同的单请求样例。Prefill 估计值用未缓存输入除以首 token 延迟，Decode 使用首末输出时间差。短输出或全缓存时相应速率可能为空。
-- `pull` 使用模型库下载、断点续传和校验逻辑。已安装时直接返回。所有内置模型均用 ModelScope 固定版本。使用 `model verify MODEL` 复核，`model discard MODEL confirm` 清理未完成下载，`model remove MODEL confirm` 移除由 Hub 管理的整套权重。外部挂载不允许删除。
+- `pull` 支持断点续传和校验。交互输出会在下载前检查运行环境并显示警告，仍可预先下载权重。`--json` 保留直接下载行为。已安装时直接返回。所有内置模型均用 ModelScope 固定版本。使用 `model verify MODEL` 复核，`model discard MODEL confirm` 清理未完成下载，`model remove MODEL confirm` 移除由 Hub 管理的整套权重。外部挂载不允许删除。
 - `--json` 输出便于脚本处理。预览用 `--dry-run`，候选编号从 0 开始，`--candidate 1` 选第一个备选。预算不足、固定参数冲突或候选不存在时 Hub 命令以非零状态退出。
 - 服务只监听本机。访问转发后的远程节点时，管理命令显式添加 `--connect 本机端口`。该参数只接受端口号，连接失败即报错。参见[无桌面部署](HEADLESS.md)。
 

@@ -67,7 +67,12 @@ impl Engine {
     }
 }
 impl Launch {
-    pub fn start(self, cancel: Arc<AtomicBool>, weights: Option<File>) -> Result<Engine> {
+    pub fn start(
+        self,
+        cancel: Arc<AtomicBool>,
+        weights: Option<File>,
+        progress: Arc<Mutex<super::startup::Progress>>,
+    ) -> Result<Engine> {
         let started = Instant::now();
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".into());
@@ -141,8 +146,10 @@ impl Launch {
         }
         let http = client(2);
         let health = format!("http://127.0.0.1:{port}/health");
-        let timeout = if self.kind == "fastdsv41" { 3600 } else { 300 };
-        while started.elapsed() < Duration::from_secs(timeout) {
+        let mut next_sample = 0;
+        let mut reader = File::open(&self.log).ok();
+        let mut tail = super::startup::LogTail::default();
+        loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err("已取消".into());
             }
@@ -161,6 +168,23 @@ impl Launch {
                     self.log.display()
                 ));
             }
+            let seconds = started.elapsed().as_secs();
+            if seconds >= next_sample {
+                next_sample = seconds + 1;
+                let log_bytes = fs::metadata(&self.log).map_or(0, |m| m.len());
+                let read_bytes = super::startup::process_reads(&child.0);
+                let lines = reader
+                    .as_mut()
+                    .map(|f| tail.lines(f, log_bytes))
+                    .unwrap_or_default();
+                let mut sample = progress.lock().unwrap();
+                sample.observe(&self.kind, lines);
+                if let Some(reason) =
+                    sample.sample(seconds, log_bytes, read_bytes, self.kind == "fastdsv41")
+                {
+                    return Err(format!("等待引擎就绪超时 · {reason}，已等待 {seconds} 秒。请检查存储速度、内存和日志 {}。", self.log.display()));
+                }
+            }
             if http
                 .get(&health)
                 .config()
@@ -169,6 +193,7 @@ impl Launch {
                 .call()
                 .is_ok_and(|r| r.status() == 200)
             {
+                progress.lock().unwrap().checking();
                 let caps = Capabilities::discover(port, &self.kind, &self.id, self.context)?;
                 if let Some(p) = &self.plan {
                     let c = caps.as_ref().ok_or("引擎未报告实际运行能力")?;
@@ -207,7 +232,6 @@ impl Launch {
             }
             thread::sleep(Duration::from_millis(180));
         }
-        Err("等待引擎就绪超时，已退出".into())
     }
 }
 #[derive(Deserialize, Serialize)]

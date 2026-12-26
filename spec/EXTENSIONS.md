@@ -57,6 +57,7 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 | 方法 | params | 返回内容 |
 | --- | --- | --- |
 | studio.state | 空对象 | 模型、下载进度、运行库、引擎状态及错误 |
+| model.preflight | id | 只检查当前节点的引擎、模型架构和可见 GPU。返回 checking 为 true 时稍后再查，完成后 warning 为空或包含风险说明。不会下载权重 |
 | model.download、model.pause | id | 更新后的工作台状态，下载与验证异步完成 |
 | metrics.recent | 空对象 | 节点硬件、引擎信息、请求样本、活动状态和保存状态，见[节点指标](ENGINE_API.md) |
 | bench.run | 模型 id | 执行固定提示词，使用 chat.read、chat.cancel 查询或取消 |

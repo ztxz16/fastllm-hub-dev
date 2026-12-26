@@ -65,6 +65,36 @@ type Conversation = { id: string; title: string; turns: Turn[]; updated: number 
 const format = (n: number) =>
   n > 1073741824 ? (n / 1073741824).toFixed(2) + ' GiB' : (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MiB'
 const duration = (ms: number) => (ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' 秒')
+function StartupProgress({ engine, name }: { engine: StudioState['engine']; name: string }) {
+  const stopping = engine.status === 'stopping'
+  const stage = engine.stage ?? 'preparing'
+  const phase = stopping ? '正在取消启动' : {
+    preparing: '初始化引擎',
+    weights: '加载模型',
+    experts: '注册专家权重',
+    warmup: '预热与准备推理',
+    checking: '检查推理服务',
+  }[stage]
+  const percent = stopping ? undefined : (engine.stage_percent ?? engine.read_percent ?? undefined)
+  const estimated = percent != null && engine.stage_percent == null
+  const idle = engine.idle_seconds ?? 0
+  return (
+    <div className="fh-startup">
+      <div className="fh-startup-line">
+        <strong>{phase}</strong>
+        <span>{name}</span>
+        {percent != null && <b>{estimated ? '读取参考 ' : '本阶段 '}{percent}%</b>}
+        <span>{duration(engine.elapsed ?? 0)}</span>
+      </div>
+      <progress aria-label={estimated ? '进程读取量相对预计读取量' : phase} value={percent} max={100} />
+      <small>
+        {engine.read_bytes ? '进程已读取 ' + format(engine.read_bytes) : '等待引擎响应'}
+        {estimated && engine.expected_read_bytes ? ' · 预计读取 ' + format(engine.expected_read_bytes) : ''}
+        {idle >= 60 && !stopping ? ' · ' + idle + ' 秒未检测到新进展' : estimated ? ' · 读取比例仅供参考' : ''}
+      </small>
+    </div>
+  )
+}
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const promptIdeas = [
   {
@@ -453,6 +483,25 @@ export function Studio({ blocked }: { blocked: boolean }) {
     }
   }
   const [removeModel, askRemove] = useState<LocalModel>()
+  const [downloadCheck, checkDownload] = useState<{ model: LocalModel; warning?: string }>()
+  useEffect(() => {
+    if (!downloadCheck || downloadCheck.warning) return
+    const { model } = downloadCheck
+    const warn = (warning: string) => checkDownload({ model, warning })
+    return pollVisible(
+      (signal) => call('model.preflight', { id: model.id }, signal),
+      (v) => {
+        if (v.checking) return 350
+        if (v.warning) return warn(v.warning)
+        checkDownload(undefined)
+        void control('model.download', model)
+      },
+      (e) => {
+        warn('暂时无法确认运行环境。' + String(e))
+        return false
+      },
+    )
+  }, [downloadCheck])
   async function removeWeight(m: LocalModel) {
     if (pending || !m.revision) return
     lock(true)
@@ -514,7 +563,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
         disabled={
           !!download || pending || !online || (info?.free_bytes != null && m.size - m.bytes > info.free_bytes)
         }
-        onClick={() => control('model.download', m)}
+        onClick={() => checkDownload({ model: m })}
       >
         <Download />
         {info?.free_bytes != null && m.size - m.bytes > info.free_bytes
@@ -856,6 +905,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
             )}
           </div>
         </div>
+        {loading && engine && <StartupProgress engine={engine} name={active?.name ?? engine.id ?? ''} />}
         {!blocked && errorMsg && (
           <div className="fh-alert">
             <CircleAlert />
@@ -908,7 +958,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
                     {canChat
                       ? model.name + ' 已就绪，消息由当前推理服务处理。'
                       : loading
-                        ? '正在加载模型并预热，已用 ' + duration(engine?.elapsed ?? 0)
+                        ? (active?.name ?? '模型') + ' 就绪后即可对话。'
                         : !model?.supported
                           ? '需要配置 ' + (model?.engine ?? '推理引擎') + '，请查看运行管理。'
                           : model?.status === 'installed'
@@ -1250,6 +1300,26 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </div>
         )}
       </div>
+      {downloadCheck && (
+        <Modal title={downloadCheck.warning ? '当前节点可能无法运行此模型' : '正在检查引擎与显卡'} close={() => checkDownload(undefined)}>
+          <p>{downloadCheck.model.name} · {format(downloadCheck.model.size)}</p>
+          <p>下载目标为 {info?.os} 节点的 {info?.directory}</p>
+          {downloadCheck.warning && <>
+            <p>{downloadCheck.warning}</p>
+            {info?.os === 'windows' && <p>如需在 Linux 节点推理，请先通过 SSH 转发节点端口，再用浏览器打开转发地址，或用桌面端 --connect 连接。权重将保存在对应节点。</p>}
+          </>}
+          <div className="fh-controls">
+            <button className="fh-btn" onClick={() => checkDownload(undefined)}>取消</button>
+            {downloadCheck.warning && <>
+              <button className="fh-btn" disabled={pending || !online || !!download} onClick={() => {
+                checkDownload(undefined)
+                void control('model.download', downloadCheck.model)
+              }}>仅下载权重</button>
+              <button className="fh-btn primary" onClick={() => { checkDownload(undefined); go('runtime') }}>前往运行管理</button>
+            </>}
+          </div>
+        </Modal>
+      )}
       {removeModel && (
         <Modal
           title={removeModel.status === 'paused' ? '清除未完成的下载' : '移除模型权重'}

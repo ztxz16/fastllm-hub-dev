@@ -323,16 +323,53 @@ fn active(s: &Value) -> Result<&str> {
 pub(super) fn call_local(studio: &mut Studio, method: &str, params: Value) -> Result<Value> {
     rpc(Target::Local(studio), method, params)
 }
+fn startup_status(e: &Value) -> String {
+    let label = match (text(&e["status"]), text(&e["stage"])) {
+        ("stopping", _) => "正在取消启动",
+        (_, "weights") => "加载模型",
+        (_, "experts") => "注册专家权重",
+        (_, "warmup") => "预热与准备推理",
+        (_, "checking") => "检查推理服务",
+        _ => "初始化引擎",
+    };
+    let mut line = format!(
+        "{} · {label} · {:.1} s",
+        text(&e["id"]),
+        e["elapsed"].as_u64().unwrap_or(0) as f64 / 1000.
+    );
+    if e["status"] == "loading" {
+        if let Some(p) = e["stage_percent"].as_u64() {
+            line.push_str(&format!(" · 本阶段 {p}%"));
+        } else if let Some(p) = e["read_percent"].as_u64() {
+            line.push_str(&format!(" · 读取参考 {p}%"));
+        }
+        if let Some(n) = e["read_bytes"].as_u64().filter(|n| *n > 0) {
+            line.push_str(&format!(" · 进程已读取 {:.2} GiB", n as f64 / 1073741824.));
+        }
+    }
+    line
+}
+
+pub(super) fn report_startup(e: &Value, machine: bool, last: &mut Option<(String, u64)>) {
+    if machine || e["status"] != "loading" {
+        return;
+    }
+    let stage = text(&e["stage"]);
+    let ms = e["elapsed"].as_u64().unwrap_or(0);
+    if last
+        .as_ref()
+        .is_none_or(|(s, t)| s != stage || ms.saturating_sub(*t) >= 5000)
+    {
+        eprintln!("{}", startup_status(e));
+        *last = Some((stage.into(), ms));
+    }
+}
 pub(super) fn show_engine(e: &Value, as_json: bool) {
     if as_json {
         println!("{e}")
     } else if let Some(id) = e["id"].as_str() {
         if e["status"] != "ready" {
-            println!(
-                "{id} · {} · {:.1} s",
-                text(&e["status"]),
-                e["elapsed"].as_u64().unwrap_or(0) as f64 / 1000.
-            );
+            println!("{}", startup_status(e));
             return;
         }
         println!(
@@ -456,6 +493,18 @@ fn pull(node: &mut Node, id: &str, as_json: bool) -> Result<()> {
                 state = node.state()?;
             }
             "available" | "paused" if !started => {
+                if !as_json {
+                    loop {
+                        let check = node.call("model.preflight", json!({"id":id}))?;
+                        if check["checking"] != true {
+                            if let Some(reason) = check["warning"].as_str() {
+                                eprintln!("仅下载权重到 {}。{reason}", text(&state["directory"]));
+                            }
+                            break;
+                        }
+                        pause(250)?;
+                    }
+                }
                 state = node.call("model.download", json!({"id":id}))?;
                 started = true;
             }
@@ -586,6 +635,7 @@ fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
         node = Node::Local(s);
     }
     node.call("engine.start", req)?;
+    let mut last_progress = None;
     loop {
         pause(220)?;
         let state = node.state()?;
@@ -596,6 +646,7 @@ fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
         if e["id"] != id || e["status"] == "stopping" {
             return Err("启动已取消或模型已切换".into());
         }
+        report_startup(e, a.json, &mut last_progress);
         if e["status"] == "ready" {
             if a.prompt.is_some() {
                 return node.answer(

@@ -34,6 +34,8 @@ K 为 1024 tokens。自动项按模型支持和资源余量调整。API 优先�
 - 计划绑定模型与当前进程，最多保存 24 项、有效 5 分钟。启动时只提交 plan_id 和从 0 开始的 candidate。平台重新读取设备、检查预算、复算选中项，验证空闲后才关闭原进程。状态变更使旧计划失效。新进程预热后核对模型、上下文、并发、前缀缓存和可用的推测指标。检查失败会停止新进程，当前没有自动重启原模型的机制。
 - 旧调用 engine.start 仍接受 id 和 context（2048、4096、8192、16384）并要求节点空闲。兼容启动使用旧引擎适配器，不应用预设。
 - 通过 studio.state 查询 engine.status、实际并发和前缀状态。engine.options 为用户设置，engine.plan 为所选方案。网关限流见 [ENGINE_API.md](ENGINE_API.md)。
+- 启动期间读取 `engine.stage`，可能依次出现 `preparing`、`weights`、`experts`、`warmup`、`checking`。仅在引擎有对应信号时切换阶段，短阶段可能跳过。仅以 `status=ready` 确认服务就绪。
+- `stage_percent` 为引擎输出的阶段百分比。缺少该值时，权重加载阶段可参考 `read_percent`，由进程读取量 `read_bytes` 与预计启动读取量 `expected_read_bytes` 估算。规划启动会扣除按需读取的 PLE 或映射 Engram 表。缓存、重复读取和映射方式会影响估算，超过预计量时不再显示百分比。`elapsed` 单位为毫秒，`idle_seconds` 表示未观测到新进展的秒数。
 
 ## 引擎接入
 

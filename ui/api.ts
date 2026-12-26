@@ -78,6 +78,18 @@ export type LaunchOptions = {
   resident?: number
 }
 export type LaunchPreset = { id: string; name: string; options: LaunchOptions }
+export type Preflight = {
+  checking?: boolean
+  warning?: string | null
+  gpus?: { sm: number; available: number }[]
+  host_mib?: number
+  dflash?: boolean | null
+  parallel?: string[]
+  speculative?: string[]
+  precision?: string[]
+  memory?: string[]
+  kv?: string[]
+}
 type PresetResult = { presets: LaunchPreset[] }
 export type PlanChoice = { plan_id: string; candidate: number }
 export type LaunchPlan = {
@@ -155,6 +167,12 @@ export type StudioState = {
     device?: string
     loaded_ms?: number
     elapsed?: number
+    stage?: 'preparing' | 'weights' | 'experts' | 'warmup' | 'checking'
+    stage_percent?: number | null
+    read_percent?: number | null
+    expected_read_bytes?: number
+    read_bytes?: number
+    idle_seconds?: number
   }
   directory: string
   runtimes?: Record<string, string>
@@ -367,6 +385,7 @@ type Routes = {
   'metrics.recent': [null, Metrics]
   'studio.state': [null, StudioState]
   'model.download': [{ id: string }, StudioState]
+  'model.preflight': [{ id: string }, Preflight]
   'model.verify': [{ id: string }, StudioState]
   'model.remove': [{ id: string; revision: string; partial: boolean }, StudioState]
   'model.pause': [{ id: string }, StudioState]

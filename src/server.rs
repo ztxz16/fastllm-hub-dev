@@ -140,6 +140,7 @@ fn listen(
     }
     install_signals()?;
     let mut starting = None;
+    let mut last_progress = None;
     let mut machine = false;
     if let (Some(studio), Some((request, enable_api, json))) = (svc.as_mut(), launch) {
         machine = json;
@@ -169,6 +170,7 @@ fn listen(
             if e["id"] != *id || e["status"] == "stopping" {
                 return Err("启动已取消".into());
             }
+            crate::model_cli::report_startup(e, machine, &mut last_progress);
             if e["status"] == "ready" {
                 if machine {
                     println!(

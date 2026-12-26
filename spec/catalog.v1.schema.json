@@ -32,6 +32,16 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "downloads": {
+      "type": "object",
+      "propertyNames": {
+        "allOf": [
+          { "$ref": "#/definitions/id" },
+          { "pattern": "\\.(zip|tar\\.gz)$" }
+        ]
+      },
+      "additionalProperties": { "$ref": "#/definitions/blob" }
+    },
     "packages": {
       "type": "array",
       "items": {
@@ -238,6 +248,10 @@
         },
         "protocol": {
           "$ref": "#/definitions/protocol"
+        },
+        "system_libraries": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-zA-Z0-9._+\\-]{1,128}$" }
         },
         "requires": {
           "type": "array",

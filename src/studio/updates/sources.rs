@@ -70,7 +70,21 @@ impl Origin<'_> {
     }
     pub(super) fn get(&self, dir: &Path, name: &str, max: u64) -> Result<Vec<u8>> {
         self.fetch(dir, name, max, |url, headers, limit| {
-            download(dir, url, headers, limit)
+            download(dir, url, headers, limit, None)
+        })
+    }
+    pub(super) fn get_archive(
+        &self,
+        dir: &Path,
+        name: &str,
+        max: u64,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<u8>> {
+        self.fetch(dir, name, max, |url, headers, limit| {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("已停止".into());
+            }
+            download(dir, url, headers, limit, Some(stop))
         })
     }
     fn fetch(
@@ -147,7 +161,13 @@ impl Origin<'_> {
     }
 }
 
-fn download(dir: &Path, url: &str, headers: &str, max: u64) -> Result<Vec<u8>> {
+fn download(
+    dir: &Path,
+    url: &str,
+    headers: &str,
+    max: u64,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<u8>> {
     let file = dir.join(format!(".fetch-{}", uuid::Uuid::new_v4()));
     let mut cmd = Command::new(models::curl()?);
     hidden(&mut cmd);
@@ -185,6 +205,15 @@ fn download(dir: &Path, url: &str, headers: &str, max: u64) -> Result<Vec<u8>> {
         .take()
         .map(|mut pipe| pipe.write_all(headers.as_bytes()))
         .transpose();
+    if let Some(stop) = stop {
+        while let Ok(None) = child.try_wait() {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = child.kill();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
     let status = child.wait();
     let result = if sent.is_ok() && status.is_ok_and(|s| s.success()) {
         read(&file, max)

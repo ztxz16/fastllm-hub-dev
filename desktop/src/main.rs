@@ -91,6 +91,10 @@ fn save_benchmark(
 }
 
 fn main() {
+    if let Err(e) = fastllm_hub::studio::updates::launch_selected("fastllm-hub-desktop") {
+        // Keep the original desktop usable to repair a damaged installation.
+        eprintln!("FastLLM Hub · {e}");
+    }
     let (transport, surface) = if let Some(index) = std::env::args().position(|x| x == "--connect")
     {
         let port = std::env::args()

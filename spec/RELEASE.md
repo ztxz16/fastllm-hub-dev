@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 引擎 engine | 一个目标的主程序、专有动态库等，逐文件压缩 | 引擎各自维护 SemVer 和源码提交。不同目标使用不同 ID。同一 ID 更新必须升版 |
 | 运行库 runtime | 已获分发许可、按兼容组合验证过的公共库 | 每一组内容使用固定 ID。变化就换 ID。已发布引擎继续引用旧 ID |
-| 应用 application | 桌面端、Hub 命令行、独立网关、FastAgent CLI | 按操作系统与架构独立安装并显式启动 |
+| 应用 application | 桌面端、Hub 命令行、独立网关、FastAgent CLI | 按操作系统与架构独立安装。便携包原入口自动启动选定的 Hub 版本 |
 | 模型目录 models | models.json | 可跨平台更新。保留内置快照，权重按需从 ModelScope 下载 |
 | 模型和驱动 | 用户权重目录、操作系统驱动 | 不打进任何组件，不计入引擎更新流量 |
 
@@ -79,10 +79,10 @@ fastllm-hub stage catalog.json preview /trusted/preview.pub catalog.sig 1 fastq4
 
 ## 6. 安装与切换
 
-节点管理员从独立可信渠道核对公钥后，在服务使用的相同数据目录配置源。省略仓库名时，Hub 使用 [GitHub Releases](https://github.com/ztxz16/fastllm-hub/releases) 和 [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub)。预览和稳定频道各自维护序号。没有配置时不自动联网。
+官方[便携包](PORTABLE.md)在编译时固定频道与公钥，可直接检查更新。手动设置的源优先。普通源码构建没有内置公钥，请先从独立可信渠道核对公钥并在节点执行下列初始化命令。省略仓库名时，Hub 使用 [GitHub Releases](https://github.com/ztxz16/fastllm-hub/releases) 和 [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub)。预览和稳定频道各自维护序号。
 
 ```sh
-fastllm-hub update init stable public.key
+fastllm-hub update init stable public.key  # 已有可信配置时省略
 fastllm-hub update check
 fastllm-hub update install "$PACKAGE_ID"
 fastllm-hub update status
@@ -96,7 +96,8 @@ fastllm-hub update rollback fastq4
 - 自建发布源可用 `fastllm-hub update init stable public.key OWNER/REPO [MIRROR_OWNER/REPO]`，只给一个仓库时不启用镜像。预览频道将 `stable` 改为 `preview`。
 - 离线源使用 `fastllm-hub update offline preview public.key DIRECTORY`。源配置命令只在节点本地运行。检查、安装、版本锁和回滚也可使用工作台的运行管理。检查返回适配本机的包 ID。安装按 ID，锁定和回滚按组件名。
 - 在工作台检查更新后，选择当前版本的「校验并修复」，或再次运行 `fastllm-hub update install <包 ID>`。文件完好时跳过安装，修复损坏副本时保留原有的回滚目标。
-- 更新前停止模型并暂停下载。引擎在隔离目录校验并探测后才切换，首次启动失败且有上一版时回滚。用户回滚不降低频道序号。应用程序安装不会覆盖正在运行的文件。用 `update path fastllm-hub` 查看路径，或用 `update exec fastllm-hub serve 17861` 启动选定版本。桌面端、独立网关和 FastAgent CLI 同理。Studio 的版本管理独立，见[节点配置](HEADLESS.md#fastagent)。
+- 更新前停止模型并暂停下载。引擎在隔离目录校验并探测后才切换，首次启动异常失败且有上一版时回滚。取消和等待超时保留待验证版本。首次加载最长一小时，除 FastDSV41 外，连续五分钟没观察到读取或日志进展会提前结束。用户回滚不降低频道序号。
+- 升级不会覆盖运行中的程序。退出后使用便携包原入口即可启动新 Hub。用 `update path fastllm-hub` 查看选择。独立网关和 FastAgent CLI 可用 `update exec` 启动。Studio 版本管理见[节点配置](HEADLESS.md#fastagent)。
 - 版本目录与对象缓存位于数据根目录下的 releases-v1。请预留下载与还原空间。保留上一版之前的历史文件需要部署方管理，避免清理正在运行的目录。
 
 ## 7. 发布操作
@@ -105,7 +106,62 @@ fastllm-hub update rollback fastq4
 
 配方包含 channel、ttlDays、publicKey、reviewedNotices 和 entries。每项指定 repo（本地源码仓库）、source（提交）、id、version、kind、target、files（可执行文件或库的路径列表），以及可选的 requires 与 base（上一版本原文目录）。路径相对运行目录。Linux 引擎还须提供 compileCommands，指向构建时生成的 compile_commands.json。正式构建须指定外部 FASTLLM_SIGNING_SEED_FILE，校验各仓库干净且 HEAD 与配方一致，核对第三方声明和公钥。首次使用 initialRelease=true。后续提供 previous 指向上一份签名发布目录，minimumSequence 设置允许的最低序号。组件变更要升版，未变的组件可省略。
 
-仅限预演时添加 `--rehearse`，只允许 preview 新目录。临时密钥随进程结束清理，输出含 REHEARSAL.txt。存在此标记或 INCOMPLETE 时禁止发布。
+### Linux 多架构引擎
+
+引擎的日常开发构建仍使用单个目标。发行构建使用 Runtime 的 `acceptance/default-sms.json`，默认编译 SM75、80、86、89、120。下例从 Hub 仓库启动，使用相邻的 Runtime 和引擎源码目录。依赖 CUDA 工具链、Ninja 和各引擎的开发库。
+
+```sh
+set -e
+for name in fastq4 fastnano fastmuse fastdsv41; do
+  cmake -DROOT=.local/images -DENGINE="../$name" -DRELEASE_IMAGES=ON -DJOBS=12 \
+    -P ../fastllm-runtime/acceptance/Build.cmake
+done
+```
+
+FastQ4、FastNano、FastMuse 每个 SM 独立打包，Hub 仅显示与节点可见设备匹配的目标。FastDSV41 生成一个包含多种架构的库，受管启动入口为 SM120。SM75、80、86、89 仅提供部分原生 GGUF 混推路径。编译和符号验收只证明镜像及接口存在，支持清单仍需按实际模型、精度和硬件验证。
+
+在发布配方的 `engineBuilds` 数组中为每个引擎添加一项，脚本会展开目标并逐一核对接口、验收报告和文件摘要。下面的提交和版本仅为格式示例。驱动下限须按构建和部署环境设置。独立更新单个引擎时只列出该引擎，其他组件可用 `entries` 补充。
+
+```json
+{
+  "repo": "../fastq4",
+  "runtime": "../fastllm-runtime",
+  "root": ".local/images",
+  "source": "0000000000000000000000000000000000000000",
+  "version": "0.1.0",
+  "driver": 580
+}
+```
+
+补充 SM70 时，对声明该目标的引擎切换到 CUDA 12.9 工具链，向上述 CMake 命令单独传入 `-DSMS=70`，并在对应配方项指定 `"sms": [70,75,80,86,89,120]`。配置编译器和配套库路径后再创建 SM70 构建目录。不同架构可以使用独立的 `driver` 和 `requires` 映射，键为 SM 数字字符串或 `default`。FastDSV41 不声明 SM70。当前四个引擎都未声明 SM60。
+
+### 首装包和运行库
+
+使用 Node.js 24、Git 和完整版 Hub 组装。构建脚本读取独立核对的公钥文件，将频道和公钥固定到程序中，并映射开发机上的目录。签名种子单独保管，编译无需种子。示例在各自的构建机运行，输出在 `.local/build-<系统>/<目标>/release/`。
+
+```sh
+npm ci
+npm run build
+node tools/build-platform.mjs linux stable /trusted/stable.pub
+```
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+node tools/build-platform.mjs windows stable C:\trusted\stable.pub
+```
+
+Linux 构建机需安装 musl 目标及对应 C 编译器。配方使用 application 类型和 x86_64、baseline、cpu 目标，把 Linux 的 `fastllm-hub`、Windows 的 `fastllm-hub.exe` 与 `fastllm-hub-desktop.exe` 各作为独立组件。稳定频道同时提供两个平台入口。在 `agentArchives` 数组列出与 Hub 版本匹配的 FastAgent Linux 原包路径。脚本从更新对象还原 CLI 和桌面入口，生成带说明及声明的 ZIP 与 tar.gz。清单可选字段 `downloads` 保存具名下载的长度和 SHA-256，镜像按签名内容校验并存入 Git LFS。
+
+Linux 引擎和 runtime 在组装机使用 GNU readelf 扫描直接依赖。可选字段 `system_libraries` 列出外部库与最低 glibc 版本。将经审核可分发的公共库作为 runtime 组件，使用固定 ID 和引擎的 `requires` 引用。驱动、系统加载器和 glibc 由节点提供。启动探测仍需在目标节点完成，动态加载的依赖可能未出现在 ELF 表中。
+
+仅限预演时添加 `--rehearse`，只允许 preview 新目录。默认生成一次性密钥，适合组件演练。整包演练可指定 `testSeed` 和对应 `publicKey`，并用同一预览公钥编译两个平台的程序。使用独立的测试密钥，演练前取消生产签名变量。存在 REHEARSAL.txt 或 INCOMPLETE 时禁止发布。
+
+### 清单续签
+
+稳定频道默认 90 天，预览频道默认 14 天，更新中心提前 7 天提醒。签名机可定期执行 `node tools/release.mjs RENEW_RECIPE NEW_DIR --if-due`，剩余超过 7 天时只验签。续签配方设置 `renewOnly: true`、空 `entries`，保留频道、公钥、已审核声明与上一份发布目录。将上次发布时保存的序号和清单摘要分别填入 `minimumSequence`、`lastPublishedSha256`。签名任务输出新序号、摘要和到期时间。两端发布完成后更新这份记录。
+
+错过续签窗口也可用同一流程恢复。发布端验证历史签名、频道、摘要与序号，保留全部包和归档，只延长有效期并递增序号。客户端始终拒绝过期清单。续签工具不上传附件。
 
 ### 同步发行频道
 

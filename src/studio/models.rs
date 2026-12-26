@@ -39,6 +39,7 @@ pub struct Part {
     size: u64,
 }
 impl Model {
+    #[cfg(any(feature = "release-tools", test))]
     pub(super) fn same_snapshot(&self, other: &Self) -> bool {
         self.id == other.id
             && self.family == other.family

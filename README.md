@@ -8,15 +8,17 @@ FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无
 
 ## 开始使用
 
+使用发行包时先看[便携包快速启动](spec/PORTABLE.md)。在「运行管理 → 更新中心」检查当前节点可安装的引擎，再下载模型。桌面端连接远程节点时，下载、安装与推理均在该节点执行。
+
 Linux 节点的模型库提供 Qwen4 35B A3B NVFP4 和 FP8、[Muse Glimmer 30B FP8 Block](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview 和 DeepSeek V4.1 Flash 1214。选择模型后 Hub 会匹配独立引擎。
 
-1. 按[无桌面部署](spec/HEADLESS.md)启动服务并转发端口。浏览器或 Windows 桌面均能连接推理节点。使用 WebView2 的桌面端可执行 `& '.\FastLLM Hub.exe' --connect 17862`。不传端口时 `--connect` 默认访问 17861。
+1. 按[无桌面部署](spec/HEADLESS.md)启动服务并转发端口。浏览器或 Windows 桌面均能连接推理节点。使用 WebView2 的桌面端可执行 `& '.\FastLLM Hub.exe' --connect 17861`。SSH 隧道两端都使用节点的监听端口，默认为 17861。
 2. 在「模型库」选择已安装模型或发起下载。点击「启动模型」，在[启动配置](spec/LAUNCH_V1.md)预览设备、上下文、并发和显存估算，确认后等待预热。温度、系统提示词和输出上限按请求调整。
 3. 进入「仪表盘」查看每轮吞吐、首字时间、输入输出及缓存命中。可按量化版本、15 分钟、1 小时、24 小时筛选。浏览器可直接打开 [默认服务的仪表盘](http://127.0.0.1:17861/#dashboard)。
 4. 在 [Agent 工作台](http://127.0.0.1:17861/#agents) 打开 [FastAgent](http://127.0.0.1:17861/#agents/fastagent)、[Codex](http://127.0.0.1:17861/#agents/codex)、[DeepSeek Harness](http://127.0.0.1:17861/#agents/dsh) 或 [OpenCode](http://127.0.0.1:17861/#agents/opencode)。在工作台或各自侧栏可安装、切换或切回已保留的版本。首次使用见[节点配置](spec/HEADLESS.md#启用-agent)。
 5. 点击侧栏底部的节点进入「运行管理」，核对启动时间、进程、设备和权重目录。每个后台同时支持一个推理进程和一个模型下载任务。Agent、对话和 API 共享引擎报告的并发容量。调整运行配置需要重启模型，切换前会检查在途请求。
 
-已建立本地隧道到 17862 时，可以运行 `fastllm-hub.exe serve 17861 --connect 17862`，在 17861 使用本地页面并让推理节点处理全部工作台请求。两个入口共享运行状态和仪表盘。对话记录保留在各自的客户端和浏览器来源中，最多携带最近 40 条非空历史消息。
+如果远程节点和 SSH 隧道两端都使用 17862，可以运行 `fastllm-hub.exe serve 17861 --connect 17862`，在 17861 使用本地页面并让推理节点处理全部工作台请求。两个入口共享运行状态和仪表盘。对话记录保留在各自的客户端和浏览器来源中，最多携带最近 40 条非空历史消息。
 
 ## 统一命令行
 

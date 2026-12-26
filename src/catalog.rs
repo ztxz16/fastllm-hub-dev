@@ -41,11 +41,31 @@ pub enum Kind {
     Application,
     Models,
 }
-wire!(Package {
-    id:String, kind:Kind, version:Version, source:String, target:Target, protocol:Protocol,
-    requires: Vec<String>, files:Vec<Artifact>
-});
-wire!(Catalog { schema:u32, channel:String, sequence:u64, expires:u64, packages:Vec<Package> });
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Package {
+    pub id: String,
+    pub kind: Kind,
+    pub version: Version,
+    pub source: String,
+    pub target: Target,
+    pub protocol: Protocol,
+    pub requires: Vec<String>,
+    pub files: Vec<Artifact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub system_libraries: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Catalog {
+    pub schema: u32,
+    pub channel: String,
+    pub sequence: u64,
+    pub expires: u64,
+    pub packages: Vec<Package>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub downloads: BTreeMap<String, Blob>,
+}
 wire!(Device { target:Target, protocol:u32, installed:BTreeMap<String,String> });
 wire!(Transfer { component:String, version:Version, file:String, mode:String, download:Option<Blob>, output:Blob });
 wire!(Plan { transfers:Vec<Transfer>, bytes:u64, full_bytes:u64 });
@@ -168,10 +188,14 @@ impl Catalog {
             channel: channel.into(),
             sequence: 0,
             expires,
+            downloads: BTreeMap::new(),
             packages: vec![],
         });
         ensure(feed.channel == channel, "cannot mix channels")?;
-        ensure(!changed.is_empty(), "missing package description")?;
+        ensure(
+            !changed.is_empty() || feed.sequence > 0,
+            "missing package description",
+        )?;
         let mut seen = BTreeSet::new();
         for item in changed {
             ensure(seen.insert(item.id.clone()), "duplicate input package")?;
@@ -215,6 +239,13 @@ impl Catalog {
                 && !self.packages.is_empty(),
             "unsupported or empty catalog",
         )?;
+        for (name, blob) in &self.downloads {
+            ensure(
+                token(name) && (name.ends_with(".zip") || name.ends_with(".tar.gz")),
+                "invalid archive name",
+            )?;
+            blob.validate()?;
+        }
         let mut keys = BTreeSet::new();
         let mut blobs = BTreeMap::new();
         for p in &self.packages {
@@ -230,6 +261,15 @@ impl Catalog {
                 "invalid protocol range",
             )?;
             p.target.validate(p.kind)?;
+            ensure(
+                p.system_libraries.iter().all(|s| {
+                    s.len() <= 128
+                        && !s.is_empty()
+                        && s.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+                }),
+                "invalid system library",
+            )?;
             ensure(keys.insert(&p.id), "duplicate package id")?;
             ensure(!p.files.is_empty(), "empty package")?;
             let mut names = BTreeSet::new();

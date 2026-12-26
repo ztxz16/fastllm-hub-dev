@@ -21,42 +21,49 @@ pub(super) fn verify(adapter: &Adapter, dir: &Path, version: &str) -> Result<()>
     Ok(())
 }
 
+pub(super) fn bundle(
+    root: &Path,
+    version: &str,
+    pin: &str,
+    file: &Path,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let cache = root
+        .join("cache")
+        .join(format!("fastagent-{version}-linux-x86_64.tar.gz"));
+    if cache.is_file() && !cache.is_symlink() {
+        fs::copy(cache, file).map_err(err)?;
+    } else {
+        #[cfg(feature = "release-tools")]
+        crate::release::write_new(
+            file,
+            &crate::studio::updates::agent_archive(version, pin, stop)?,
+        )?;
+        #[cfg(not(feature = "release-tools"))]
+        return Err("请将对应版本的 FastAgent 安装包放入 Agent 的 cache 目录".into());
+    }
+    if stop.load(Ordering::Relaxed) {
+        return Err("已停止".into());
+    }
+    check(file, pin)?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o644)).map_err(err)?;
+    }
+    Ok(())
+}
+
 pub(super) fn install(job: &Job, stage: &Path) -> Result<()> {
     let base = format!("fastagent-{}-linux-x86_64", job.version);
-    let archive = format!("{base}.tar.gz");
     let file = stage.join("bundle.tgz");
-    let cache = job.root.join("cache").join(&archive);
-    if cache.is_file() {
-        fs::copy(cache, &file).map_err(err)?;
-        // The unprivileged installer must be able to read this staging copy.
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).map_err(err)?;
-        }
-    } else {
-        let mut download = command(&job.root, INSTALLER, stage)?;
-        download
-            .args([
-                "/usr/bin/curl",
-                "-q",
-                "-fsSL",
-                "--proto",
-                "=https",
-                "--max-filesize",
-                "67108864",
-                "--output",
-            ])
-            .arg(&file)
-            .arg(format!(
-                "https://github.com/ztxz16/fastagent/releases/download/v{}/{archive}",
-                job.version
-            ));
-        job.execute(download, None, 300).map_err(|_| {
-            format!("无法下载私有安装包，请将 {archive} 放入 Agent 目录的 cache/ 后重试")
-        })?;
-    }
-    check(&file, job.adapter.digest(&job.version)?)?;
+    bundle(
+        &job.root,
+        &job.version,
+        job.adapter.digest(&job.version)?,
+        &file,
+        &job.stop,
+    )?;
     let mut unpack = command(&job.root, INSTALLER, stage)?;
     unpack
         .current_dir(stage)

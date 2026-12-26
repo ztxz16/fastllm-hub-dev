@@ -1,0 +1,108 @@
+// Assemble the public entry points from the very same objects used by updates.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { zstdDecompressSync } from 'node:zlib'
+
+const digest = (data) => createHash('sha256').update(data).digest('hex')
+const describe = (file) => ({ bytes: statSync(file).size, sha256: digest(readFileSync(file)) })
+
+// Inspect the ELF dynamic section without invoking a binary or using ldd.
+export function linuxRequirements(pkg, entries, previous, rehearsal) {
+  const supplied = new Set(pkg.files.map((file) => basename(file)))
+  for (const id of pkg.requires ?? []) {
+    const current = entries.find((p) => p.id === id)
+    const names = current?.files.map((f) => basename(f)) ??
+      previous?.packages.find((p) => p.id === id)?.files.map((f) => f.file)
+    assert.ok(names, 'missing runtime ' + id)
+    for (const name of names) supplied.add(name)
+  }
+  const required = new Set()
+  let glibc = 0
+  for (const path of pkg.files) {
+    const name = basename(path)
+    assert.ok(!/^(?:lib(?:cuda|c|m|pthread|dl|rt|resolv)\.so|ld-linux|libnvidia-)/.test(name), 'host-only library ' + name)
+    if (rehearsal && readFileSync(path).subarray(0, 4).toString('hex') !== '7f454c46') continue
+    const info = execFileSync('readelf', ['-WdV', '--', path], {
+      encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, windowsHide: true, maxBuffer: 16 * 1024 * 1024,
+    })
+    for (const [, lib] of info.matchAll(/\(NEEDED\).*?\[([^\]]+)\]/g)) {
+      if (!supplied.has(lib) && !/^lib(?:c|m|pthread|dl|rt|resolv)\.so\./.test(lib)) required.add(lib)
+    }
+    for (const [, minor] of info.matchAll(/Name: GLIBC_2\.(\d+)/g)) glibc = Math.max(glibc, Number(minor))
+  }
+  if (glibc) required.add('glibc-2.' + glibc + '+')
+  return [...required].sort()
+}
+
+export function archives({ cfg, feed, output, temp, key, rehearsal }) {
+  const downloads = (feed.downloads ??= {})
+  const asset = (name) => join(output, name)
+  // Reuse previously signed archives when renewing a snapshot.
+  for (const [name, blob] of Object.entries(downloads)) {
+    copyFileSync(join(cfg.previous, name), asset(name))
+    assert.deepEqual(describe(asset(name)), blob, 'previous archive differs from signed catalog')
+  }
+  if (cfg.renewOnly) return
+  const pins = JSON.parse(readFileSync('src/studio/agents.json', 'utf8')).find((a) => a.id === 'fastagent')
+  for (const file of cfg.agentArchives ?? []) {
+    const name = basename(file)
+    const pin = pins.versions.find(([v]) => name === 'fastagent-' + v + '-linux-x86_64.tar.gz')
+    assert.ok(pin && statSync(file).size <= 64 * 1024 * 1024, 'unknown FastAgent archive')
+    copyFileSync(file, asset(name))
+    const blob = describe(asset(name))
+    assert.equal(blob.sha256, pin[1], 'FastAgent archive differs from Hub pin')
+    downloads[name] = blob
+  }
+  for (const os of ['linux', 'windows']) {
+    const win = os === 'windows'
+    const suffix = win ? '.exe' : ''
+    const dir = win ? 'fastllm-hub-windows-x64' : 'fastllm-hub-linux-x86_64'
+    const name = dir + (win ? '.zip' : '.tar.gz')
+    const rebuild = cfg.entries.some((p) => p.kind === 'application' && p.target.os === os &&
+      p.files.some((file) => ['fastllm-hub' + suffix, 'fastllm-hub-desktop' + suffix].includes(basename(file))))
+    if (downloads[name] && !rebuild && !rehearsal &&
+      digest(readFileSync(cfg.reviewedNotices)) === digest(readFileSync(join(cfg.previous, 'THIRD_PARTY_NOTICES.txt')))) continue
+    const apps = feed.packages.filter((p) => p.kind === 'application' && p.target.os === os &&
+      p.target.arch === 'x86_64' && p.target.cpu === 'baseline' && p.target.backend === 'cpu')
+    const extract = (entry) => {
+      const matches = apps.flatMap((p) => p.files.filter((f) => f.file === entry + suffix))
+      assert.ok(matches.length <= 1, 'ambiguous portable entry ' + entry)
+      if (!matches.length) return
+      const { full, content } = matches[0]
+      const raw = zstdDecompressSync(readFileSync(asset(full.sha256)), { maxOutputLength: content.bytes })
+      assert.equal(digest(raw), content.sha256)
+      assert.ok(raw.includes(feed.channel + ':' + key), 'rebuild ' + entry + ' with FASTLLM_RELEASE_TRUST for this channel')
+      if (!win) assert.ok(!raw.includes('/ld-linux-') && !raw.includes('/ld-musl-'), 'build Linux Hub statically with musl')
+      return raw
+    }
+    const cli = extract('fastllm-hub')
+    if (!cli) {
+      assert.ok(!win || !apps.some((p) => p.files.some((f) => f.file === 'fastllm-hub-desktop.exe')), 'include the Windows Hub CLI')
+      continue
+    }
+    const folder = join(temp, dir)
+    mkdirSync(folder)
+    const git = (...args) => execFileSync('git', args, { cwd: folder, encoding: 'utf8', windowsHide: true }).trim()
+    // Git records POSIX executable bits even when the release is assembled on Windows.
+    git('init', '-q')
+    const add = (file, data, executable = false) => {
+      writeFileSync(join(folder, file), data, { flag: 'wx' })
+      git('-c', 'core.autocrlf=false', 'add', '-f', executable ? '--chmod=+x' : '--chmod=-x', '--', file)
+    }
+    add('fastllm-hub' + suffix, cli, true)
+    if (win) {
+      const desktop = extract('fastllm-hub-desktop')
+      assert.ok(desktop, 'include the Windows desktop package')
+      add('FastLLM Hub.exe', desktop, true)
+    }
+    add('START.md', readFileSync('spec/PORTABLE.md'))
+    if (rehearsal) add('REHEARSAL.txt', 'Internal preview only. Do not distribute.\n')
+    else add('THIRD_PARTY_NOTICES.txt', readFileSync(cfg.reviewedNotices))
+    git('archive', '--format=' + (win ? 'zip' : 'tar.gz'), '--prefix=' + dir + '/', '--output=' + asset(name), git('write-tree'))
+    downloads[name] = describe(asset(name))
+  }
+  if (!Object.keys(downloads).length) delete feed.downloads
+}

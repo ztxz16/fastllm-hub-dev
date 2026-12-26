@@ -60,7 +60,12 @@ export function Updates({ idle }: { idle: boolean }) {
               {feed?.origin && ' · 本次清单来自 ' + feed.origin}
             </small>
           )}
-          {!idle && <small>模型运行时可以检查版本，停止后可安装和回滚。</small>}
+          {s.expires && s.expires * 1000 - Date.now() < 7 * 86400000 && (
+            <small role="alert">
+              {s.expires * 1000 <= Date.now() ? '本地更新清单已过期' : '本地更新清单即将到期'}（{new Date(s.expires * 1000).toLocaleDateString()}），请重新检查更新。已安装的组件可继续使用。
+            </small>
+          )}
+          {!idle && <small>可以检查版本，停止模型后可安装和回滚。</small>}
           {s.slots.map((v) => (
             <div className="fh-row" key={v.name}>
               <span>
@@ -102,6 +107,8 @@ export function Updates({ idle }: { idle: boolean }) {
                 <span>
                   {p.name === 'models' ? '模型目录' : p.name}　v{p.version}
                   {p.sm ? ' · SM' + p.sm : ''} · {(p.bytes / 1048576).toFixed(2)} MiB
+                  {!!p.runtime?.length && <small>随引擎安装　{p.runtime.join('、')}</small>}
+                  {!!p.libraries?.length && <small>节点需提供　{p.libraries.join('、')}</small>}
                 </span>
                 <button
                   className="fh-btn"
@@ -117,8 +124,7 @@ export function Updates({ idle }: { idle: boolean }) {
           })}
           {feed?.available && (
             <small>
-              清单中共 {feed.available.length} 个兼容组件。更新模型目录不会下载权重。独立应用安装后需用
-              fastllm-hub update exec 运行新版本。
+              清单中共 {feed.available.length} 个兼容组件。更新模型目录不会下载权重。官方便携包请退出后从原入口重新启动 Hub。独立工具可用 fastllm-hub update exec 运行选定版本。
             </small>
           )}
           {confirmation && (

@@ -40,6 +40,8 @@ struct Config {
 #[derive(Default, Serialize, Deserialize)]
 struct Store {
     floors: BTreeMap<String, (u64, String)>,
+    #[serde(default)]
+    expires: BTreeMap<String, u64>,
     slots: BTreeMap<String, Slot>,
     pinned: BTreeSet<String>,
 }
@@ -150,17 +152,47 @@ fn save(dir: &Path, state: &Store) -> Result<()> {
     }
     atomic(dir, "state.json", &data)
 }
+// Set only by the release build. Never trust a key from a download or a runtime variable.
+const BUILTIN: Option<&str> = option_env!("FASTLLM_RELEASE_TRUST");
+
 fn cfg(dir: &Path) -> Result<Config> {
-    let c: Config = read_json(&dir.join("sources.json"))
-        .map_err(|_| "请先用 update init 配置受信任的发布公钥")?;
-    if !matches!(c.channel.as_str(), "preview" | "stable")
+    config(dir, BUILTIN)
+}
+fn config(dir: &Path, builtin: Option<&str>) -> Result<Config> {
+    let path = dir.join("sources.json");
+    let c: Config = if path.try_exists().map_err(err)? || path.is_symlink() {
+        read_json(&path).map_err(|_| "发布源配置损坏，请在节点上重新执行 update init")?
+    } else {
+        let (channel, key) = builtin
+            .and_then(|s| s.split_once(':'))
+            .ok_or("请先用 update init 配置受信任的发布公钥")?;
+        Config {
+            channel: channel.into(),
+            public_key: key.into(),
+            github: GITHUB_RELEASES.into(),
+            modelscope: Some(MODELSCOPE_MIRROR.into()),
+            offline: None,
+        }
+    };
+    validate_config(&c)?;
+    Ok(c)
+}
+fn validate_config(c: &Config) -> Result<()> {
+    let bytes: [u8; 32] = hex::decode(&c.public_key)
+        .map_err(err)?
+        .try_into()
+        .map_err(|_| "请提供十六进制 Ed25519 公钥")?;
+    if ed25519_dalek::VerifyingKey::from_bytes(&bytes)
+        .map_err(err)?
+        .is_weak()
+        || !matches!(c.channel.as_str(), "preview" | "stable")
         || !safe_repo(&c.github)
         || c.modelscope.as_deref().is_some_and(|s| !safe_repo(s))
         || c.offline.as_ref().is_some_and(|d| !d.is_absolute())
     {
         return Err("发布源配置无效".into());
     }
-    Ok(c)
+    Ok(())
 }
 pub fn init(
     channel: &str,
@@ -175,18 +207,6 @@ pub fn init(
         .map_err(err)?
         .trim()
         .to_string();
-    let bytes: [u8; 32] = hex::decode(&public_key)
-        .map_err(err)?
-        .try_into()
-        .map_err(|_| "请提供十六进制 Ed25519 公钥")?;
-    let pk = ed25519_dalek::VerifyingKey::from_bytes(&bytes).map_err(err)?;
-    if pk.is_weak()
-        || !matches!(channel, "preview" | "stable")
-        || !safe_repo(github)
-        || mirror.is_some_and(|s| !safe_repo(s))
-    {
-        return Err("发布公钥、频道或仓库名无效".into());
-    }
     let c = Config {
         channel: channel.into(),
         public_key,
@@ -194,6 +214,7 @@ pub fn init(
         modelscope: mirror.map(Into::into),
         offline: offline.map(Path::canonicalize).transpose().map_err(err)?,
     };
+    validate_config(&c)?;
     if c.offline.as_ref().is_some_and(|p| !p.is_dir()) {
         return Err("离线发布目录不存在".into());
     }
@@ -242,19 +263,31 @@ impl Config {
     ) -> Result<(Catalog, &'static str)> {
         let mut failures = vec![];
         for origin in self.origins() {
-            let mut fetch = || -> Result<(Catalog, Vec<u8>, Vec<u8>)> {
+            let mut fetch = || -> Result<(Vec<u8>, Vec<u8>)> {
                 let raw = get(&origin, "catalog.json", LIMIT)?;
                 let sig = get(&origin, "catalog.sig", 256)?;
-                Ok((self.verified(&raw, &sig, state)?, raw, sig))
+                Ok((raw, sig))
             };
             match fetch() {
-                Ok((cat, raw, sig)) => {
+                Ok((raw, sig)) => {
+                    // Re-read the sequence floor under the writer lock. A slow
+                    // mirror must not delay recording the health of a new engine.
+                    let _lock = lock(dir)?;
+                    *state = store(dir)?;
+                    let cat = match self.verified(&raw, &sig, state) {
+                        Ok(cat) => cat,
+                        Err(e) => {
+                            failures.push(format!("{} · {e}", origin.label()));
+                            continue;
+                        }
+                    };
                     let digest = describe(&raw).sha256;
                     atomic(dir, &format!("{digest}.json"), &raw)?;
                     atomic(dir, &format!("{digest}.sig"), &sig)?;
                     state
                         .floors
                         .insert(self.channel.clone(), (cat.sequence, digest));
+                    state.expires.insert(self.channel.clone(), cat.expires);
                     save(dir, state)?;
                     return Ok((cat, origin.label()));
                 }
@@ -279,6 +312,56 @@ impl Config {
         }
         Err(format!("找不到通过 SHA-256 校验的发布对象 {}", b.sha256))
     }
+}
+
+/// Only server-pinned FastAgent versions can be requested. The installation
+/// sandbox never receives Hub credentials or a client-supplied URL.
+pub(super) fn agent_archive(
+    version: &str,
+    pin: &str,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<u8>> {
+    let dir = root(&models::data_home()?);
+    let name = format!("fastagent-{version}-linux-x86_64.tar.gz");
+    let c = cfg(&dir)?;
+    let state = store(&dir)?;
+    let cat = c
+        .cached(&dir, &state)
+        .ok()
+        .filter(|v| v.downloads.contains_key(&name));
+    let cat = match cat {
+        Some(cat) => cat,
+        None => {
+            fs::create_dir_all(&dir).map_err(err)?;
+            c.refresh_with(&dir, &mut Store::default(), |origin, file, max| {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err("已停止".into());
+                }
+                origin.get_archive(&dir, file, max, stop)
+            })?
+            .0
+        }
+    };
+    let blob = cat
+        .downloads
+        .get(&name)
+        .ok_or("该频道未提供此版本的 FastAgent 集成包")?;
+    if blob.sha256 != pin || blob.bytes > 64 * 1024 * 1024 {
+        return Err("FastAgent 版本摘要或大小不符".into());
+    }
+    for origin in c.origins() {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("已停止".into());
+        }
+        if let Ok(data) = origin.get_archive(&dir, &name, blob.bytes, stop) {
+            if describe(&data) == *blob {
+                return Ok(data);
+            }
+        }
+    }
+    Err(format!(
+        "未找到通过校验的 {name}，也可将原包放入 Agent 的 cache 目录"
+    ))
 }
 
 fn component(p: &Package) -> Result<(&str, String)> {
@@ -314,7 +397,6 @@ fn component(p: &Package) -> Result<(&str, String)> {
 fn devices() -> Vec<(u16, u32)> {
     let mut cmd = Command::new("nvidia-smi");
     let visible = env::var("CUDA_VISIBLE_DEVICES").ok();
-    let mut out = vec![];
     hidden(&mut cmd);
     let Ok(rows) = planner::run(
         cmd.args([
@@ -323,15 +405,30 @@ fn devices() -> Vec<(u16, u32)> {
         ]),
         None,
     ) else {
-        return out;
+        return vec![];
     };
-    for line in rows.lines() {
+    visible_devices(&rows, visible.as_deref())
+}
+fn visible_devices(rows: &str, visible: Option<&str>) -> Vec<(u16, u32)> {
+    let mut out = vec![];
+    let rows: Vec<_> = rows.lines().collect();
+    for line in &rows {
         let cols = line.split(',').map(str::trim).collect::<Vec<_>>();
         if let [id, uuid, sm, driver] = cols.as_slice() {
-            if visible
-                .as_ref()
-                .is_some_and(|s| !s.split(',').any(|v| v.trim() == *id || v.trim() == *uuid))
-            {
+            if visible.is_some_and(|s| {
+                !s.split(',').map(str::trim).any(|v| {
+                    v == *id
+                        || (v.starts_with("GPU-")
+                            && uuid.starts_with(v)
+                            && rows
+                                .iter()
+                                .filter(|r| {
+                                    r.split(',').nth(1).is_some_and(|u| u.trim().starts_with(v))
+                                })
+                                .count()
+                                == 1)
+                })
+            }) {
                 continue;
             }
             if let (Ok(sm), Ok(d)) = (
@@ -551,6 +648,42 @@ pub fn active_binary(home: &Path, name: &str) -> Option<PathBuf> {
 pub fn selected(name: &str) -> Result<PathBuf> {
     active_binary(&models::data_home()?, name).ok_or("未安装该组件或完整性校验失败".into())
 }
+
+/// The portable executable stays at its original path. Managed generations and
+/// staging probes run directly, including when testing a downgrade or repair.
+pub fn launch_selected(name: &str) -> Result<()> {
+    if BUILTIN.is_none() || !matches!(name, "fastllm-hub" | "fastllm-hub-desktop") {
+        return Ok(());
+    }
+    let exe = env::current_exe().map_err(err)?;
+    if exe.with_file_name(".hub-verified").is_file() {
+        return Ok(());
+    }
+    let home = models::data_home()?;
+    let dir = root(&home);
+    let state = store(&dir)?;
+    let Some(current) = state.slots.get(name).and_then(|s| s.active.as_ref()) else {
+        return Ok(());
+    };
+    let path = current.verify(&dir)?;
+    if path == exe {
+        return Ok(());
+    }
+    if current.entry != format!("{name}{}", env::consts::EXE_SUFFIX)
+        || !path.with_file_name(".hub-verified").is_file()
+    {
+        return Err("应用安装记录无效，请在更新中心修复或回滚".into());
+    }
+    let mut cmd = Command::new(path);
+    cmd.args(env::args_os().skip(1));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(err(cmd.exec()))
+    }
+    #[cfg(not(unix))]
+    std::process::exit(cmd.status().map_err(err)?.code().unwrap_or(1))
+}
 fn rollback(dir: &Path, state: &mut Store, name: &str) -> Result<()> {
     let slot = state.slots.get_mut(name).ok_or("未安装该组件")?;
     slot.previous.as_ref().ok_or("没有上一版本")?.verify(dir)?;
@@ -584,7 +717,8 @@ pub(super) fn health(home: &Path, name: &str, program: &Path, success: bool) -> 
 
 fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
     let dir = root(home);
-    let _lock = lock(&dir)?;
+    fs::create_dir_all(&dir).map_err(err)?;
+    let _lock = (action != "check").then(|| lock(&dir)).transpose()?;
     let mut state = store(&dir)?;
     match action {
         "check" => {
@@ -601,8 +735,16 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
                 }
                 let active = state.slots.get(name).and_then(|s| s.active.as_ref());
                 let bytes: u64 = package_files(&cat, p)?.iter().map(|f| f.full.bytes).sum();
+                let libraries: BTreeSet<_> = p
+                    .requires
+                    .iter()
+                    .filter_map(|id| cat.package(id).ok())
+                    .chain([p])
+                    .flat_map(|pkg| &pkg.system_libraries)
+                    .collect();
                 available.push(json!({
                     "id": p.id, "name": name, "kind": p.kind, "sm": p.target.sm,
+                    "libraries": libraries, "runtime":p.requires,
                     "version": p.version, "source": p.source, "bytes": bytes,
                     "installed": active.is_some_and(|v| v.version == p.version && v.id == p.id),
                 }));
@@ -637,8 +779,13 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
 }
 fn summary(dir: &Path) -> Result<Value> {
     let s = store(dir)?;
-    let conf = cfg(dir).ok();
+    let conf = if BUILTIN.is_some() || dir.join("sources.json").try_exists().map_err(err)? {
+        Some(cfg(dir)?)
+    } else {
+        None
+    };
     let channel = conf.as_ref().map(|c| c.channel.as_str());
+    let expires = channel.and_then(|ch| s.expires.get(ch));
     let online = conf.as_ref().filter(|c| c.offline.is_none());
     let slots: Vec<_> = s
         .slots
@@ -653,7 +800,7 @@ fn summary(dir: &Path) -> Result<Value> {
         })
         .collect();
     Ok(json!({
-        "configured": conf.is_some(), "channel": channel,
+        "configured": conf.is_some(), "channel": channel, "expires": expires,
         "sequence": channel.and_then(|ch| s.floors.get(ch).map(|v| v.0)),
         "offline": conf.as_ref().is_some_and(|c| c.offline.is_some()),
         "github": online.map(|c| &c.github), "modelscope": online.and_then(|c| c.modelscope.as_ref()),
@@ -702,6 +849,7 @@ impl Studio {
             return Ok(());
         }
         self.planner.invalidate();
+        self.preflight = Default::default();
         Ok(())
     }
     pub(super) fn poll_update(&mut self) {
@@ -753,9 +901,11 @@ impl Studio {
                 if self.updates.task.is_some() {
                     return Err("已有更新任务".into());
                 }
+                if self.loading.is_some() && p.action != "check" {
+                    return Err("请等待模型启动完成再更改组件".into());
+                }
                 if matches!(p.action.as_str(), "install" | "rollback")
                     && (self.download.is_some()
-                        || self.loading.is_some()
                         || self.engine.is_some()
                         || self.agents.studio_busy())
                 {
@@ -785,5 +935,36 @@ impl Drop for Manager {
         if let Some(task) = self.task.take() {
             let _ = task.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn builtin_only_when_unconfigured() {
+        let dir = env::temp_dir().join(format!("hub-config-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let pk = ed25519_dalek::SigningKey::from_bytes(&[32; 32]).verifying_key();
+        let builtin = format!("stable:{}", hex::encode(pk.as_bytes()));
+        assert!(config(&dir, None).is_err());
+        assert!(config(&dir, Some("stable:abc")).is_err());
+        let mut c = config(&dir, Some(&builtin)).unwrap();
+        assert_eq!(c.channel, "stable");
+        c.channel = "preview".into();
+        c.offline = Some(dir.clone());
+        let file = dir.join("sources.json");
+        fs::write(&file, serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(config(&dir, Some(&builtin)).unwrap().offline, c.offline);
+        fs::write(&file, "broken").unwrap();
+        assert!(config(&dir, Some(&builtin)).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn gpu_index_or_unique_uuid() {
+        let rows = "0, GPU-aa1, 8.6, 570.1\n1, GPU-aa2, 12.0, 580.5";
+        assert_eq!(visible_devices(rows, Some("GPU-aa2")), vec![(120, 580)]);
+        assert_eq!(visible_devices(rows, Some("0")), vec![(86, 570)]);
+        assert!(visible_devices(rows, Some("GPU-aa")).is_empty());
     }
 }

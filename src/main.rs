@@ -24,6 +24,26 @@ fn main() {
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let refs: Vec<_> = args.iter().map(String::as_str).collect();
+    // Keep repair, rollback and offline signing available even if the selected Hub is damaged.
+    #[cfg(feature = "release-tools")]
+    if !matches!(
+        refs.as_slice(),
+        [
+            "update"
+                | "sign"
+                | "pack"
+                | "compose"
+                | "renew"
+                | "check"
+                | "verify"
+                | "stage"
+                | "digest"
+                | "plan",
+            ..
+        ]
+    ) {
+        fastllm_hub::studio::updates::launch_selected("fastllm-hub")?;
+    }
     match refs.as_slice() {
         ["agent", "browser", "install", archives @ ..] if matches!(archives.len(), 0 | 2) => {
             fastllm_hub::studio::browser_setup(archives)?

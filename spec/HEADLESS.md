@@ -10,6 +10,14 @@
 tar -xzf fastllm-hub-linux-x86_64.tar.gz
 cd fastllm-hub-linux-x86_64
 chmod +x ./fastllm-hub
+./fastllm-hub serve
+```
+
+使用发行包时，从「运行管理 → 更新中心」安装匹配的引擎，在模型库下载权重。Hub 使用独立的静态构建。更新中心会列出引擎需要由节点提供的系统库和随包安装的运行库。
+
+已有自己的引擎或权重时，可以在启动前按需配置下列变量。管理员指定的引擎由管理员自行更新。
+
+```sh
 # 替换为推理节点的实际路径与设备编号
 export CUDA_VISIBLE_DEVICES=0
 export FASTLLM_HUB_FASTQ4=/opt/fastq4/bin/fastq4
@@ -47,17 +55,18 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17861:127.0.0.1:17861 user@serve
 
 ### FastAgent
 
-使用 Linux x86_64 单用户节点。需要 glibc 2.39、Git、Bash、GNU tar、coreutils、util-linux、iproute2 或 net-tools，以及用户、挂载、进程、网络命名空间和递归只读挂载支持。FastAgent 不使用 npm。下例以普通用户运行，安装前将与 [内置清单](../src/studio/agents.json) 匹配的 Linux 包放入缓存。
+使用 Linux x86_64 单用户节点。需要 glibc 2.39、Git、Bash、GNU tar、coreutils、util-linux、iproute2 或 net-tools，以及用户、挂载、进程、网络命名空间和递归只读挂载支持。FastAgent 不使用 npm。下例以普通用户运行。
 
 ```sh
 export FASTLLM_HUB_AGENT_HOME="$HOME/.local/share/fastllm-hub-agents"
 mkdir -p "$FASTLLM_HUB_AGENT_HOME/jobs" "$FASTLLM_HUB_AGENT_HOME/cache"
 chmod 700 "$FASTLLM_HUB_AGENT_HOME"
-cp fastagent-0.1.1-linux-x86_64.tar.gz "$FASTLLM_HUB_AGENT_HOME/cache/"
+# 可选，离线预置与 Hub 清单匹配的原始包
+# cp fastagent-0.1.1-linux-x86_64.tar.gz "$FASTLLM_HUB_AGENT_HOME/cache/"
 fastllm-hub serve 17861
 ```
 
-打开「Agent 工作台 → FastAgent → 版本管理」并安装版本，启动上下文至少 4096 的模型。安装优先使用缓存，缺失时尝试下载同版本发布包。私有发布包需要预置缓存。Hub 校验归档及两个运行文件的 SHA-256，选择版本时再次校验。仅信任已发布的原始包。自行打包后需将本次产物的校验值写入清单并重新构建 Hub。
+打开「Agent 工作台 → FastAgent → 版本管理」并安装版本，启动上下文至少 4096 的模型。安装及浏览器配置优先使用本地缓存，缺失时从 [Hub 发布源](RELEASE.md#6-安装与切换)取得签名目录中的集成包。私有频道沿用节点的只读凭据。Hub 对照[内置清单](../src/studio/agents.json)校验归档及两个运行文件的 SHA-256，选择版本时再次校验。自行打包后需将本次产物的校验值写入清单并重新构建 Hub。
 
 工作区通过私有 Unix 套接字连接，托管时只使用当前模型。Hub 将节点项目目录加入可选列表，FastAgent 的默认工作目录、会话和补丁保存在 Agent 根目录的 `fastagent/`，安装目录为 `packages/fastagent/<版本>`。切换前先完成或中断任务。FastAgent 与 Harness 同时只打开一个原生工作区。启用联网搜索可能会向外部服务发送搜索词。默认安装不含 Chromium 组件。
 

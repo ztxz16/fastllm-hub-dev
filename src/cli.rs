@@ -14,6 +14,7 @@ pub const HELP: &str = r#"  update init CHANNEL PUBKEY [GITHUB_OWNER/REPO [MODEL
   compose BASE_OR_DASH CHANNEL EXPIRES OUT PACKAGE [PACKAGE ...]
   sign CATALOG CHANNEL SEED_FILE SIG_OUT      sign exact bytes, print public key
   verify CATALOG CHANNEL PUBKEY SIG FLOOR     verify with trusted key and sequence floor
+  renew CATALOG CHANNEL PUBKEY SIG FLOOR SHA256 EXPIRES OUT
   stage CATALOG CHANNEL PUBKEY SIG FLOOR ID OBJECTS NEW_DIR [BASE_DIR]
 
 Key files: hex Ed25519, seed/public 32 bytes, signature 64 bytes.
@@ -86,6 +87,24 @@ pub fn run(refs: &[&str]) -> Result<()> {
         ["verify", c, ch, key, sig, min] => {
             let c = release::verify(&load(c)?, &small(key)?, &small(sig)?, ch, now, number(min)?)?;
             println!("verified {} sequence {}", ch, c.sequence)
+        }
+        ["renew", c, ch, key, sig, min, hash, expiry, out] => {
+            let raw = load(c)?;
+            let expires = number(expiry)?;
+            if release::describe(&raw).sha256 != *hash || number(min)? == 0 {
+                return Err("expected the last published catalog digest and sequence".into());
+            }
+            // Publisher-only recovery: authenticate the pinned snapshot even after expiry.
+            // Never stage its files or accept it into client state.
+            let old = release::verify(&raw, &small(key)?, &small(sig)?, ch, 0, number(min)?)?;
+            if expires <= now.max(old.expires) {
+                return Err("renewal must extend the validity window".into());
+            }
+            let next = Catalog::compose(Some(old), ch, expires, vec![])?;
+            write_new(
+                Path::new(out),
+                &serde_json::to_vec_pretty(&next).map_err(err)?,
+            )?;
         }
         ["stage", c, ch, key, sig, min, id, dir, out, rest @ ..] if rest.len() <= 1 => {
             let c = release::verify(&load(c)?, &small(key)?, &small(sig)?, ch, now, number(min)?)?;

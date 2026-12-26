@@ -23,7 +23,7 @@ fastllm-hub run muse --context 16K --concurrency 2
 
 | 项目 | 验收结果 |
 |---|---|
-| [Launch v1](LAUNCH_V1.md) | Linux x86-64、glibc、单张 SM120a，FP8 Block、BF16 KV、严格内存模式。最大上下文 131072，并发上限 64，预填充分块上限 8192，加载线程上限 64，实际配置需满足资源预算 |
+| [Launch v1](LAUNCH_V1.md) | Linux x86-64、glibc、单卡。按引擎包声明的 SM 匹配 GPU。FP8 Block、BF16 KV、严格内存模式。上下文上限以模型和启动规划为准，并发上限 64，预填充分块上限 8192，加载线程上限 64，实际配置需满足资源预算 |
 | 推测与缓存 | 支持前缀缓存和 DFlash2。受管启动选用 DFlash2 时，草稿长度自动档按历史接受率和耗时在 0、3、7 个候选之间切换，计划中的 7 表示上限。显式指定 1 至 7 使用固定长度。无手动阈值、常驻 KV 或专家混推 |
 | [Engine API v1](ENGINE_V1.md) | 支持健康检查、模型列表、能力查询、Chat Completions JSON 和 SSE。Hub 在 Chat 上提供文本 Completions、Responses 和 Messages 转换 |
 | Agent | OpenCode 可通过 Chat Completions 对话。Codex、DeepSeek Harness 与 FastAgent 通过 Hub 转换接口访问，工具能力取决于引擎及模型 |

@@ -25,7 +25,7 @@ for (const name of files) {
   assert.ok(!['REHEARSAL.txt', 'INCOMPLETE'].includes(name), 'refusing ' + name)
 }
 const raw = read(src('catalog.json'))
-const { channel, sequence, packages } = JSON.parse(raw)
+const { channel, sequence, packages, downloads = {} } = JSON.parse(raw)
 assert.ok(['stable', 'preview'].includes(channel))
 assert.ok(Number.isSafeInteger(sequence) && sequence > 0)
 const verify = (dir) => execFileSync(
@@ -40,7 +40,7 @@ for (const p of packages)
   for (const f of p.files)
     for (const b of [f.full, ...f.deltas.map((d) => d.patch)]) objects.set(b.sha256, b.bytes)
 const metadata = ['catalog.json', 'catalog.sig', 'public.key', 'THIRD_PARTY_NOTICES.txt', 'SHA256SUMS']
-assert.deepEqual(files, [...metadata, ...objects.keys()].sort(), 'unexpected or missing release assets')
+assert.deepEqual(files, [...metadata, ...objects.keys(), ...Object.keys(downloads)].sort(), 'unexpected or missing release assets')
 
 const work = mkdtempSync(join(tmpdir(), 'hub-mirror-'))
 const git = (...args) => execFileSync('git', args, {
@@ -70,7 +70,7 @@ try {
   // even on Windows, and store only the compressed objects in LFS.
   writeFileSync(
     dst('.gitattributes'),
-    '* -text -filter -diff -merge\n' + '?'.repeat(64) + ' filter=lfs diff=lfs merge=lfs -text\n',
+    '* -text -filter -diff -merge\n' + ['?'.repeat(64), '*.zip', '*.tar.gz'].map((pattern) => pattern + ' filter=lfs diff=lfs merge=lfs -text\n').join(''),
   )
   let sums = ''
   for (const name of files) {
@@ -83,6 +83,10 @@ try {
       assert.equal(digest, name, 'corrupt release object')
       assert.equal(lstatSync(dst(name)).size, objects.get(name))
     }
+    if (downloads[name]) {
+      assert.equal(digest, downloads[name].sha256, 'corrupt installer or agent archive')
+      assert.equal(lstatSync(dst(name)).size, downloads[name].bytes)
+    }
     sums += digest + '  ' + name + '\n'
   }
   assert.ok(sums === read(dst('SHA256SUMS')), 'release checksums differ')
@@ -90,9 +94,9 @@ try {
   assert.equal(read(dst('public.key')).trim(), read(key).trim())
   verify(dest)
   git('add', '-f', '--', channel)
-  for (const name of objects.keys()) {
+  for (const name of [...objects.keys(), ...Object.keys(downloads)]) {
     const pointer = git('show', ':' + channel + '/' + name)
-    assert.ok(pointer.includes('oid sha256:' + name + '\n'), 'Git LFS pointer mismatch')
+    assert.ok(pointer.includes('oid sha256:' + (downloads[name]?.sha256 ?? name) + '\n'), 'Git LFS pointer mismatch')
   }
   let status = 'verified locally'
   if (mode) {

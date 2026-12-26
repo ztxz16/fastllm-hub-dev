@@ -16,11 +16,13 @@ import {
   readdirSync,
 } from 'node:fs'
 import assert from 'node:assert/strict'
+import { archives, linuxRequirements } from './portable.mjs'
+import { engineEntries } from './engine-images.mjs'
 const json = (f) => JSON.parse(readFileSync(f, 'utf8'))
 const digest = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
-const [file, path, flag] = process.argv.slice(2)
-if (!file || !path || (flag && flag !== '--rehearse'))
-  throw Error('node tools/release.mjs recipe.json NEW_DIR [--rehearse]')
+const [file, path, flag, ...extra] = process.argv.slice(2)
+if (!file || !path || extra.length || (flag && !['--rehearse', '--if-due'].includes(flag)))
+  throw Error('node tools/release.mjs recipe.json NEW_DIR [--rehearse | --if-due]')
 const output = resolve(path),
   cfg = json(file),
   rehearsal = flag === '--rehearse'
@@ -31,17 +33,41 @@ const bin = resolve(
 const run = (...args) => execFileSync(bin, args.map(String), { encoding: 'utf8', windowsHide: true }).trim()
 const channel = cfg.channel
 assert.ok(['stable', 'preview'].includes(channel))
-assert.ok(cfg.entries?.length)
+if (cfg.engineBuilds) {
+  assert.ok(!cfg.renewOnly && Array.isArray(cfg.engineBuilds) && cfg.engineBuilds.length)
+  cfg.entries = [...(cfg.entries ?? []), ...cfg.engineBuilds.flatMap(engineEntries)]
+}
+assert.ok(Array.isArray(cfg.entries) && (cfg.renewOnly ? !cfg.entries.length : cfg.entries.length))
+const days = cfg.ttlDays ?? (channel === 'stable' ? 90 : 14)
+assert.ok(Number.isSafeInteger(days) && days > 0 && days <= 365)
+const expires = Math.floor(Date.now() / 1000) + days * 86400
 const prev = cfg.previous ? resolve(cfg.previous) : null
 const prevFeed = prev && join(prev, 'catalog.json')
-if (rehearsal) assert.ok(channel === 'preview' && !prev, 'rehearsal uses a single isolated preview feed')
+if (rehearsal) {
+  assert.ok(channel === 'preview' && !prev, 'rehearsal uses a single isolated preview feed')
+  assert.ok(!process.env.FASTLLM_SIGNING_SEED_FILE, 'unset the production signing seed before rehearsing')
+}
+if (cfg.renewOnly) {
+  assert.ok(prev && !rehearsal && !cfg.agentArchives?.length && cfg.minimumSequence > 0)
+  assert.match(cfg.lastPublishedSha256, /^[a-f0-9]{64}$/)
+}
+if (flag === '--if-due') {
+  assert.ok(cfg.renewOnly && days > 7, 'use a renewal recipe with ttlDays > 7')
+  assert.equal(digest(prevFeed), cfg.lastPublishedSha256)
+  const last = json(prevFeed)
+  if (last.expires > Date.now() / 1000 + 7 * 86400) {
+    run('verify', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence)
+    console.log(JSON.stringify({ channel, status: 'not due', expires: last.expires }))
+    process.exit(0)
+  }
+}
 if (!rehearsal) {
   assert.ok(
     cfg.publicKey && process.env.FASTLLM_SIGNING_SEED_FILE,
     'provide a pinned public key and an external signing seed file',
   )
   assert.ok(
-    cfg.reviewedNotices && statSync(cfg.reviewedNotices).isFile(),
+    cfg.reviewedNotices && statSync(cfg.reviewedNotices).isFile() && readFileSync(cfg.reviewedNotices, 'utf8').trim(),
     'attach reviewed third-party notices',
   )
   assert.equal(
@@ -51,7 +77,8 @@ if (!rehearsal) {
   )
   if (prev) {
     assert.ok(!existsSync(join(prev, 'INCOMPLETE')) && !existsSync(join(prev, 'REHEARSAL.txt')))
-    run('verify', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence || 1)
+    if (!cfg.renewOnly) run('verify', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence || 1)
+    else assert.equal(digest(cfg.reviewedNotices), digest(join(prev, 'THIRD_PARTY_NOTICES.txt')))
   } else
     assert.equal(
       cfg.initialRelease,
@@ -63,9 +90,10 @@ assert.ok(!existsSync(output), 'select an empty new destination')
 const temp = mkdtempSync(join(tmpdir(), 'fastllm-pack-'))
 const catalog = join(output, 'catalog.json'),
   signature = join(output, 'catalog.sig')
-const seed = rehearsal ? join(temp, 'seed') : resolve(process.env.FASTLLM_SIGNING_SEED_FILE)
+const seed = rehearsal ? (cfg.testSeed ? resolve(cfg.testSeed) : join(temp, 'seed')) : resolve(process.env.FASTLLM_SIGNING_SEED_FILE)
 try {
-  if (rehearsal) writeFileSync(seed, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
+  if (rehearsal && !cfg.testSeed) writeFileSync(seed, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
+  if (!rehearsal) assert.ok(!cfg.testSeed)
   mkdirSync(output, { recursive: true })
   const packages = []
   for (const [i, e] of cfg.entries.entries()) {
@@ -99,6 +127,7 @@ try {
           '-----BEGIN PRIVATE KEY-----',
           '-----BEGIN OPENSSH PRIVATE KEY-----',
           'C:\\Users\\',
+          'C:/Users/',
           '/home/' + (process.env.USER || 'builder') + '/',
           '/root/.cargo/',
         ]) {
@@ -117,6 +146,8 @@ try {
       list.push(artifact)
     }
     const descriptor = join(temp, i + '.json')
+    const libraries = target.os === 'linux' && (kind === 'engine' || kind === 'runtime')
+      ? linuxRequirements(e, cfg.entries, prevFeed && json(prevFeed), rehearsal) : []
     writeFileSync(
       descriptor,
       JSON.stringify({
@@ -125,6 +156,7 @@ try {
         version,
         source,
         requires,
+        system_libraries: libraries,
         protocol: { min: 1, max: 1 },
         target,
         files: list,
@@ -132,14 +164,9 @@ try {
     )
     packages.push(descriptor)
   }
-  run(
-    'compose',
-    prevFeed || '-',
-    channel,
-    Math.floor(Date.now() / 1000) + (cfg.ttlDays || 14) * 86400,
-    catalog,
-    ...packages,
-  )
+  if (cfg.renewOnly)
+    run('renew', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence, cfg.lastPublishedSha256, expires, catalog)
+  else run('compose', prevFeed || '-', channel, expires, catalog, ...packages)
   const feed = json(catalog)
   // Carry all unchanged blobs forward. A GitHub release is a complete snapshot.
   for (const p of feed.packages)
@@ -150,8 +177,22 @@ try {
         assert.equal(statSync(to).size, blob.bytes)
         assert.equal(digest(to), blob.sha256)
       }
+  if (cfg.publicKey && (!rehearsal || cfg.testSeed)) {
+    archives({ cfg, feed, output, temp, key: readFileSync(cfg.publicKey, 'utf8').trim(), rehearsal })
+    if (!rehearsal && !cfg.renewOnly && channel === 'stable') {
+      for (const name of ['fastllm-hub-windows-x64.zip', 'fastllm-hub-linux-x86_64.tar.gz'])
+        assert.ok(feed.downloads?.[name], 'stable requires the portable entry point ' + name)
+      if (cfg.entries.some((p) => p.files.some((f) => basename(f) === 'fastllm-hub')) || !prev) {
+        const agent = json('src/studio/agents.json').find((a) => a.id === 'fastagent')
+        const [version, sha] = agent.versions[0]
+        assert.equal(feed.downloads['fastagent-' + version + '-linux-x86_64.tar.gz']?.sha256, sha,
+          'stable requires the current FastAgent Studio bundle')
+      }
+    }
+    writeFileSync(catalog, JSON.stringify(feed, null, 2) + '\n')
+  } else assert.ok(!cfg.agentArchives?.length && !cfg.testSeed, 'provide the rehearsal public key')
   const key = run('sign', catalog, channel, seed, signature)
-  if (!rehearsal) assert.equal(key, readFileSync(cfg.publicKey, 'utf8').trim())
+  if (!rehearsal || cfg.testSeed) assert.equal(key, readFileSync(cfg.publicKey, 'utf8').trim())
   const pk = join(output, 'public.key')
   writeFileSync(pk, key + '\n')
   run('verify', catalog, channel, pk, signature, feed.sequence)
@@ -160,7 +201,7 @@ try {
   if (rehearsal)
     writeFileSync(
       join(output, 'REHEARSAL.txt'),
-      'LOCAL REHEARSAL ONLY. Ephemeral test key. Source IDs are snapshot fingerprints, not release commits. Do not publish.\n',
+      'LOCAL REHEARSAL ONLY. Test key. Source IDs are snapshot fingerprints, not release commits. Do not publish.\n',
     )
   else copyFileSync(cfg.reviewedNotices, join(output, 'THIRD_PARTY_NOTICES.txt'))
   const assets = readdirSync(output).sort()
@@ -172,6 +213,9 @@ try {
     JSON.stringify({
       channel,
       sequence: feed.sequence,
+      expires: new Date(feed.expires * 1000).toISOString(),
+      catalogSha256: digest(catalog),
+      downloads: Object.keys(feed.downloads ?? {}),
       packages: feed.packages.map((p) => p.id),
       rehearsal,
       assets: assets.length + 1,

@@ -336,6 +336,7 @@ type Generation = { id: string; version: string; source: string }
 export type ReleaseState = {
   configured: boolean
   channel?: string
+  expires?: number | null
   sequence?: number
   offline: boolean
   github?: string | null
@@ -352,7 +353,7 @@ export type ReleaseState = {
   }[]
   result?: {
     origin?: string
-    available?: (Generation & { name: string; kind: string; bytes: number; sm: number })[]
+    available?: (Generation & { name: string; kind: string; bytes: number; sm: number; libraries?: string[]; runtime?: string[] })[]
     component?: string
   }
 }

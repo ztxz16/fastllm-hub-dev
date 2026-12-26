@@ -900,9 +900,6 @@ pub fn browser_setup(archives: &[&str]) -> Result<()> {
         .ok_or("需要在 Linux x86_64 节点配置 FASTLLM_HUB_AGENT_HOME")?;
     let a = agents.adapter("fastagent")?;
     let version = a.selection(root).ok_or("请先安装并选择 FastAgent")?;
-    let archive = root
-        .join("cache")
-        .join(format!("fastagent-{version}-linux-x86_64.tar.gz"));
     let data = root.join("fastagent");
     if !data.exists() {
         private_dir(&data, RUNNER, 0o700)?
@@ -910,14 +907,13 @@ pub fn browser_setup(archives: &[&str]) -> Result<()> {
     let tmp = Temp(root.join(format!(".browser-{}", uuid::Uuid::new_v4())));
     private_dir(&tmp.0, 0, 0o755)?;
     let bundle = tmp.0.join("bundle.tgz");
-    fs::copy(&archive, &bundle)
-        .map_err(|_| "请先将对应版本 FastAgent 压缩包放到节点的 cache 目录")?;
-    fastagent::check(&bundle, a.digest(&version)?)?;
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&bundle, fs::Permissions::from_mode(0o644)).map_err(err)?;
-    }
+    fastagent::bundle(
+        root,
+        &version,
+        a.digest(&version)?,
+        &bundle,
+        &AtomicBool::new(false),
+    )?;
     let out = command(root, RUNNER, &data)?
         .current_dir(&data)
         .args(["/usr/bin/tar", "-xOzf"])

@@ -14,7 +14,7 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
     code.current.select()
     try {
       await navigator.clipboard.writeText(code.current.value)
-      note('已复制配置码 · 在模型库选择「导入配置」')
+      note('已复制配置码 · 在模型库选择「导入分享码」')
     } catch {
       note('已选中配置码，请手动复制')
     }

@@ -136,8 +136,8 @@ export function draw(canvas: HTMLCanvasElement, r: BenchReport, en: boolean) {
   )
   text(
     t(
-      '模型库  /  导入配置  ·  可直接粘贴链接或配置码',
-      'Model library  /  Import settings  ·  Paste the link or code',
+      '模型库  /  导入分享码  ·  可直接粘贴链接或配置码',
+      'Model library  /  Import share code  ·  Paste the link or code',
     ),
     56,
     925,

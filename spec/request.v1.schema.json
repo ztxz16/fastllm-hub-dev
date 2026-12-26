@@ -1308,7 +1308,8 @@
             "fastq4",
             "fastnano",
             "fastdsv41",
-            "fastmuse"
+            "fastmuse",
+            "fasthy4flash"
           ]
         },
         "devices": {
@@ -1363,7 +1364,8 @@
             "off",
             "mtp",
             "dflash2",
-            "dspark"
+            "dspark",
+            "dfly"
           ]
         },
         "threshold": {
@@ -1380,6 +1382,13 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 8
+        },
+        "vision": {
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ]
         },
         "prefix_cache": {
           "enum": [

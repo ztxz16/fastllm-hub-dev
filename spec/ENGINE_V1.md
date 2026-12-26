@@ -28,7 +28,7 @@ FastLLM Hub 为单个进程分配回环地址上的端口，启动后依次检�
 {"model":"fastq4","messages":[{"role":"user","content":"Hello"}],"temperature":0,"max_tokens":32,"stream":true,"stream_options":{"include_usage":true}}
 ```
 
-- 调用者必须使用当前模型 ID。兼容请求使用文本消息，最后一条为 user，正整数 max_tokens，temperature 在 0 到 2 之间。0 表示贪心。采样和工具的额外选项由具体引擎定义。四个 HTTP 实现对非零 frequency_penalty、presence_penalty 返回 400，禁止将其作为 repetition_penalty 解释。
+- 调用者必须使用当前模型 ID。兼容请求使用文本消息，最后一条为 user，正整数 max_tokens，temperature 在 0 到 2 之间。0 表示贪心。采样和工具的额外选项由具体引擎定义。FastQ4、FastNano、FastDSV41 和 FastMuse 的 HTTP 实现对非零 frequency_penalty、presence_penalty 返回 400，禁止将其作为 repetition_penalty 解释。
 - 非流式返回 `choices[0].message`、`finish_reason` 和 `usage`。流式使用 `data: {JSON}` 后跟空行，允许注释心跳、空角色增量和独立用量尾包。文本增量在 `choices[0].delta.content`，思考增量可用 `reasoning_content`。成功流须有结束原因和 `data: [DONE]`。使用 `stream_options.include_usage=true` 时必须在 DONE 前返回用量。用量可以和结束原因在同一个事件。网关能隐藏未请求的用量，同时保留结束原因。
 - `usage.prompt_tokens` 含命中，`prompt_tokens_details.cached_tokens` 只计实际读取，`completion_tokens` 按引擎输出 ID 计数，`total_tokens` 为输入输出之和。客户端不可由字符数或 SSE 事件数推算 token 数。
 - 无效参数返回 400，已满的推理槽位拒绝新生成请求时返回 503。流开始后失败可返回 error 事件或中断连接。网关独立校验模型、协议与并发，未知模型或未开放路径返回 404，网关自身忙返回 429。检查成功必须同时检查状态码、流结束与错误字段。
@@ -45,7 +45,7 @@ FastLLM Hub 为单个进程分配回环地址上的端口，启动后依次检�
 | kv.capacity_tokens | 当前配置的逻辑 token 总预算。共享或分层缓存可能受额外内存约束，无法确定时为 null |
 | kv.active_tokens | 活跃序列已提交的逻辑 KV 长度之和，允许在调度边界更新。fastdsv41 读取调度器已发布的预填充偏移或已提交解码长度，锁忙时为 null |
 | kv.retained_tokens | 空闲推理槽位为复用保留的逻辑前缀长度之和。共享前缀会重复计入，不包含独立主机 LRU。以上字段不能直接换算为物理显存 |
-| speculative.method / proposed / accepted | 配置为 none、mtp、dflash2、dspark 或其他非空方法名。计数来自实际验证，排除预热与锚点，包含已开展但最终取消的工作。接受率为 accepted / proposed |
+| speculative.method / proposed / accepted | 配置为 none、mtp、dflash2、dspark、dfly 或其他非空方法名。计数来自实际验证，排除预热与锚点，包含已开展但最终取消的工作。接受率为 accepted / proposed |
 | graph.batch_replays / prefill_rows | 批量图回放次数及预填充图覆盖的行数，分别累计。单行解码和可回放机会总数未计入，无法推导 Graph 命中率 |
 | batch.last_decode | 最近一次完成解码步的请求数，首次解码前为 null |
 | expert_cache.hits / lookups | 专家缓存累计命中和查询数。需要额外同步时均为 null |

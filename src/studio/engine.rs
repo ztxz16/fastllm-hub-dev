@@ -129,6 +129,16 @@ impl Launch {
                         "1",
                     ]);
                 }
+                "fasthy4flash" => {
+                    cmd.arg("--port").arg(port.to_string()).args([
+                        "--model-name",
+                        &self.id,
+                        "--engram",
+                        "mmap",
+                        "--mla",
+                        "native",
+                    ]);
+                }
                 "fastdsv41" => {
                     cmd.arg("--port").arg(port.to_string()).args([
                         "--engram",
@@ -182,9 +192,12 @@ impl Launch {
                     .unwrap_or_default();
                 let mut sample = progress.lock().unwrap();
                 sample.observe(&self.kind, lines);
-                if let Some(reason) =
-                    sample.sample(seconds, log_bytes, read_bytes, self.kind == "fastdsv41")
-                {
+                if let Some(reason) = sample.sample(
+                    seconds,
+                    log_bytes,
+                    read_bytes,
+                    matches!(self.kind.as_str(), "fastdsv41" | "fasthy4flash"),
+                ) {
                     return Err(format!("等待引擎就绪超时 · {reason}，已等待 {seconds} 秒。请检查存储速度、内存和日志 {}。", self.log.display()));
                 }
             }
@@ -200,6 +213,9 @@ impl Launch {
                 let caps = Capabilities::discover(port, &self.kind, &self.id, self.context)?;
                 if let Some(p) = &self.plan {
                     let c = caps.as_ref().ok_or("引擎未报告实际运行能力")?;
+                    if p.options["vision"] == "on" && !c.image_input {
+                        return Err("引擎未启用预览中指定的图片输入。".into());
+                    }
                     if p.plan["concurrency"] != c.max_concurrent_requests
                         || p.plan["prefix_cache"] != c.prefix_cache
                     {

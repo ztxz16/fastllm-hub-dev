@@ -136,7 +136,7 @@ try {
       }
       assert.match(
         name,
-        /^(?:models\.json|(?:fastq4|fastnano|fastmuse|fastdsv41|fastagent|fastllm-hub(?:-desktop)?|fastllm-gateway)(?:\.exe)?|lib[A-Za-z0-9_-]+\.so(?:\.\d+)*|[A-Za-z0-9_-]+\.dll)$/,
+        /^(?:models\.json|(?:fastq4|fastnano|fastmuse|fastdsv41|fasthy4flash|fastagent|fastllm-hub(?:-desktop)?|fastllm-gateway)(?:\.exe)?|lib[A-Za-z0-9_-]+\.so(?:\.\d+)*|[A-Za-z0-9_-]+\.dll)$/,
       )
       const base = e.base && join(e.base, name)
       const artifact = JSON.parse(

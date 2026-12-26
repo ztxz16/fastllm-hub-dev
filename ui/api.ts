@@ -81,14 +81,15 @@ export type LocalModel = {
   local?: boolean
 }
 export type LaunchOptions = {
-  engine?: 'auto' | 'fastq4' | 'fastnano' | 'fastdsv41' | 'fastmuse'
+  engine?: 'auto' | 'fastq4' | 'fastnano' | 'fastdsv41' | 'fastmuse' | 'fasthy4flash'
   devices?: number[]
   gpu_mib?: number
   host_mib?: number
   profile?: 'auto' | 'chat' | 'agent' | 'api' | 'long'
   context?: number
   concurrency?: number
-  speculative?: 'auto' | 'off' | 'mtp' | 'dflash2' | 'dspark'
+  speculative?: 'auto' | 'off' | 'mtp' | 'dflash2' | 'dspark' | 'dfly'
+  vision?: 'auto' | 'on' | 'off'
   threshold?: 'auto' | '0' | '0.1' | '0.2' | '0.3' | '0.5'
   draft_tokens?: number
   prefix_cache?: 'auto' | 'on' | 'off'
@@ -157,9 +158,11 @@ export type LaunchPreview = {
       draft_tokens?: number
       resident?: boolean
       experts?: boolean
+      vision?: boolean
       threshold?: boolean
     }
     sm: number
+    supported_sms?: number[]
     protocols: string[]
   }
   hardware: { id: number; name: string; free: number; total: number; reclaim: number; sm: number }[]

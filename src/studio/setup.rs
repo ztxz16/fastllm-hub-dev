@@ -22,7 +22,7 @@ fn signature(models: &[Model]) -> String {
     models.iter().map(Model::fingerprint).collect()
 }
 
-// These are estimates for the five catalogue layouts, in MiB. Exclude
+// These are estimates for the catalogue layouts, in MiB. Exclude
 // disk-backed embedding tables. Budget the full expert set in host memory
 // for hybrid inference, not just the portion that spills out of VRAM.
 fn estimate(m: &Model, cards: &[u32], host: u32, hybrid: bool, dual: bool) -> Value {
@@ -34,6 +34,11 @@ fn estimate(m: &Model, cards: &[u32], host: u32, hybrid: bool, dual: bool) -> Va
         "fastnano" => (0, 52 * mib, 5 * mib, 3 * mib, 11 * mib),
         "fastmuse" => (0, 0, 3 * mib, 1280, 1536),
         "fastdsv41" => (183 * mib, 265 * mib, 13 * mib, 13 * mib, 20 * mib),
+        // Official INT4 has four mmap Engram shards and 41 routed layers.
+        // Do not use these estimates for externally supplied checkpoints.
+        "fasthy4flash" if !m.local() && m.quant == "INT4" => {
+            (118 * mib, 71 * mib, 5 * mib, 6 * mib, 16 * mib)
+        }
         _ => return json!({"level":"review","reason":"该变体需要读取本地权重后再规划。"}),
     };
     let full = size.saturating_sub(mapped).saturating_add(reserve);
@@ -87,7 +92,9 @@ fn estimate(m: &Model, cards: &[u32], host: u32, hybrid: bool, dual: bool) -> Va
 
 fn assess(m: &Model, desc: &Value, devices: &[planner::Gpu], host: u32) -> Result<Value> {
     let (cards, capacity) = planner::capacity(desc, devices, host)?;
-    let hybrid = m.kind() != "fastmuse" && desc["limits"]["experts"] != false;
+    // HY supports hybrid execution even though it has no manual per-expert controls.
+    let hybrid = m.kind() == "fasthy4flash"
+        || (m.kind() != "fastmuse" && desc["limits"]["experts"] != false);
     let dual = m.kind() != "fastmuse" && desc["parallel"].as_array().is_some_and(|v| !v.is_empty());
     let mut row = estimate(m, &cards, host, hybrid, dual);
     row["capacity"] = capacity;
@@ -206,7 +213,7 @@ impl Shared {
             || !matches!(o["prefix_cache"].as_str(), Some("on" | "off"))
             || !matches!(
                 o["speculative"].as_str(),
-                Some("off" | "mtp" | "dflash2" | "dspark")
+                Some("off" | "mtp" | "dflash2" | "dspark" | "dfly")
             )
             || ["context", "concurrency", "chunk"]
                 .iter()

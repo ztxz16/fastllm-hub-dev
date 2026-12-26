@@ -34,6 +34,7 @@ struct Options {
     context: u32,
     concurrency: u32,
     prefix_cache: Option<String>,
+    vision: Option<String>,
     speculative: Option<String>,
     draft_tokens: u32,
     threshold: Option<String>,
@@ -67,9 +68,16 @@ pub(super) struct Gpu {
     #[serde(skip)]
     uuid: String,
 }
+pub(super) fn supports_sm(desc: &Value, sm: u32) -> bool {
+    desc["sm"] == 0
+        || desc["sm"] == sm
+        || desc["supported_sms"]
+            .as_array()
+            .is_some_and(|targets| targets.iter().any(|v| v == sm))
+}
 impl Gpu {
     fn supported_by(&self, desc: &Value) -> bool {
-        desc["sm"] == 0 || desc["sm"] == self.sm
+        supports_sm(desc, self.sm)
     }
     pub(super) fn available(&self) -> u32 {
         (self.free + self.reclaim)
@@ -427,6 +435,11 @@ fn plan(
         return Err("所选引擎与模型架构不兼容".into());
     }
     let desc = describe(&program, kind, &model.family)?;
+    if opts.vision.as_deref() == Some("on")
+        && (desc["limits"]["vision"] != true || model.quant == "GGUF")
+    {
+        return Err("此引擎构建或权重不支持图片输入。".into());
+    }
     let (all, available) = resources(pid)?;
     let fits = |g: &&Gpu| g.supported_by(&desc);
     let auto = opts.devices.is_empty();
@@ -678,7 +691,7 @@ impl Planner {
         // The Launch v1 table is on-demand for Qwen PLE and mmap Engram.
         // CPU Engram is copied at startup and stays in the read estimate.
         let mapped_bytes = if model.kind() == "fastq4"
-            || (model.kind() == "fastdsv41" && input["engram"] != "cpu")
+            || (matches!(model.kind(), "fastdsv41" | "fasthy4flash") && input["engram"] != "cpu")
         {
             fresh["weights_mib"]["table"]
                 .as_u64()
@@ -702,6 +715,14 @@ impl Planner {
 mod tests {
     use super::*;
     const GPUS: &str = "0, GPU-aaaa, A, 24000, 18000, 8.9\n1, GPU-bbbb, B, 72000, 4000, 12.0";
+    #[test]
+    fn supported_sms_apply_to_planning_and_advice() {
+        let desc = json!({"sm":120,"supported_sms":[86,89,120]});
+        assert!(!supports_sm(&desc, 75));
+        let gs = gpus(GPUS, "", None, None).unwrap();
+        assert_eq!(capacity(&desc, &gs, 8192).unwrap().0.len(), 2);
+        assert_eq!(capacity(&json!({"sm":120}), &gs, 8192).unwrap().0.len(), 1);
+    }
     #[test]
     fn only_reclaim_own_process_and_reserve_memory() {
         let gs = gpus(

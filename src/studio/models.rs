@@ -17,7 +17,13 @@ use std::{
     time::Duration,
 };
 
-pub(super) const ENGINES: [&str; 4] = ["fastq4", "fastnano", "fastdsv41", "fastmuse"];
+pub(super) const ENGINES: [&str; 5] = [
+    "fastq4",
+    "fastnano",
+    "fastdsv41",
+    "fastmuse",
+    "fasthy4flash",
+];
 
 #[derive(Clone, Deserialize)]
 pub struct Model {
@@ -131,6 +137,7 @@ impl Model {
         match self.family.as_str() {
             "nemo_nano" => "fastnano",
             "deepseek_v41" => "fastdsv41",
+            "hy_v4_flash" => "fasthy4flash",
             "muse_glimmer" => "fastmuse",
             "qwen4" => "fastq4",
             _ => "unsupported",
@@ -177,7 +184,8 @@ impl Model {
             let c: serde_json::Value =
                 serde_json::from_reader(File::open(config).map_err(err)?).map_err(err)?;
             let index = "model.safetensors.index.json";
-            if scan {
+            let hy = c["model_type"] == "hy_v4_flash";
+            if scan || hy {
                 let (hidden, vocab, layers) = match c["model_type"].as_str() {
                     Some("qwen4_moe")
                         if matches!(
@@ -189,6 +197,9 @@ impl Model {
                     }
                     Some("muse_glimmer") => (6656, 202048, 52),
                     Some("deepseek_v41") => (5120, 129280, 40),
+                    Some("hy_v4_flash") if c["text_config"]["n_routed_experts"] == 512 => {
+                        (3072, 120832, 42)
+                    }
                     _ => return Err(invalid.into()),
                 };
                 let text = c.get("text_config").unwrap_or(&c);
@@ -200,6 +211,36 @@ impl Model {
                 }
             }
             match c["model_type"].as_str() {
+                Some("hy_v4_flash") => {
+                    let q = &c["quantization_config"];
+                    let quant = if !path.join(index).exists() {
+                        "GGUF"
+                    } else {
+                        match q["quant_method"].as_str() {
+                            Some("compressed-tensors")
+                                if q["config_groups"]["moe_int4"]["weights"]["num_bits"] == 4 =>
+                            {
+                                "INT4"
+                            }
+                            Some("modelopt")
+                                if q["quant_algo"] == "NVFP4" && q["group_size"] == 16 =>
+                            {
+                                "NVFP4"
+                            }
+                            None if q.is_null() => "BF16",
+                            _ => return Err(
+                                "不支持该混元量化格式，请使用官方 INT4、BF16 或 ModelOpt NVFP4。"
+                                    .into(),
+                            ),
+                        }
+                    };
+                    let required = if quant == "NVFP4" {
+                        &["config.json", "tokenizer.json", "hf_quant_config.json"][..]
+                    } else {
+                        &["config.json", "tokenizer.json"][..]
+                    };
+                    ("fasthy4flash", "hy_v4_flash", quant, index, required)
+                }
                 Some("qwen4_moe") => {
                     let packed = c["quantization_config"]["quant_method"] == "modelopt";
                     (
@@ -227,7 +268,12 @@ impl Model {
                 _ => return Err("不支持的模型架构".into()),
             }
         };
-        let files = local_parts(&path, index, required).ok_or("模型分片或分词器不完整")?;
+        let files = if quant == "GGUF" {
+            hy_gguf(&path, required)
+        } else {
+            local_parts(&path, index, required)
+        }
+        .ok_or("模型分片或分词器不完整")?;
         Ok(Self {
             id: id.into(),
             family: family.into(),
@@ -269,7 +315,13 @@ impl Model {
                     Self::from_directory(&dir)
                         .ok()
                         .filter(|m| m.id == model.id)
-                        .map(|m| m.files)
+                        .map(|m| {
+                            if model.kind() == "fasthy4flash" {
+                                model.quant = m.quant;
+                                model.name = format!("Tencent Hy4.1 Flash {}", model.quant);
+                            }
+                            m.files
+                        })
                         .unwrap_or_default()
                 } else {
                     Vec::new()
@@ -504,6 +556,67 @@ fn local_parts(path: &Path, index: &str, required: &[&str]) -> Option<Vec<Part>>
     }
     names.extend(required.iter().map(|s| s.to_string()));
     names.insert(index.to_string());
+    local_files(path, names)
+}
+
+// Hy4.1 Flash accepts a set of GGUF v3 shards, optional Engram scales and
+// one companion in dfly/. Keep every file in the import containment check.
+fn hy_gguf(path: &Path, required: &[&str]) -> Option<Vec<Part>> {
+    let mut names = BTreeSet::new();
+    let mut shards = 0;
+    let mut scales = false;
+    for (folder, limit) in [("", 128), ("dfly", 1)] {
+        let dir = path.join(folder);
+        if !folder.is_empty() && !dir.is_dir() {
+            continue;
+        }
+        if dir.is_symlink() {
+            return None;
+        }
+        let mut count = 0;
+        for entry in fs::read_dir(dir).ok()? {
+            let entry = entry.ok()?;
+            let file = entry.file_name();
+            let name = file.to_str()?;
+            if name.ends_with(".gguf") {
+                count += 1;
+                if count > limit || !entry.path().is_file() {
+                    return None;
+                }
+                let mut header = [0u8; 8];
+                File::open(entry.path())
+                    .ok()?
+                    .read_exact(&mut header)
+                    .ok()?;
+                if header != *b"GGUF\x03\0\0\0" {
+                    return None;
+                }
+                if folder.is_empty() {
+                    shards += 1;
+                }
+            } else if folder.is_empty() && name.ends_with(".engram-scales.bf16") {
+                if scales {
+                    return None;
+                }
+                scales = true;
+            } else {
+                continue;
+            }
+            names.insert(if folder.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{folder}/{name}")
+            });
+        }
+    }
+    if shards == 0 {
+        return None;
+    }
+    names.extend(required.iter().map(|s| s.to_string()));
+    local_files(path, names)
+}
+
+fn local_files(path: &Path, names: BTreeSet<String>) -> Option<Vec<Part>> {
     names
         .into_iter()
         .map(|name| {
@@ -1072,6 +1185,46 @@ fn fetch(url: &str, temp: &Path, size: u64, cancel: &dyn Fn() -> bool) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hy_flash_formats_and_draft() {
+        let dir = env::temp_dir().join(format!("fh-hy-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let index = dir.join("model.safetensors.index.json");
+        fs::write(&index, r#"{"weight_map":{"w":"part.safetensors"}}"#).unwrap();
+        fs::write(dir.join("part.safetensors"), "data").unwrap();
+        let detect = |q: serde_json::Value| {
+            let c = serde_json::json!({"model_type":"hy_v4_flash","text_config":{
+                "n_routed_experts":512,"num_hidden_layers":42,"hidden_size":3072,"vocab_size":120832},
+                "quantization_config":q});
+            fs::write(dir.join("config.json"), c.to_string()).unwrap();
+            Model::scan_directory(&dir)
+        };
+        assert!(detect(serde_json::Value::Null).is_err());
+        fs::write(dir.join("tokenizer.json"), "{}").unwrap();
+        assert_eq!(detect(serde_json::Value::Null).unwrap().quant, "BF16");
+        let int4 = serde_json::json!({"quant_method":"compressed-tensors","config_groups":{"moe_int4":{"weights":{"num_bits":4}}}});
+        let m = detect(int4).unwrap();
+        assert_eq!((m.kind(), m.quant.as_str()), ("fasthy4flash", "INT4"));
+        assert!(detect(serde_json::json!({"quant_method":"awq"})).is_err());
+        let nv =
+            serde_json::json!({"quant_method":"modelopt","quant_algo":"NVFP4","group_size":16});
+        assert!(detect(nv.clone()).is_err());
+        fs::write(dir.join("hf_quant_config.json"), "{}").unwrap();
+        assert_eq!(detect(nv).unwrap().quant, "NVFP4");
+        fs::remove_file(index).unwrap();
+        fs::write(dir.join("model.gguf"), b"GGUF").unwrap();
+        assert!(detect(serde_json::Value::Null).is_err());
+        fs::create_dir(dir.join("dfly")).unwrap();
+        for file in ["model.gguf", "dfly/companion.gguf"] {
+            fs::write(dir.join(file), b"GGUF\x03\0\0\0").unwrap();
+        }
+        let gguf = detect(serde_json::Value::Null).unwrap();
+        assert_eq!(gguf.quant, "GGUF");
+        assert!(gguf.contained(&dir) && gguf.complete(&dir));
+        fs::remove_file(dir.join("dfly/companion.gguf")).unwrap();
+        assert!(!gguf.complete(&dir));
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn corrupt_managed_weights_stay_blocked_until_verified() {
         let root = env::temp_dir().join(format!("fh-model-{}", uuid::Uuid::new_v4()));

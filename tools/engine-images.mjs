@@ -29,7 +29,9 @@ export function engineEntries({ repo, root, runtime, version, source, driver, sm
   const spec = read(manifest)
   const { engine, family, library } = spec
   if (library) assert.match(library, /^(?:[\w-]+\/)*lib[\w-]+\.so$/)
-  const targets = sms ?? read(join(runtime, 'acceptance', 'default-sms.json')).targets
+  const targets = sms ?? (spec.primary && Object.keys(spec.targets).length === 1
+    ? [spec.primary]
+    : read(join(runtime, 'acceptance', 'default-sms.json')).targets)
   return groups(spec, targets).map(({ sm, images }) => {
     const dir = join(root, engine, 'sm' + images.join('-'))
     const exe = join(dir, engine)

@@ -97,6 +97,14 @@ impl Progress {
                 "fastmuse" if line.starts_with("load_ms=") && line.contains(" weights_bytes=") => {
                     self.advance(Stage::Warmup, None);
                 }
+                "fasthy4flash" if line.starts_with("WEIGHTS layers=") => {
+                    self.advance(Stage::Warmup, None);
+                }
+                "fasthy4flash"
+                    if line.starts_with("READY load=") || line.starts_with("SEALED host_mib=") =>
+                {
+                    self.checking()
+                }
                 "fastdsv41" => {
                     if let Some(s) = line.strip_prefix("Loading ") {
                         self.advance(Stage::Weights, percent(s));
@@ -246,6 +254,7 @@ mod tests {
             ("fastnano", "model 3.42s device 0 experts 1..3"),
             ("fastmuse", "load_ms=134.5 weights_bytes=5368"),
             ("fastdsv41", "WEIGHTS 12.9s"),
+            ("fasthy4flash", "WEIGHTS layers=[0,42) format=INT4"),
         ] {
             let mut p = Progress::default();
             p.observe(kind, line.as_bytes());

@@ -11,7 +11,7 @@ import {
   type LaunchPlan,
 } from './api'
 import './launch.css'
-import { planChanges, shareCode, type SharedLaunch } from './share'
+import { benchOptions, planChanges, shareCode, type SharedLaunch } from './share'
 
 const profiles = { auto: '自动', chat: '对话', agent: 'Agent', api: 'API 吞吐', long: '长上下文' } as const
 const names: Record<string, string> = {
@@ -27,6 +27,7 @@ const names: Record<string, string> = {
   single: '单卡',
   dflash2: 'DFlash2',
   dspark: 'DSpark',
+  dfly: 'DFly2.1',
 }
 const label = (v: string) => names[v] ?? v.toUpperCase()
 const gib = (n: number) => (n / 1024).toFixed(1) + ' GiB'
@@ -127,7 +128,7 @@ export function LaunchPanel({
     plan &&
     shareCode(model, {
       plan,
-      options: { draft_tokens: 0, ...options },
+      options: benchOptions({ draft_tokens: 0, ...options }),
       context: plan.context,
       concurrency: plan.concurrency,
       prefix_cache: plan.prefix_cache,
@@ -135,8 +136,12 @@ export function LaunchPanel({
   const desc = last?.description
   const limits = desc?.limits
   const single = desc?.parallel.length === 0
+  const hybrid = model.engine === 'fasthy4flash' || limits?.experts !== false
+  const vision = options.vision === 'on'
   const draftMissing =
-    desc?.speculative.length === 1 && desc.speculative[0] === 'dflash2' && last?.draft_limit === 0
+    desc?.speculative.length === 1 &&
+    ['dflash2', 'dfly'].includes(desc.speculative[0]) &&
+    last?.draft_limit === 0
   function edit(next: LaunchOptions) {
     wait(true)
     fail('')
@@ -145,7 +150,12 @@ export function LaunchPanel({
   }
   function patch(key: keyof LaunchOptions, value: string | number | number[]) {
     const next = { ...options, [key]: value }
-    if (key === 'speculative' && value === 'off') {
+    if (next.vision === 'on') {
+      next.concurrency = 1
+      next.prefix_cache = 'off'
+      next.speculative = 'off'
+    }
+    if (next.speculative === 'off') {
       delete next.threshold
       delete next.draft_tokens
     }
@@ -236,7 +246,11 @@ export function LaunchPanel({
   const field = (key: keyof LaunchOptions, title: string, values: string[] = []) => (
     <label>
       {title}
-      <select value={String(options[key] ?? 'auto')} onChange={(e) => patch(key, e.target.value)}>
+      <select
+        disabled={vision && (key === 'prefix_cache' || key === 'speculative')}
+        value={String(options[key] ?? 'auto')}
+        onChange={(e) => patch(key, e.target.value)}
+      >
         {Array.from(new Set(['auto', ...values, String(options[key] ?? 'auto')])).map((v) => (
           <option key={v} value={v}>
             {label(v)}
@@ -250,6 +264,7 @@ export function LaunchPanel({
       {title}
       <input
         type="number"
+        disabled={vision && key === 'concurrency'}
         min="0"
         max={max}
         step={1}
@@ -302,10 +317,12 @@ export function LaunchPanel({
                 last?.max_context,
               )}
               {number('concurrency', '最大并发', '自动', limits?.concurrency ?? 128)}
+              {((limits?.vision && model.quant !== 'GGUF') || vision) &&
+                field('vision', '图片理解', ['on', 'off'])}
               {field('prefix_cache', '前缀缓存', ['on', 'off'])}
               {field('speculative', '推测解码', ['off', ...(draftMissing ? [] : (desc?.speculative ?? []))])}
               {number('gpu_mib', '每卡预算 · MiB')}
-              {limits?.experts !== false
+              {hybrid
                 ? field('offload', '专家放置', ['allow', 'deny'])
                 : number('host_mib', '主存预算 · MiB', '自动', 16777216)}
             </div>
@@ -332,7 +349,9 @@ export function LaunchPanel({
                         : '不可用'
                     }
                     disabled={
-                      !on && ((!single && devices.length >= 2) || !!(desc?.sm && gpu?.sm !== desc.sm))
+                      !on &&
+                      ((!single && devices.length >= 2) ||
+                        !!(desc?.sm && gpu?.sm !== desc.sm && !desc.supported_sms?.includes(gpu?.sm ?? -1)))
                     }
                     aria-pressed={on}
                     onClick={() =>
@@ -348,7 +367,15 @@ export function LaunchPanel({
               })}
             </div>
           </details>
-          {draftMissing && <small>未配置匹配的 DFlash2 草稿，自动模式使用普通解码。</small>}
+          {vision ? (
+            <small>图片模式使用单槽，关闭前缀缓存和推测解码。</small>
+          ) : draftMissing ? (
+            <small>当前没有可用的 {label(desc.speculative[0])} 草稿，自动模式使用普通解码。</small>
+          ) : (
+            model.engine === 'fasthy4flash' && (
+              <small>DFly2.1 仅用于单槽贪心解码，支持单卡或双卡 TP，最多 7 个候选。</small>
+            )
+          )}
           <details open={advanced} onToggle={(e) => expand(e.currentTarget.open)}>
             <summary>引擎高级参数</summary>
             <div className="lp-fields">
@@ -375,7 +402,7 @@ export function LaunchPanel({
                 '自动',
                 limits?.threads ?? 256,
               )}
-              {limits?.experts !== false && number('host_mib', '主存预算 · MiB', '自动', 16777216)}
+              {hybrid && number('host_mib', '主存预算 · MiB', '自动', 16777216)}
               {(desc?.engram || options.engram) && field('engram', 'Engram', desc?.engram)}
             </div>
           </details>

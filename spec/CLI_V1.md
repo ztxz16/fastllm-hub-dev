@@ -78,6 +78,7 @@ fastllm-hub agent threads
 | muse-glimmer | muse | fastmuse | FASTLLM_HUB_FASTMUSE_DIR 或下载 |
 | nano | fastnano | fastnano | FASTLLM_HUB_FASTNANO_DIR 或下载 |
 | deepseek-v41 | fastdsv41 | fastdsv41 | FASTLLM_HUB_FASTDSV41_DIR 或下载 |
+| hy4.1-flash、hy4.1-flash-int4、hy4flash | fasthy4flash | fasthy4flash | FASTLLM_HUB_FASTHY4FLASH_DIR 或下载 |
 
 引擎可放在程序或数据目录的 `engines/<引擎名>/<引擎名>`，也可使用 [README](../README.md) 列出的绝对路径变量。节点本机支持 `fastllm-hub run /models/qwen4 --dry-run`。同名目录请用 `./qwen4` 明确指定。按目录加载只在当前进程挂载，按模型架构与量化类型选择内置 ID。远程调用只接受节点已登记的 ID 或别名。
 
@@ -89,7 +90,8 @@ fastllm-hub agent threads
 | `--context 256K` / `--concurrency 4` | 每个请求的上下文与并发容量，K 为 1024，1M 为 1048576 |
 | `--resident 16K` / `--chunk 4K` | 常驻 KV 长度与预填充分块，具体限制由引擎检查 |
 | `--offload` / `--memory` | 专家混推 allow 或 deny，内存管理 strict 或 pooled |
-| `--prefix-cache` / `--speculative` | 前缀缓存 on 或 off，推测 off、mtp、dflash2 或 dspark |
+| `--prefix-cache` / `--speculative` | 前缀缓存 on 或 off，推测 off、mtp、dflash2、dspark 或 dfly |
+| `--vision` | [混元](FASTHY4FLASH.md)图片输入 auto、on 或 off，开启时单并发并关闭前缀缓存与推测 |
 | `--draft-tokens 3` / `--threshold 0.2` | 草稿长度与置信阈值，支持范围见 `fastllm-hub --help` |
 | `--kv` / `--precision` | KV 格式或计算精度，依赖硬件与权重支持。FastQ4 的 `--precision fp8` 要求 FP8 权重，使用模型默认的 MoE 激活类型 |
 | `--threads` / `--engram` | 引擎线程数及 DeepSeek 表的 mmap 或 cpu 策略 |
@@ -119,4 +121,4 @@ fastdsv41 /models/deepseek --context 64K --concurrency 4 --dry-run
 fastq4 /models/qwen4 --hub --kv fp16 --dry-run
 ```
 
-四个引擎接入统一 CLI 后均提供 `--hub-help` 和 `--describe-json`。出现 `--concurrency`、`--dry-run` 或带单位的上下文等统一写法时进入规划模式。仅使用重名参数（如纯数字的 `--context 4096`）时请在模型后加 `--hub`。旧版原生选项保持原入口，统一模式只接受统一选项。独立模式的 `--dry-run` 返回 JSON，请检查 plans 是否为空。启动时运行引擎原生 HTTP 服务，默认端口 8000，不提供 Hub 的密钥网关、工作台或节点预设。
+五个引擎接入统一 CLI 后均提供 `--hub-help` 和 `--describe-json`。出现 `--concurrency`、`--dry-run` 或带单位的上下文等统一写法时进入规划模式。仅使用重名参数（如纯数字的 `--context 4096`）时请在模型后加 `--hub`。旧版原生选项保持原入口，统一模式只接受统一选项。独立模式的 `--dry-run` 返回 JSON，请检查 plans 是否为空。启动时运行引擎原生 HTTP 服务，默认端口 8000，不提供 Hub 的密钥网关、工作台或节点预设。

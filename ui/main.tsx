@@ -49,6 +49,7 @@ const names: Record<string, string> = {
   fastq4: 'Qwen4 · 35B A3B',
   fastnano: 'NemoChonk Nano · 95B',
   fastdsv41: 'DeepSeek V4.1 Flash',
+  fasthy4flash: '腾讯 Hy4.1 Flash',
   fastmuse: 'Muse Glimmer · 30B',
 }
 const modes = { delta: '差分', full: '完整', reuse: '复用', shared: '共享' }
@@ -101,6 +102,8 @@ function EngineIcon({ name }: { name: string }) {
             <path d="m16 3 11 6.5v13L16 29 5 22.5v-13z" />
             <path d="M5 9.5 16 16l11-6.5M16 16v13m-5-16 10 6" />
           </>
+        ) : name === 'fasthy4flash' ? (
+          <path d="M6 6v20M26 6v20M6 16h7l5-9-2 9h10M16 16l-3 9" />
         ) : name === 'fastmuse' ? (
           <path d="M5 25V7l11 14L27 7v18M14 6h4m-2-2v4" />
         ) : name === 'fastnano' ? (

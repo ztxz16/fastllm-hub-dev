@@ -30,21 +30,21 @@ curl -N -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" -H 'Content-Type: applic
 
 ## 引擎接入范围
 
-四个引擎均有本地启动适配器。网关优先使用引擎声明的原生路径。缺少的文本路径由 [fastllm-protocol](../protocol/README.md) 通过 Chat Completions 转换。未加载时 ready=false，protocols 列出网关可识别的协议。max_concurrent_requests 为当前网关并发上限，最多 128。尚未就绪时为 0，旧引擎无法报告能力时为 1。engine_max_concurrent_requests 表示底层服务能力。api.state 的 active、capacity 表示当前已用和可用总槽位，busy 表示有在途请求。配置步骤见 [Launch v1](LAUNCH_V1.md)。
+五个引擎均有本地启动适配器。网关优先使用引擎声明的原生路径。缺少的文本路径由 [fastllm-protocol](../protocol/README.md) 通过 Chat Completions 转换。未加载时 ready=false，protocols 列出网关可识别的协议。max_concurrent_requests 为当前网关并发上限，最多 128。尚未就绪时为 0，旧引擎无法报告能力时为 1。engine_max_concurrent_requests 表示底层服务能力。api.state 的 active、capacity 表示当前已用和可用总槽位，busy 表示有在途请求。配置步骤见 [Launch v1](LAUNCH_V1.md)。
 
-| 原生能力 | fastq4 | fastnano | fastdsv41 | fastmuse |
-| --- | --- | --- | --- | --- |
-| health、models、Chat JSON 与 SSE | 有 | 有 | 有 | 有 |
-| Chat 输入、输出、命中 token | 有 | 有 | 有 | 有 |
-| Chat 流式 usage | include_usage 选项，独立尾包 | 尾包与结束原因合并 | include_usage 选项，尾包与结束原因合并 | include_usage 选项，尾包与结束原因合并 |
-| Responses | 子集 | 子集 | 无 | 无 |
-| Messages | 子集 | 无 | 无 | 无 |
-| 传统 Completions | 有 | 无 | 有 | 无 |
-| 原生能力、活跃请求、累计用量、末次耗时 | 有 | 有 | 有 | 有 |
-| 逻辑 KV 占用 | 严格模式 | 有 | 调度边界，锁忙时缺失 | 有 |
-| 空闲槽保留前缀 | 严格模式 | 有 | 未上报 | 有 |
-| 推测提议、接受 | 严格模式 MTP / DFlash2 | MTP | DSpark | DFlash2 |
-| 批量图回放、预填充回放行数 | 严格模式 | 未上报 | 未上报 | 有，按整步 CUDA Graph 统计 |
+| 原生能力 | fastq4 | fastnano | fastdsv41 | fastmuse | fasthy4flash |
+| --- | --- | --- | --- | --- | --- |
+| health、models、Chat JSON 与 SSE | 有 | 有 | 有 | 有 | 有 |
+| Chat 输入、输出、命中 token | 有 | 有 | 有 | 有 | 有 |
+| Chat 流式 usage | include_usage 选项，独立尾包 | 尾包与结束原因合并 | include_usage 选项，尾包与结束原因合并 | include_usage 选项，尾包与结束原因合并 | include_usage 选项，独立尾包 |
+| Responses | 子集 | 子集 | 无 | 无 | 无 |
+| Messages | 子集 | 无 | 无 | 无 | 无 |
+| 传统 Completions | 有 | 无 | 有 | 无 | 有 |
+| 原生能力、活跃请求、累计用量、末次耗时 | 有 | 有 | 有 | 有 | 有 |
+| 逻辑 KV 占用 | 严格模式 | 有 | 调度边界，锁忙时缺失 | 有 | 有 |
+| 空闲槽保留前缀 | 严格模式 | 有 | 未上报 | 有 | 开启历史缓存时 |
+| 推测提议、接受 | 严格模式 MTP / DFlash2 | MTP | DSpark | DFlash2 | DFly2.1 |
+| 批量图回放、预填充回放行数 | 严格模式 | 未上报 | 未上报 | 有，按整步 CUDA Graph 统计 | 多槽回放，未上报预填充行数 |
 
 OpenCode 使用 Chat，Codex 使用 Responses，FastAgent 与 DeepSeek Harness 使用 Messages。查询 `native_protocols`、`translated_protocols` 可区分引擎原生能力和网关补充的接口。支持路由不能保证适配所有 CLI 版本和工具事件。fastdsv41 带工具的请求可能集中发出结果，不能由一个输出片段推算 Decode。
 

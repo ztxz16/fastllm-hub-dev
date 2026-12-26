@@ -464,7 +464,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const filtered = (filter === 'download' ? inventory : ranked).filter(
     (m) =>
       (filter === 'all' || (filter === 'local' ? m.status === 'installed' : hasTask(m))) &&
-      (m.engine + ' ' + m.name + ' ' + m.file + ' ' + m.quant).toLowerCase().includes(query.toLowerCase()),
+      [m.engine, m.name, m.file, m.quant, m.intro].join(' ').toLowerCase().includes(query.toLowerCase()),
   )
   function go(p: Page) {
     setPage(p)

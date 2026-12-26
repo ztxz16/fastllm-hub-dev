@@ -45,6 +45,7 @@ K 为 1024 tokens。自动项按模型支持和资源余量调整。API 优先�
 | muse_glimmer | fastmuse | FP8 Block、BF16 KV，单卡严格模式，可选 DFlash2，详见[接入说明](FASTMUSE.md) |
 | nemo_nano | fastnano | 原生 KV、MTP，PP 不启用 MTP，threads 传给加载线程 |
 | deepseek_v41 | fastdsv41 | DSpark、Engram 映射或主存、分组专家缓存，当前构建要求 SM120 |
+| hy_v4_flash | fasthy4flash | [混元 Hy4.1 Flash](FASTHY4FLASH.md)，混推、Engram、DFly2.1、可选图片输入，首批目标 SM120 |
 
 引擎维护各自的 `launch_policy.h`，并引用 Runtime 的 [Launch v1 和 CLI 头文件](https://github.com/ztxz16/fastllm-runtime/tree/master/include/fastllm_runtime/hub)。公共代码解析[统一参数](CLI_V1.md)、搜索候选方案并输出计划。策略继承 `fhlaunch::LaunchDefaults`，负责检查权重、能力与预算，输出原生参数，可覆盖帮助和草稿上限。标准输出为 JSON，诊断写到标准错误。检查模型时读取配置、分片索引和有大小上限的 safetensors 头部，无需加载权重或进行 CUDA 预热。
 
@@ -58,3 +59,5 @@ printf '%s\n' '{"schema":1,"sm":120,"cards":1,"gpu_mib":32768,"host_mib":65536,"
 通过 --plan-json 和 --config 传入的请求只接收一行 JSON。FastLLM Hub 管理 schema、sm、cards、budget_locked、实际预算和物理 GPU 到 CUDA UUID 的映射。可执行文件、权重目录、端口和附加参数不接受客户端输入。Qwen4 的 DFlash2 读取 FASTLLM_HUB_FASTQ4_DFLASH_DIR，Muse 单独读取 FASTLLM_HUB_FASTMUSE_DFLASH_DIR。两个引擎各自读取专属目录。节点需要可用的 nvidia-smi。当前不支持 MIG 设备掩码。
 
 引擎的 `--describe-json` 可提供可选对象 `limits`。其中 concurrency、chunk、threads、draft_tokens 为整数上限，resident、experts、threshold 为是否开放对应选项的布尔值。parallel 为空数组表示仅支持单卡。界面据此显示可用项，显式参数仍由启动规划器验证。
+
+设备可匹配引擎描述中的主架构 `sm` 或附加的 `supported_sms` 列表。旧描述的 `sm=0` 表示未限定目标。

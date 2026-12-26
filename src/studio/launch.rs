@@ -88,6 +88,27 @@ pub fn validate(options: &Value) -> Result<()> {
             return Err(format!("--{} 的值无效 · {v}", flag_name(k)));
         }
     }
+    if options["vision"] == "on"
+        && (options["concurrency"].as_u64().unwrap_or(0) > 1
+            || options["prefix_cache"] == "on"
+            || options["draft_tokens"].as_u64().unwrap_or(0) > 0
+            || options["threshold"].as_str().is_some_and(|v| v != "auto")
+            || options["speculative"]
+                .as_str()
+                .is_some_and(|v| !matches!(v, "off" | "auto")))
+    {
+        return Err("图片输入需要单槽，且需关闭前缀缓存和推测解码".into());
+    }
+    if options["speculative"] == "dfly"
+        && (options["parallel"] == "pp"
+            || options["concurrency"].as_u64().unwrap_or(0) > 1
+            || options["draft_tokens"].as_u64().unwrap_or(0) > 7
+            || options["engine"]
+                .as_str()
+                .is_some_and(|v| !matches!(v, "auto" | "fasthy4flash")))
+    {
+        return Err("DFly2.1 仅用于混元单槽，最多 7 个草稿，支持单卡或双卡 TP。".into());
+    }
     if options["speculative"] == "off"
         && (options["draft_tokens"].as_u64().unwrap_or(0) > 0
             || options["threshold"].as_str().is_some_and(|v| v != "auto"))
@@ -144,6 +165,7 @@ pub fn alias(id: &str) -> &str {
         "fastq4-fp8" => "qwen4-35b-fp8",
         "fastnano" => "nano",
         "fastdsv41" => "deepseek-v41",
+        "fasthy4flash" => "hy4.1-flash",
         "fastmuse" => "muse-glimmer",
         other => other,
     }
@@ -160,6 +182,7 @@ pub fn model_id(name: &str) -> String {
             "fastmuse".into()
         }
         "deepseek-v41" | "deepseek-v4.1-flash" => "fastdsv41".into(),
+        "hy4.1-flash" | "hy4.1-flash-int4" | "hy4flash" => "fasthy4flash".into(),
         _ => s,
     }
 }
@@ -291,8 +314,30 @@ mod tests {
         }
     }
     #[test]
+    fn hy_draft_and_vision_contract() {
+        let plan = json!({"context":8192,"concurrency":1,"prefix_cache":false,"speculative":"dfly","draft_tokens":4});
+        let line = command("fasthy4flash", &json!({"engine":"fasthy4flash"}), &plan).unwrap();
+        assert!(line.contains("serve hy4.1-flash ") && line.contains("--speculative dfly"));
+        for o in [
+            json!({"speculative":"dfly","draft_tokens":8}),
+            json!({"speculative":"dfly","parallel":"pp"}),
+            json!({"vision":"on","concurrency":2}),
+            json!({"vision":"on","speculative":"dfly"}),
+        ] {
+            assert!(validate(&o).is_err());
+        }
+        assert!(validate(&json!({"vision":"on","prefix_cache":"off","speculative":"off"})).is_ok());
+    }
+    #[test]
     fn aliases() {
-        for id in ["fastq4", "fastq4-fp8", "fastnano", "fastdsv41", "fastmuse"] {
+        for id in [
+            "fastq4",
+            "fastq4-fp8",
+            "fastnano",
+            "fastdsv41",
+            "fastmuse",
+            "fasthy4flash",
+        ] {
             assert_eq!(model_id(alias(id)), id)
         }
     }

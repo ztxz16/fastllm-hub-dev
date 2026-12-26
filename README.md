@@ -2,7 +2,7 @@
 
 Local AI & Agent Workspace · [fastllm.com.cn](https://fastllm.com.cn) · [GitHub 发行页](https://github.com/ztxz16/fastllm-hub/releases) · [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub) · [安装与更新](spec/RELEASE.md) · [测速与分享](spec/BENCH.md)
 
-FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无桌面服务器的浏览器端。Rust 管理下载、文件校验、推理进程和流式输出。引擎独立运行。四个引擎按 [Engine API v1 与 Metrics v1](spec/ENGINE_V1.md) 独立构建与发布。
+FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无桌面服务器的浏览器端。Rust 管理下载、文件校验、推理进程和流式输出。引擎独立运行。五个引擎按 [Engine API v1 与 Metrics v1](spec/ENGINE_V1.md) 独立构建与发布。
 
 源码仓库为 [ztxz16/fastllm-hub-dev](https://github.com/ztxz16/fastllm-hub-dev)。旧地址已用于独立发行仓库。旧版源码克隆在拉取或推送前，请运行 `git remote set-url origin https://github.com/ztxz16/fastllm-hub-dev.git` 并用 `git remote -v` 核对地址。
 
@@ -10,7 +10,7 @@ FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无
 
 使用发行包时先看[便携包快速启动](spec/PORTABLE.md)。在「运行管理 → 更新中心」检查当前节点可安装的引擎，再下载模型。桌面端连接远程节点时，下载、安装与推理均在该节点执行。
 
-Linux 节点的模型库提供 Qwen4 35B A3B NVFP4 和 FP8、[Muse Glimmer 30B FP8 Block](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview 和 DeepSeek V4.1 Flash 1214。选择模型后 Hub 会匹配独立引擎。
+Linux 节点的模型库提供 Qwen4 35B A3B NVFP4 和 FP8、[Muse Glimmer 30B FP8 Block](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview、DeepSeek V4.1 Flash 1214 和[腾讯混元 Hy4.1 Flash INT4](spec/FASTHY4FLASH.md)。选择模型后 Hub 会匹配独立引擎。
 
 1. 按[无桌面部署](spec/HEADLESS.md)启动服务并转发端口。浏览器或 Windows 桌面均能连接推理节点。使用 WebView2 的桌面端可执行 `& '.\FastLLM Hub.exe' --connect 17861`。SSH 隧道两端都使用节点的监听端口，默认为 17861。
 2. 在[模型库](spec/MODELS.md)查看安装方案，选择「安装并开始对话」。收到[分享码](spec/BENCH.md)时，可直接点「导入分享码」检查兼容性并按分享配置运行。已有模型可在[启动配置](spec/LAUNCH_V1.md)预览设备、上下文、并发和显存估算。温度、系统提示词和输出上限按请求调整。
@@ -22,7 +22,7 @@ Linux 节点的模型库提供 Qwen4 35B A3B NVFP4 和 FP8、[Muse Glimmer 30B F
 
 ## 统一命令行
 
-[FastLLM Hub CLI v1](spec/CLI_V1.md) 支持模型别名、本机目录、节点预设和预览。图形界面可直接复制选中方案的启动命令。四个独立引擎也可使用相同的启动参数。
+[FastLLM Hub CLI v1](spec/CLI_V1.md) 支持模型别名、本机目录、节点预设和预览。图形界面可直接复制选中方案的启动命令。五个独立引擎也可使用相同的启动参数。
 
 ```sh
 fastllm-hub list
@@ -61,6 +61,7 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 | FASTLLM_HUB_FASTMUSE_DFLASH_DIR | 可选的 Muse DFlash2 草稿目录，优先于模型库草稿 |
 | FASTLLM_HUB_FASTNANO / FASTLLM_HUB_FASTNANO_DIR | fastnano 程序与 NemoChonk Nano 95B A7B Preview 原始四分片权重目录的绝对路径 |
 | FASTLLM_HUB_FASTDSV41 / FASTLLM_HUB_FASTDSV41_DIR | fastdsv41 程序与 DeepSeek V4.1 Flash Safetensors 权重目录的绝对路径 |
+| FASTLLM_HUB_FASTHY4FLASH / FASTLLM_HUB_FASTHY4FLASH_DIR | fasthy4flash 程序与腾讯混元 Hy4.1 Flash 权重目录的绝对路径 |
 | FASTLLM_HUB_AGENT_HOME | 可选的 Linux x86_64 节点专用目录，存放 FastAgent 数据、可选的 Node.js、缓存、临时任务、各 Agent 版本、Harness 工作区与 Codex 线程 |
 
 程序也可放在数据目录或 Hub 旁的 `engines/<引擎名>/<引擎名>`。显式配置的程序优先，再查已验签安装版本，最后查目录。手动挂载的本地权重只读，启动前复核索引和文件大小。

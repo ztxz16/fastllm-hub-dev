@@ -1,6 +1,12 @@
 import type { Fit, LaunchOptions, LaunchPlan, Preflight } from './api'
 import { settingFields, type SharedLaunch } from '../vendor/fastllm-bench/core/share.js'
 
+// Bench reads the resolved plan for the engine and speculative method.
+export function benchOptions(o: LaunchOptions) {
+  const { draft_tokens, gpu_mib, host_mib, profile, offload, engram, threads } = o
+  return { draft_tokens, gpu_mib, host_mib, profile, offload, engram, threads }
+}
+
 export {
   models,
   parseShare,

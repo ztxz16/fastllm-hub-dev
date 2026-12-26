@@ -50,12 +50,13 @@ pub const HELP: &str = r#"
   --candidate 0|1|2                select a plan (default 0)
   --preset NAME                    apply saved options before explicit flags
   --profile auto|chat|agent|api|long
-  --engine auto|fastq4|fastnano|fastdsv41|fastmuse
+  --engine auto|fastq4|fastnano|fastdsv41|fastmuse|fasthy4flash
   --devices auto|0|0,1             --parallel auto|tp|pp
   --context 64K                    --concurrency 4
   --gpu-memory 16G                 --host-memory 128G
+  --vision auto|on|off              (Hy4.1 Flash)
   --prefix-cache auto|on|off       --offload auto|allow|deny
-  --speculative auto|off|mtp|dflash2|dspark
+  --speculative auto|off|mtp|dflash2|dspark|dfly
   --draft-tokens 3                 --threshold auto|0|0.1|0.2|0.3|0.5
   --kv auto|fp16|bf16|fp8|fp4     --precision auto|w4a4|w4a8|fp8
   --chunk 4096                     --resident 16K

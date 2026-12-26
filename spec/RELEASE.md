@@ -96,7 +96,7 @@ fastllm-hub update rollback fastq4
 - 自建发布源可用 `fastllm-hub update init stable public.key OWNER/REPO [MIRROR_OWNER/REPO]`，只给一个仓库时不启用镜像。预览频道将 `stable` 改为 `preview`。
 - 离线源使用 `fastllm-hub update offline preview public.key DIRECTORY`。源配置命令只在节点本地运行。检查、安装、版本锁和回滚也可使用工作台的运行管理。检查返回适配本机的包 ID。安装按 ID，锁定和回滚按组件名。
 - 在工作台检查更新后，选择当前版本的「校验并修复」，或再次运行 `fastllm-hub update install <包 ID>`。文件完好时跳过安装，修复损坏副本时保留原有的回滚目标。
-- 更新前停止模型并暂停下载。引擎在隔离目录校验并探测后才切换，首次启动异常失败且有上一版时回滚。取消和等待超时保留待验证版本。首次加载最长一小时，除 FastDSV41 外，连续五分钟没观察到读取或日志进展会提前结束。用户回滚不降低频道序号。
+- 更新前停止模型并暂停下载。引擎在隔离目录校验并探测后才切换，首次启动异常失败且有上一版时回滚。取消和等待超时保留待验证版本。首次加载最长一小时，除 FastDSV41 和 FastHY4Flash 外，连续五分钟没观察到读取或日志进展会提前结束。用户回滚不降低频道序号。
 - 升级不会覆盖运行中的程序。退出后使用便携包原入口即可启动新 Hub。用 `update path fastllm-hub` 查看选择。独立网关和 FastAgent CLI 可用 `update exec` 启动。Studio 版本管理见[节点配置](HEADLESS.md#fastagent)。
 - 版本目录与对象缓存位于数据根目录下的 releases-v1。请预留下载与还原空间。保留上一版之前的历史文件需要部署方管理，避免清理正在运行的目录。
 
@@ -118,6 +118,8 @@ for name in fastq4 fastnano fastmuse fastdsv41; do
 done
 ```
 
+[混元](FASTHY4FLASH.md) 当前仅声明 SM120。单独执行 `cmake -DROOT=.local/images -DENGINE=../fasthy4flash -DSMS=120 -DJOBS=12 -P ../fastllm-runtime/acceptance/Build.cmake`。配方可显式指定 `"sms": [120]`，同时校验主程序和 `engine/libhy4_engine.so`。
+
 FastQ4、FastNano、FastMuse 每个 SM 独立打包，Hub 仅显示与节点可见设备匹配的目标。FastDSV41 生成一个包含多种架构的库，受管启动入口为 SM120。SM75、80、86、89 仅提供部分原生 GGUF 混推路径。编译和符号验收只证明镜像及接口存在，支持清单仍需按实际模型、精度和硬件验证。
 
 在发布配方的 `engineBuilds` 数组中为每个引擎添加一项，脚本会展开目标并逐一核对接口、验收报告和文件摘要。下面的提交和版本仅为格式示例。驱动下限须按构建和部署环境设置。独立更新单个引擎时只列出该引擎，其他组件可用 `entries` 补充。
@@ -133,7 +135,7 @@ FastQ4、FastNano、FastMuse 每个 SM 独立打包，Hub 仅显示与节点可�
 }
 ```
 
-补充 SM70 时，对声明该目标的引擎切换到 CUDA 12.9 工具链，向上述 CMake 命令单独传入 `-DSMS=70`，并在对应配方项指定 `"sms": [70,75,80,86,89,120]`。配置编译器和配套库路径后再创建 SM70 构建目录。不同架构可以使用独立的 `driver` 和 `requires` 映射，键为 SM 数字字符串或 `default`。FastDSV41 不声明 SM70。当前四个引擎都未声明 SM60。
+补充 SM70 时，对声明该目标的引擎切换到 CUDA 12.9 工具链，向上述 CMake 命令单独传入 `-DSMS=70`，并在对应配方项指定 `"sms": [70,75,80,86,89,120]`。配置编译器和配套库路径后再创建 SM70 构建目录。不同架构可以使用独立的 `driver` 和 `requires` 映射，键为 SM 数字字符串或 `default`。FastDSV41 不声明 SM70。当前引擎均未声明 SM60。
 
 ### 首装包和运行库
 

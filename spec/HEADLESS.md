@@ -32,10 +32,12 @@ export FASTLLM_HUB_FASTNANO=/opt/fastnano/fastnano
 export FASTLLM_HUB_FASTNANO_DIR=/data/models/Nano
 export FASTLLM_HUB_FASTDSV41=/opt/fastdsv41/fastdsv41
 export FASTLLM_HUB_FASTDSV41_DIR=/data/models/DeepSeek-V4.1-Flash
+export FASTLLM_HUB_FASTHY4FLASH=/opt/fasthy4flash/fasthy4flash
+export FASTLLM_HUB_FASTHY4FLASH_DIR=/data/models/Hy4.1-flash-INT4
 ./fastllm-hub serve
 ```
 
-fastq4 和 libfastq4core.so 放在一起。fastdsv41 应保留 libdsv41_engine.so 的运行时搜索路径。[fastmuse](FASTMUSE.md) 受管模式使用单张与引擎包 SM 匹配的卡。FastLLM Hub 以单实例启动，旧版直接启动时 fastq4 关闭思考，fastnano 限制一个槽位，fastdsv41 采用混推与 mmap Engram、8192 MiB 主机池和 6144 MiB 补充设备池，保留引擎默认的前缀缓存设置。
+[混元](FASTHY4FLASH.md) 手动部署时保留程序旁的 `engine/libhy4_engine.so`，对应安装时的 `$ORIGIN/engine`。fastq4 和 libfastq4core.so 放在一起。fastdsv41 应保留 libdsv41_engine.so 的运行时搜索路径。[fastmuse](FASTMUSE.md) 受管模式使用单张与引擎包 SM 匹配的卡。FastLLM Hub 以单实例启动，旧版直接启动时 fastq4 关闭思考，fastnano 限制一个槽位，fastdsv41 采用混推与 mmap Engram、8192 MiB 主机池和 6144 MiB 补充设备池，保留引擎默认的前缀缓存设置。
 
 大模型冷加载最长等待一小时，期间可取消。桌面和 Web 显示当前阶段、读取量和耗时。命令行在阶段变化时和加载期间定期向标准错误输出进度，`--json` 保持静默。各引擎所需主存、显存和权重大小不同，请先确认节点容量。下载、校验和模型推理都在服务器端执行。已有权重可用环境变量配置，无对应模型时省略该变量，见[运行环境](../README.md#运行环境)。
 

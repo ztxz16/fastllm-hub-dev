@@ -477,7 +477,7 @@ fn check_bin(path: &Path, name: &str, version: &Version, sm: u16) -> Result<()> 
             return Err("该引擎由节点管理员指定，无法切换".into());
         }
         let d = planner::probe(path, name, None)?;
-        if d["sm"] != sm && d["sm"] != 0 {
+        if !planner::supports_sm(&d, u32::from(sm)) {
             return Err("实际引擎 SM 与清单不匹配".into());
         }
     } else if name != "fastllm-hub-desktop" {

@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "source": "https://github.com/ztxz16/fastllm-bench",
-  "revision": "996c7e135ac936e0a42831a4f6e28d112518f335",
+  "revision": "d48f22d73c011af6dacebbeefb072e1b9dc47799",
   "sha256": {
     "core/types.d.ts": "135253a8071b25fb02e3c499b8e729487b4aba7ba28ef59bb923a7cd03d372e6",
     "core/share.js": "67d22563359294d587e6b7856f8fb1e0d16b13e7d6a0928c58b172082bd83cbd",
@@ -13,10 +13,18 @@
     "core/metrics.d.ts": "75015982c5830451ddebd6f566d69a71162feb01213b432d6fbd36ae1483a908",
     "core/report.js": "bb1052468e8b3711a531662221987dbeb1b0e2cc75d91f29e68914be0855e110",
     "core/report.d.ts": "9d9468f14f924dedb79d28f47e94190d219eac0826f5df7d626bdca6a06e0655",
+    "core/import.js": "fe8f47f0b9511d07239cc099ec22e0ccbb4a9f7dba33b671d196b615ad047d92",
+    "core/import.d.ts": "486c3d9d7475bee42cca6ff79e554cc4bbe1a1587446d4c749e7ddaeb5098007",
+    "core/catalog.js": "0154f22bc01c1771dbe98ee6efcb71f35c0d7c6eb8e5e02207b4f24891e79240",
+    "core/catalog.d.ts": "173cb6c9b47d2829ebcec5481f4091bc4cab000e4a5584baf2678459dc19d3bd",
     "render/text.js": "97adee1c2088ec4dca913e5dec0d1ee5584d7879e0305a0a8776b8d68f66064b",
     "render/text.d.ts": "be203d330ae35fdd36c6380dc8f733830b56d6eb9df69b13ed705d074c445b7a",
     "render/canvas.js": "924ae5036143bca12aa64b1ad313b5a9d86131cb09d9f1cd8619d7f3cf61636a",
     "render/canvas.d.ts": "465de2e1740246c2688aba0e099b0b4d43e5a38588999ad4abfc73fb928cd132",
+    "render/library.js": "8a864bbe427b70bc737a8a09098032a0820c11a6c3b20d993e08cb257c68c42d",
+    "render/library.d.ts": "0d062c3b754ed7df8d1f866e8e0e81de180ebeeb2d702389c89fd2d394b2c42a",
+    "render/library.css": "a8fabfffe742c823d4903b4b95a1ac6500efe4daf4b70977fdab638bfac43a8b",
+    "catalog.json": "3b5fedd73f9f5d7f013dd0927393f2072f8e69fe4737fea3d07565cca1b80346",
     "builtin.rs": "2393449de6e4aa064e86f8810f34fe6fa0a202f0b1f2539326bbe217fc19ca65"
   }
 }

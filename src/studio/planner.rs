@@ -61,7 +61,7 @@ pub(super) struct Gpu {
     id: u32,
     pub(super) name: String,
     pub(super) sm: u32,
-    total: u32,
+    pub(super) total: u32,
     free: u32,
     reclaim: u32,
     #[serde(skip)]

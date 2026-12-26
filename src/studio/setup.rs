@@ -82,7 +82,7 @@ fn estimate(m: &Model, cards: &[u32], host: u32, hybrid: bool, dual: bool) -> Va
     } else {
         ("review", "单卡剩余空间有限，需复核上下文和工作区", base)
     };
-    json!({"level":level,"reason":reason,"host_mib":required})
+    json!({"level":level,"reason":reason,"host_mib":required,"full_gpu_mib":full})
 }
 
 fn assess(m: &Model, desc: &Value, devices: &[planner::Gpu], host: u32) -> Result<Value> {
@@ -117,7 +117,7 @@ fn inspect(models: Vec<Model>, programs: BTreeMap<&'static str, PathBuf>, _home:
     };
     let gpus = devices
         .iter()
-        .map(|g| json!({"name":g.name,"sm":g.sm,"available":g.available()}))
+        .map(|g| json!({"name":g.name,"sm":g.sm,"total":g.total,"available":g.available()}))
         .collect::<Vec<_>>();
     let mut rows = BTreeMap::new();
     let mut descriptions = BTreeMap::new();

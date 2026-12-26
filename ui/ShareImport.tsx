@@ -1,37 +1,11 @@
 import type { LocalModel, Advice, SetupOptions, StudioState } from './api'
-import { assess, models, parseShare, shareSummary, type SharedLaunch } from './share'
+import { assess, models, parseShare, shareSummary, withNodeEstimate, type SharedLaunch } from './share'
 import { activeDownload, fmt, InstallPlan, left } from './Downloads'
 
 const gib = (mib: number) => (mib / 1024).toFixed(1) + ' GiB'
 
-export function ShareImport({
-  text,
-  change,
-  info,
-  busy,
-  download,
-  runtime,
-  preview,
-  advice,
-  refresh,
-  start,
-  nodes,
-  close,
-}: {
-  advice?: Advice
-  refresh: () => void
-  start: (m: LocalModel, ticket: string, o: SetupOptions) => void
-  nodes: () => void
-  close: () => void
-  text: string
-  change: (value: string) => void
-  info: StudioState
-  busy: boolean
-  download: (m: LocalModel, includeDraft?: boolean) => void
-  runtime: () => void
-  preview: (m: LocalModel, s: SharedLaunch) => void
-}) {
-  const s = parseShare(text)
+export function checkShared(decoded: ReturnType<typeof parseShare>, info: StudioState, advice?: Advice) {
+  const s = decoded && withNodeEstimate(decoded, advice?.models?.[decoded.id])
   const m =
     s &&
     info.models.find(
@@ -56,6 +30,7 @@ export function ShareImport({
     if (!idle) issues.push('当前节点正在运行或准备其他任务，请先停止或连接其他节点。')
     else if (advice?.error) issues.push(advice.error)
     else if (fit?.level === 'blocked') issues.push(fit.reason)
+    else if (fit && !m.supported && !fit.package) issues.push('当前节点缺少可用引擎。')
     else if (capacity) issues.push(...assess(s, { ...capacity, dflash: !needsDraft || !!canDraft }))
     else if (!checking) issues.push('暂时无法检查此节点的兼容性。')
     if (!installed && !canDownload)
@@ -63,22 +38,95 @@ export function ShareImport({
     if (needsDraft && !canDraft && !capacity) issues.push('请在模型库检查 DFlash2 草稿。')
   }
   const ready = s && m && !checking && !issues.length && advice?.ticket
+  return {
+    s,
+    m,
+    installed,
+    draft,
+    needsDraft,
+    canDraft,
+    canDownload,
+    idle,
+    fit,
+    capacity,
+    checking,
+    issues,
+    ready,
+  }
+}
+
+export function ShareImport({
+  text,
+  change,
+  back,
+  info,
+  busy,
+  download,
+  runtime,
+  preview,
+  advice,
+  refresh,
+  start,
+  nodes,
+  close,
+}: {
+  advice?: Advice
+  refresh: () => void
+  start: (m: LocalModel, ticket: string, o: SetupOptions) => void
+  nodes: () => void
+  close: () => void
+  text: string
+  change?: (value: string) => void
+  back?: () => void
+  info: StudioState
+  busy: boolean
+  download: (m: LocalModel, includeDraft?: boolean) => void
+  runtime: () => void
+  preview: (m: LocalModel, s: SharedLaunch) => void
+}) {
+  const decoded = parseShare(text)
+  const {
+    s,
+    m,
+    installed,
+    draft,
+    needsDraft,
+    canDraft,
+    canDownload,
+    idle,
+    fit,
+    capacity,
+    checking,
+    issues,
+    ready,
+  } = checkShared(decoded, info, advice)
   return (
     <div className="fh-import">
-      <label>
-        粘贴测速配置码或扫码得到的链接
-        <textarea
-          autoFocus
-          maxLength={256}
-          rows={3}
-          spellCheck={false}
-          placeholder="FLH2-…"
-          value={text}
-          onFocus={(e) => e.currentTarget.select()}
-          onChange={(e) => change(e.target.value)}
-        />
-      </label>
-      <small>仅检查当前推理节点。粘贴不会下载文件、启动模型或执行命令。</small>
+      {back && (
+        <div>
+          <button className="fh-text" onClick={back}>
+            ← 返回社区配置
+          </button>
+        </div>
+      )}
+      {change && (
+        <>
+          <label>
+            粘贴测速配置码或扫码得到的链接
+            <textarea
+              autoFocus
+              maxLength={256}
+              rows={3}
+              spellCheck={false}
+              placeholder="FLH2-…"
+              value={text}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => change(e.target.value)}
+            />
+          </label>
+          <small>仅检查当前推理节点。粘贴不会下载文件、启动模型或执行命令。</small>
+        </>
+      )}
       {text.trim() && !s && (
         <span role="alert" className="fh-error">
           无法识别，请检查配置码是否完整、链接域名和版本是否正确。
@@ -92,7 +140,7 @@ export function ShareImport({
             {s.revision ? (
               <div title={s.revision}>分享版本 · {s.revision.slice(0, 12)}</div>
             ) : (
-              <div>分享方使用外部权重，无法核对版本，以下为同系列参考配置。</div>
+              <div>原记录缺少可核对的权重版本，以下为同系列参考配置。</div>
             )}
           </section>
           {!m ? (
@@ -104,7 +152,8 @@ export function ShareImport({
                   {checking ? '正在检查推理节点…' : issues.length ? '暂不能按原配置运行' : '资源初筛通过'}
                 </strong>
                 <div>
-                  分享方 · {s.cards} 卡 × {s.peak ? gib(s.peak) : '显存未知'} · 主存 {gib(s.host)}
+                  {decoded?.peak ? '分享方估算' : s.peak ? '原记录缺少预算，按本机全显存估算' : '分享方'} ·{' '}
+                  {s.cards} 卡 × {s.peak ? gib(s.peak) : '显存未知'} · 主存 {s.host ? gib(s.host) : '未知'}
                 </div>
                 {capacity && (
                   <div>
@@ -176,7 +225,7 @@ export function ShareImport({
                         查看其他安装方案
                       </button>
                     )}
-                    {installed && needsDraft && canDraft && (
+                    {installed && needsDraft && canDraft && draft && (
                       <button className="fh-btn" disabled={busy} onClick={() => download(draft)}>
                         单独下载草稿
                       </button>

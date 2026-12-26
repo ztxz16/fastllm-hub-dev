@@ -205,6 +205,7 @@ export type SetupOptions = InstallOptions & {
 }
 export type Fit = {
   capacity?: Preflight
+  full_gpu_mib?: number
   level: 'gpu' | 'hybrid' | 'review' | 'blocked'
   reason: string
   host_mib?: number
@@ -221,7 +222,7 @@ export type Advice = {
   ticket?: string
   checking?: boolean
   error?: string
-  gpus?: { name: string; sm: number; available: number }[]
+  gpus?: { name: string; sm: number; total?: number; available: number }[]
   host_mib?: number
   models?: Record<string, Fit>
   simulations?: Record<string, Record<number, Fit>>

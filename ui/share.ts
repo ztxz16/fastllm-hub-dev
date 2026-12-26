@@ -1,4 +1,4 @@
-import type { LaunchOptions, LaunchPlan, Preflight } from './api'
+import type { Fit, LaunchOptions, LaunchPlan, Preflight } from './api'
 import { settingFields, type SharedLaunch } from '../vendor/fastllm-bench/core/share.js'
 
 export {
@@ -9,6 +9,30 @@ export {
   shareSummary,
   type SharedLaunch,
 } from '../vendor/fastllm-bench/core/share.js'
+
+// Older short, single-stream captures omitted the sender's memory estimate.
+// Only offer the node's full-GPU estimate for this narrow case. The planner
+// still has to validate the exact launch after all files are available.
+export function withNodeEstimate(s: SharedLaunch, fit?: Fit): SharedLaunch {
+  const o = s.options
+  const full = fit?.full_gpu_mib
+  if (
+    s.peak ||
+    !full ||
+    fit?.level !== 'gpu' ||
+    !fit.host_mib ||
+    s.mode !== 'gpu' ||
+    s.cards !== 1 ||
+    o.concurrency !== 1 ||
+    (o.context ?? Infinity) > 8192 ||
+    (o.chunk ?? Infinity) > 4096 ||
+    o.speculative !== 'off' ||
+    (o.gpu_mib && o.gpu_mib < full) ||
+    (o.host_mib && o.host_mib < fit.host_mib)
+  )
+    return s
+  return { ...s, peak: full, host: Math.max(s.host, fit.host_mib) }
+}
 
 export function assess(s: SharedLaunch, check: Preflight) {
   if (check.warning) return [check.warning]

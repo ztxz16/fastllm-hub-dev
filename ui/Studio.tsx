@@ -13,6 +13,7 @@ import {
   ExternalLink,
   FolderOpen,
   Gauge,
+  Library,
   ChartNoAxesCombined,
   HardDrive,
   LoaderCircle,
@@ -71,6 +72,7 @@ const Nodes = lazy(() => import('./Nodes'))
 
 const LaunchPanel = lazy(async () => ({ default: (await import('./Launch')).LaunchPanel }))
 const ShareImport = lazy(async () => ({ default: (await import('./ShareImport')).ShareImport }))
+const Community = lazy(() => import('./Community'))
 const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
 const Agents = lazy(async () => ({ default: (await import('./Agents')).Agents }))
 const AgentHome = lazy(async () => ({ default: (await import('./Agents')).AgentHome }))
@@ -222,17 +224,29 @@ function ModelMark() {
     </svg>
   )
 }
-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+function Modal({
+  title,
+  close,
+  children,
+  hidden,
+}: {
+  title: string
+  close: () => void
+  children: ReactNode
+  hidden?: boolean
+}) {
   useEffect(() => {
+    if (hidden) return
     function escape(e: KeyboardEvent) {
       if (e.key === 'Escape') close()
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
-  }, [close])
+  }, [close, hidden])
   return (
     <div
       className="fh-backdrop"
+      hidden={hidden}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close()
       }}
@@ -337,9 +351,21 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const [drawer, showDrawer] = useState(false)
   const [collapse, setCollapse] = useState(false)
   const [panel, setPanel] = useState<
-    'models' | 'options' | 'delete' | 'switch' | 'import' | 'storage' | 'local' | 'nodes' | null
+    | 'models'
+    | 'options'
+    | 'delete'
+    | 'switch'
+    | 'import'
+    | 'community'
+    | 'reproduce'
+    | 'storage'
+    | 'local'
+    | 'nodes'
+    | null
   >(null)
   const [shareText, setShareText] = useState('')
+  const [communityCode, setCommunityCode] = useState('')
+  const reproducing = panel === 'reproduce'
   const [shared, setShared] = useState<SharedLaunch>()
   const [target, setTarget] = useState<LocalModel>()
   const [deleteId, setDeleteId] = useState('')
@@ -395,7 +421,13 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const { advice, refreshAdvice } = useAdvice(
     info,
     online &&
-      (page === 'library' || page === 'chat' || !!downloadCheck || panel === 'nodes' || panel === 'import'),
+      (page === 'library' ||
+        page === 'chat' ||
+        !!downloadCheck ||
+        panel === 'nodes' ||
+        panel === 'import' ||
+        panel === 'community' ||
+        reproducing),
   )
   const ranked =
     info && advice?.models
@@ -1211,6 +1243,12 @@ export function Studio({ blocked }: { blocked: boolean }) {
                         </button>
                       )}
                       {first && (
+                        <button className="fh-btn" onClick={() => setPanel('community')}>
+                          <Library />
+                          社区配置
+                        </button>
+                      )}
+                      {first && (
                         <button className="fh-btn" onClick={() => setPanel('import')}>
                           <FileDown />
                           导入分享码
@@ -1285,6 +1323,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
                         存储管理
                       </button>
                     )}
+                    <button className="fh-btn" disabled={!info} onClick={() => setPanel('community')}>
+                      <Library />
+                      社区配置
+                    </button>
                     <button className="fh-btn" disabled={!online || !info} onClick={() => setPanel('import')}>
                       <FileDown />
                       导入分享码
@@ -1729,12 +1771,30 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </Suspense>
         </Modal>
       )}
-      {panel === 'import' && info && (
-        <Modal title="导入分享码" close={() => setPanel(null)}>
+      {(panel === 'community' || reproducing) && info && (
+        <Modal title="社区配置" hidden={reproducing} close={() => setPanel(null)}>
+          <Suspense fallback={<p>正在读取实测记录…</p>}>
+            <Community
+              info={info}
+              advice={advice}
+              useCode={(code) => {
+                setCommunityCode(code)
+                setPanel('reproduce')
+              }}
+            />
+          </Suspense>
+        </Modal>
+      )}
+      {(panel === 'import' || reproducing) && info && (
+        <Modal
+          title={reproducing ? '复现社区配置' : '导入分享码'}
+          close={() => setPanel(reproducing ? 'community' : null)}
+        >
           <Suspense fallback={<p>正在读取模型库…</p>}>
             <ShareImport
-              text={shareText}
-              change={setShareText}
+              text={reproducing ? communityCode : shareText}
+              change={reproducing ? undefined : setShareText}
+              back={reproducing ? () => setPanel('community') : undefined}
               advice={advice}
               refresh={refreshAdvice}
               start={guidedStart}

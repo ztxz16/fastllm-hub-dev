@@ -861,6 +861,7 @@
   width: 34px;
   height: 34px;
 }
+.fh-backdrop[hidden] {display:none}
 .fh-backdrop {
   position: fixed;
   inset: 0;
@@ -894,6 +895,12 @@
   color: var(--accent);
 }
 .fh-modal:has(.fh-import) {width:min(560px,100%)}
+.fh-modal:has(.fh-community) {width:min(910px,100%);min-width:0}
+.fh-modal .fh-community {min-width:0}
+@media(max-width:680px){
+  .fh-backdrop:has(.fh-community){padding:6px;grid-template-columns:minmax(0,1fr)}
+  .fh-modal:has(.fh-community){padding:14px;max-height:97dvh}
+}
 .fh-import {display:grid;gap:12px;line-height:1.65;font-size:13px;overflow-wrap:anywhere}
 .fh-import textarea {font:13px/1.5 monospace;word-break:break-all}
 .fh-import section {border-radius:10px;padding:12px 15px;background:#f3f7f6}

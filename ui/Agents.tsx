@@ -87,7 +87,7 @@ function Mark({ id }: { id: AgentId }) {
   return (
     <span className={'ag-logo ' + id} aria-hidden="true">
       {id === 'fastagent' ? (
-        <img width="32" src={new URL('./fastagent.svg', import.meta.url).href} alt="" />
+        <img width="32" src={new URL('./fastagent.svg?no-inline', import.meta.url).href} alt="" />
       ) : id === 'codex' ? (
         <svg
           viewBox="0 0 32 32"

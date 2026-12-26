@@ -2,6 +2,16 @@ import type { Sample, LocalModel } from './api'
 
 // Local weights can share the same container format across engines.
 export const modelLabel = (m?: LocalModel) => (m?.local ? m.id : m?.quant)
+
+// Local imports can replace both the catalog name and the description.
+export function matchesModel(m: LocalModel, query: string) {
+  const alias = m.engine === 'fasthy4flash' ? '腾讯混元 Hunyuan Hy4.1 Flash' : ''
+  return [m.engine, m.name, m.file, m.quant, m.intro, alias]
+    .join(' ')
+    .toLowerCase()
+    .includes(query.trim().toLowerCase())
+}
+
 export const peakMin = 16
 type OptionalRate = number | null
 export const ratio = (amount: number, us: number): OptionalRate =>

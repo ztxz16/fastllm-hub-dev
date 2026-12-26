@@ -53,7 +53,7 @@ import {
   type PlanChoice,
 } from './api'
 import { agentRoute } from './agentThreads'
-import { modelLabel } from './metrics'
+import { matchesModel, modelLabel } from './metrics'
 import { ModelFit, nodeLabel, priority, useAdvice, explanation } from './ModelFit'
 import {
   activeDownload,
@@ -467,7 +467,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const filtered = (filter === 'download' ? inventory : ranked).filter(
     (m) =>
       (filter === 'all' || (filter === 'local' ? m.status === 'installed' : hasTask(m))) &&
-      [m.engine, m.name, m.file, m.quant, m.intro].join(' ').toLowerCase().includes(query.toLowerCase()),
+      matchesModel(m, query),
   )
   function go(p: Page) {
     setPage(p)

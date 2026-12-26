@@ -9,11 +9,13 @@
     "build": "tsc --noEmit && vite build",
     "build:server": "npm run build && cargo build --locked --release -p fastllm-hub --features web --target-dir target/server",
     "build:site": "node tools/site.mjs",
-    "test:updates": "node --test tests/updates.mjs",
-    "test:gateway": "node --test tests/gateway.mjs",
-    "test:server": "node --test tests/server.mjs",
+    "check": "tsc --noEmit",
+    "test:updates": "node tools/acceptance.mjs updates",
+    "test:gateway": "node tools/acceptance.mjs gateway",
+    "test:server": "node tools/acceptance.mjs server",
+    "test:rust": "node tools/acceptance.mjs rust",
     "desktop": "npm run build && cargo run --locked -p fastllm-hub-desktop",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node tools/acceptance.mjs ui"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -28,7 +30,6 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",
-    "ajv": "^8",
     "typescript": "^5.9",
     "vite": "^7.3"
   }

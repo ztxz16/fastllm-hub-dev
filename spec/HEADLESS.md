@@ -124,8 +124,9 @@ Harness 和 Codex 文件工具使用 chroot，OpenCode 需要 procfs，使用低
 ```sh
 npm ci --ignore-scripts
 npm run build:server
-npm run test:server
 ```
+
+可选的服务器回归测试由相邻的 `fastllm-acceptance` 仓库提供。构建完成后从 Hub 根目录运行 `npm run test:server`。
 
 将 `target/server/release/fastllm-hub` 或 `fastllm-hub.exe` 单独复制到相同架构和系统的服务器。发布用 Linux x86-64 还可在 Linux 构建机上运行
 

@@ -102,7 +102,7 @@ fastllm-hub update rollback fastq4
 
 ## 7. 发布操作
 
-`node tools/check-models.mjs` 核对各快照的逐文件摘要、大小及权重索引。使用 `node tools/release.mjs RECIPE NEW_DIR` 组装签名目录。脚本不上传。默认调用本机 release 版 Hub，可用 FASTLLM_HUB_SERVER 指定。
+跨仓库的模型、引擎和 GPU 验收由 fastllm-acceptance 维护。仓库相邻时，从 Hub 运行 `node ../fastllm-acceptance/hub/check-models.mjs` 核对各快照的逐文件摘要、大小及权重索引。运行 `node --test ../fastllm-acceptance/hub/engine-images.mjs` 检查多架构打包规则。使用 `node tools/release.mjs RECIPE NEW_DIR` 组装签名目录。脚本不上传。默认调用本机 release 版 Hub，可用 FASTLLM_HUB_SERVER 指定。
 
 配方包含 channel、ttlDays、publicKey、reviewedNotices 和 entries。每项指定 repo（本地源码仓库）、source（提交）、id、version、kind、target、files（可执行文件或库的路径列表），以及可选的 requires 与 base（上一版本原文目录）。路径相对运行目录。Linux 引擎还须提供 compileCommands，指向构建时生成的 compile_commands.json。正式构建须指定外部 FASTLLM_SIGNING_SEED_FILE，校验各仓库干净且 HEAD 与配方一致，核对第三方声明和公钥。首次使用 initialRelease=true。后续提供 previous 指向上一份签名发布目录，minimumSequence 设置允许的最低序号。组件变更要升版，未变的组件可省略。
 

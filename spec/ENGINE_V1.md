@@ -59,6 +59,6 @@ FastLLM Hub 为单个进程分配回环地址上的端口，启动后依次检�
 
 Engine API 和 Metrics v1 的 [C++17 参考实现](https://github.com/ztxz16/fastllm-runtime/blob/master/include/fastllm_runtime/hub/fastllm_hub_v1.h) 由 FastLLM Runtime 提供。引擎直接包含 `<fastllm_runtime/hub/fastllm_hub_v1.h>`，使用定长缓冲区输出指标。协议与 JSON Schema 由 Hub 维护。引擎构建无需 Hub 源码，Hub 应用构建无需 Runtime。
 
-设置 `CXX` 后可运行 `node --test tests/native-v1.test.mjs` 校验 C++ 输出。Linux 可用 `g++`，Windows 可在 Visual Studio 开发者终端中使用 `cl.exe`。默认查找相邻的 `../fastllm-runtime`，也可将 `FASTLLM_RUNTIME_DIR` 指向 Runtime 源码或 SDK 安装前缀。
+跨仓库协议、引擎和真实服务验收由独立仓库 fastllm-acceptance 维护。按 [Hub 开发说明](../README.md) 安装验收依赖并设置 `CXX` 后，可从 Hub 根目录运行 `node --test ../fastllm-acceptance/hub/native-v1.mjs` 校验 C++ 输出。Linux 可用 `g++`，Windows 可在 Visual Studio 开发者终端中使用 `cl.exe`。默认查找相邻的 `../fastllm-runtime`，也可将 `FASTLLM_RUNTIME_DIR` 指向 Runtime 源码或 SDK 安装前缀。
 
 视觉输入由布尔值 `image_input` 声明，缺省为 false。只有当前加载的模型和配置已开启视觉输入时才设为 true。图像生成是独立能力，按 protocols 中的 `images/generations` 判断。

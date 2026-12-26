@@ -121,6 +121,10 @@ cargo build --locked --release --workspace --features web
 | src/control.rs、src/server.rs | 版本化接口、任务状态机和回环 HTTP |
 | desktop/ | Tauri 窗口、内嵌服务或固定回环地址的客户端 |
 | ui/api.ts、ui/main.tsx | 类型化请求、目标设备演练、审批和事件视图 |
-| tests/、examples/、spec/ | 回归测试、样例、可机读协议与接入说明 |
+| examples/、spec/ | 样例、可机读协议与接入说明 |
+
+单独克隆 Hub 即可构建。安装开发依赖后可用 `npm run check` 检查前端类型，用 `cargo test --locked` 执行源码内单测。
+
+维护者可将私有验收仓库 `fastllm-acceptance` 克隆到 Hub 的相邻目录，运行 `npm ci --ignore-scripts --prefix ../fastllm-acceptance/hub` 安装协议检查依赖。随后运行 `npm test` 检查前端和协议，用 `npm run test:rust` 运行 Rust 集成测试。缺少验收仓库时，这些命令会明确提示并退出。
 
 macOS 的端到端支持尚未确认。

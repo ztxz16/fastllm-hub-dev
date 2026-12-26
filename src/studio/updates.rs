@@ -61,6 +61,8 @@ struct Generation {
     folder: String,
     entry: String,
     files: BTreeMap<String, catalog::Blob>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dependencies: Option<BTreeMap<String, Version>>,
 }
 impl Generation {
     fn path(&self, dir: &Path) -> Result<PathBuf> {
@@ -628,6 +630,12 @@ fn install(
         channel: c.channel.clone(),
         source: p.source.clone(),
         sequence: cat.sequence,
+        dependencies: Some(
+            p.requires
+                .iter()
+                .map(|id| Ok((id.clone(), cat.package(id)?.version.clone())))
+                .collect::<Result<_>>()?,
+        ),
         folder,
         entry,
         files,
@@ -648,6 +656,29 @@ fn install(
     Ok(
         json!({"component":name,"version":p.version,"bytes":bytes,"path":installed,"restart":p.kind==Kind::Application}),
     )
+}
+// Capture the installed generation once, before launch. A later upgrade must
+// never change the identity of a benchmark already in progress.
+pub(super) fn engine_build(home: &Path, name: &str, program: &Path) -> Option<Value> {
+    let dir = root(home);
+    let state = store(&dir).ok()?;
+    let g = state.slots.get(name)?.active.as_ref()?;
+    build_metadata(&dir, g, program)
+}
+fn build_metadata(dir: &Path, g: &Generation, program: &Path) -> Option<Value> {
+    let digest = &g.files.get(&g.entry)?.sha256;
+    if g.path(dir).ok()? != program
+        || !catalog::token(&g.id)
+        || !catalog::digest(&g.source, 40)
+        || !catalog::digest(digest, 64)
+        || g.dependencies
+            .as_ref()
+            .is_some_and(|deps| deps.keys().any(|key| !catalog::token(key)))
+    {
+        return None;
+    }
+    Some(json!({"package":g.id,"version":g.version,"source":g.source,
+        "entry_sha256":digest,"dependencies":g.dependencies}))
 }
 pub fn active_binary(home: &Path, name: &str) -> Option<PathBuf> {
     let dir = root(home);
@@ -1052,6 +1083,27 @@ impl Drop for Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn build_metadata_requires_matching_generation() {
+        let folder = uuid::Uuid::new_v4().to_string();
+        let dir = Path::new("releases-v1");
+        let mut generation: Generation = serde_json::from_value(json!({
+            "id":"fastq4-linux-x86_64-sm86","source":"f".repeat(40),"sequence":1,
+            "channel":"stable","version":"0.1.0","folder":folder,"entry":"fastq4",
+            "files":{"fastq4":{"sha256":"a".repeat(64),"bytes":1}}
+        }))
+        .unwrap();
+        let program = generation.path(dir).unwrap();
+        assert!(build_metadata(dir, &generation, Path::new("fastq4")).is_none());
+        let old = build_metadata(dir, &generation, &program).unwrap();
+        assert!(old["dependencies"].is_null());
+        assert!(!old.to_string().contains(&folder));
+        generation.dependencies = Some(BTreeMap::from([("cuda".into(), Version::new(13, 0, 0))]));
+        let new = build_metadata(dir, &generation, &program).unwrap();
+        assert_eq!(new["dependencies"]["cuda"], "13.0.0");
+        generation.source = "unexpected".into();
+        assert!(build_metadata(dir, &generation, &program).is_none());
+    }
     #[test]
     fn builtin_only_when_unconfigured() {
         let dir = env::temp_dir().join(format!("hub-config-{}", uuid::Uuid::new_v4()));

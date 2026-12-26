@@ -86,7 +86,7 @@ pub fn token(s: &str) -> bool {
         && !s.ends_with('.')
         && !s.contains("..")
 }
-fn digest(s: &str, n: usize) -> bool {
+pub(crate) fn digest(s: &str, n: usize) -> bool {
     s.len() == n
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())

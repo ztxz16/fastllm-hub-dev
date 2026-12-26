@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { saveReport } from './saveReport'
 import { Download, Copy, Languages } from 'lucide-react'
 import { markdown, type BenchReport } from './bench'
 import { draw, qrNotice } from '../vendor/fastllm-bench/render/canvas.js'
@@ -15,7 +15,8 @@ function Contribution({ value }: { value: BenchReport }) {
   useEffect(() => () => cancel.current?.abort(), [])
   let data: ReturnType<typeof submission>
   try {
-    data = submission(value)
+    const { build: _build, ...communityReport } = value
+    data = submission(communityReport)
   } catch {
     return <small>报告未记录完整的配置码、量化或物理显卡，无法投稿。</small>
   }
@@ -107,20 +108,8 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
           : new Blob([kind === 'md' ? md : JSON.stringify(value, null, 2)], {
               type: kind === 'md' ? 'text/markdown' : 'application/json',
             })
-      if (isTauri()) {
-        const name = await invoke<string>('save_benchmark', {
-          extension: kind,
-          data: Array.from(new Uint8Array(await blob.arrayBuffer())),
-        })
-        note('已保存到下载目录 · ' + name)
-      } else {
-        const a = document.createElement('a')
-        a.download = 'fastllm-' + value.date + (kind === 'png' ? (en ? '-en' : '-zh') : '') + '.' + kind
-        a.href = URL.createObjectURL(blob)
-        a.click()
-        setTimeout(() => URL.revokeObjectURL(a.href), 5000)
-        note('已生成 ' + a.download)
-      }
+      const suffix = kind === 'png' ? (en ? '-en' : '-zh') : ''
+      note(await saveReport(blob, kind, value.date + suffix))
     } catch (e) {
       note(String(e))
     }
@@ -149,6 +138,16 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
         </button>
       </div>
       <canvas ref={canvas} role="img" aria-label={markdown(value, en)} />
+      {value.build && (
+        <small>
+          引擎{' '}
+          {value.build.engine
+            ? value.build.engine.version + ' · ' + value.build.engine.source.slice(0, 8)
+            : '版本未知'}
+          {' / '}权重 {value.build.model_revision?.slice(0, 8) ?? '版本未知'}
+          {value.build.draft_revision && ' / 草稿 ' + value.build.draft_revision.slice(0, 8)}
+        </small>
+      )}
       {value.share_code && (
         <div className="db-sharebar">
           <input

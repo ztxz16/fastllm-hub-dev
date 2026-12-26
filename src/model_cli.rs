@@ -1157,7 +1157,10 @@ pub fn run(input: &[&str]) -> Result<()> {
             if model["local"] != true {
                 m["name"] = model["name"].clone()
             }
-            let mut engine = select(e, &["id", "context", "concurrency", "prefix_cache"]);
+            let mut engine = select(
+                e,
+                &["id", "context", "concurrency", "prefix_cache", "build"],
+            );
             if !text(&e["command"]).contains(" --devices ") {
                 engine["command"] = e["command"].clone();
             }

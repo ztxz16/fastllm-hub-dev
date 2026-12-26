@@ -248,6 +248,17 @@ export type StudioState = {
   models: LocalModel[]
   engine: {
     status: 'idle' | 'loading' | 'ready' | 'stopping'
+    build?: {
+      engine: {
+        package: string
+        version: string
+        source: string
+        entry_sha256: string
+        dependencies: Record<string, string> | null
+      } | null
+      model_revision: string | null
+      draft_revision: string | null
+    } | null
     id?: string
     context?: number
     concurrency?: number

@@ -279,6 +279,7 @@ impl Studio {
         let caps = native::Capabilities::attach(port)?;
         let native = native::Probe::initial(port, Some(&caps));
         let launch = Launch {
+            build: Value::Null,
             setup_token: None,
             kind: caps.engine.clone(),
             draft: None,
@@ -452,7 +453,7 @@ impl Studio {
                 }));
             }
             json!({
-                "id":e.launch.id,"status":"ready","image_input":e.caps.as_ref().is_some_and(|c|c.image_input),
+                "id":e.launch.id,"status":"ready","build":e.launch.build,"image_input":e.caps.as_ref().is_some_and(|c|c.image_input),
                 "command":e.launch.plan.as_ref().and_then(|p|launch::command(&e.launch.id,&p.options,&p.plan).ok()),
                 "protocols":self.protocols(),"native_protocols":e.caps.as_ref().map(|c|&c.protocols),
                 "context":e.launch.context,"plan":e.launch.plan.as_ref().map(|p|&p.plan),
@@ -565,7 +566,28 @@ impl Studio {
             _ => return Err("启动方案或上下文长度无效".into()),
         };
         let kind = model.kind();
+        #[cfg(feature = "release-tools")]
+        let engine_build = updates::engine_build(&self.home, kind, &program);
+        #[cfg(not(feature = "release-tools"))]
+        let engine_build: Option<Value> = None;
+        let revision = |m: &Model| {
+            (m.managed(&self.dir) && crate::catalog::digest(&m.revision, 40))
+                .then(|| m.revision.clone())
+        };
+        let draft_revision = if model.draft.is_some()
+            && plan
+                .as_ref()
+                .is_some_and(|p| p.plan["speculative"] == "dflash2")
+        {
+            self.models
+                .iter()
+                .find(|d| Some(d.id.as_str()) == model.draft_id())
+                .and_then(revision)
+        } else {
+            None
+        };
         let launch = Launch {
+            build: json!({"engine":engine_build,"model_revision":revision(&model),"draft_revision":draft_revision}),
             setup_token,
             kind: kind.to_owned(),
             draft: model.draft.clone(),

@@ -217,6 +217,12 @@ pub(super) fn run(cmd: &mut Command, input: Option<&Value>) -> Result<String> {
     }
 }
 pub(super) fn resources(pid: Option<u32>) -> Result<(Vec<Gpu>, u32)> {
+    Ok((devices(pid)?, host_budget()?))
+}
+pub(super) fn host_budget() -> Result<u32> {
+    Ok(host()?.saturating_sub(2048))
+}
+pub(super) fn devices(pid: Option<u32>) -> Result<Vec<Gpu>> {
     let smi = |query: &str| {
         run(
             Command::new("nvidia-smi").args([query, "--format=csv,noheader,nounits"]),
@@ -230,15 +236,12 @@ pub(super) fn resources(pid: Option<u32>) -> Result<(Vec<Gpu>, u32)> {
         String::new()
     };
     let mask = env::var_os("CUDA_VISIBLE_DEVICES");
-    Ok((
-        gpus(
-            &rows,
-            &apps,
-            pid,
-            mask.as_ref().map(|s| s.to_str().unwrap_or("")),
-        )?,
-        host()?.saturating_sub(2048),
-    ))
+    gpus(
+        &rows,
+        &apps,
+        pid,
+        mask.as_ref().map(|s| s.to_str().unwrap_or("")),
+    )
 }
 pub(super) fn probe(
     program: &Path,

@@ -4,6 +4,7 @@ pub mod acceptance;
 mod agents;
 pub use agents::browser_setup;
 mod bridge;
+mod doctor;
 mod downloads;
 mod engine;
 pub mod gateway;
@@ -138,7 +139,8 @@ struct Start {
     candidate: Option<usize>,
 }
 
-const METHODS: [&str; 37] = [
+const METHODS: [&str; 38] = [
+    "node.doctor",
     "model.recheck",
     "model.advice",
     "setup.begin",
@@ -185,6 +187,7 @@ pub struct Studio {
     planner: planner::Planner,
     preflight: planner::Preflight,
     advisor: setup::Advisor,
+    doctor: doctor::Doctor,
     setup: Option<setup::Setup>,
     gateway: gateway::Gateway,
     agents: agents::Agents,
@@ -225,6 +228,7 @@ impl Studio {
             planner: Default::default(),
             preflight: Default::default(),
             advisor: Default::default(),
+            doctor: Default::default(),
             setup: None,
             agents: agents::Agents::new(gateway.slot.clone())?,
             gateway,
@@ -712,6 +716,7 @@ impl Studio {
                 .call(method, params, self.engine.as_ref(), self.history.clone());
         }
         match method {
+            "node.doctor" => return self.diagnose(params),
             "model.advice" | "model.recheck" if params == json!({}) => {
                 return self.advice(method == "model.recheck")
             }

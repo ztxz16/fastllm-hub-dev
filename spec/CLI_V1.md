@@ -2,6 +2,20 @@
 
 FastLLM Hub 按模型选择引擎，CLI、Web 和桌面端共用 [Launch v1](LAUNCH_V1.md)。日常操作只需要一个 `fastllm-hub`。平台使用 Rust，独立引擎使用 C++ / CUDA。普通命令无需 Python 或 Node.js。
 
+## 环境诊断
+
+```sh
+fastllm-hub doctor
+fastllm-hub doctor --model qwen4
+fastllm-hub doctor --connect 17861 --model muse --json > node-report.json
+```
+
+默认检查当前节点的 GPU、驱动、可用资源、下载工具和已安装引擎。指定主模型后只检查对应引擎，并查看模型目录、剩余下载空间和文件状态。最近一次启动失败提示属于节点，可能来自其他模型。独立运行时没有已退出进程的错误历史。
+
+诊断使用引擎的 `--describe-json`，不下载、加载或校验整套权重。需要完整校验时使用 `model verify MODEL`，估算给定配置的显存需求时使用 `run MODEL --dry-run`。导出前请核对报告中的硬件和软件信息。
+
+控制请求 `node.doctor` 接受空对象或包含主模型 `id` 的对象。收到 `{"checking":true}` 后用相同参数继续查询，直到返回 `fastllm.doctor.v1`。自动化读取报告的 `status`，取值为 `ok`、`warning` 或 `error`。诊断完成时 CLI 正常退出，命令失败才返回非零退出码。
+
 ## 第一次启动
 
 在有权重和引擎的节点上运行。先查看可用模型，再预览和启动。

@@ -33,6 +33,8 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 
 另开终端运行 `fastllm-hub ps --connect 8000`、`fastllm-hub bench --connect 8000` 或 `fastllm-hub stop --connect 8000`。
 
+遇到安装或启动问题时，打开「运行管理 → 环境诊断」，或运行 `fastllm-hub doctor --model qwen4`。可按模型检查文件、磁盘和引擎，导出不含原始日志的 JSON 报告。
+
 ## Agent 子页面
 
 在「运行管理 → 更新中心 → FastPlugin」查看[媒体引擎与部署要求](spec/FASTPLUGIN.md)。FastAgent 0.1.2 可通过 FastPlugin 调用节点已授权的图片、视频和交互世界工具。已安装 0.1.1 的用户需在版本管理中安装并切换到 0.1.2。

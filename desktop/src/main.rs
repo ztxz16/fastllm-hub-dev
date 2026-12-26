@@ -192,8 +192,12 @@ fn save_benchmark(
         || data.len() > 5 * 1024 * 1024
         || !match extension.as_str() {
             "png" => data.starts_with(b"\x89PNG\r\n\x1a\n"),
-            "json" => serde_json::from_slice::<Value>(&data)
-                .is_ok_and(|v| v["schema"] == "fastllm.bench.v1"),
+            "json" => serde_json::from_slice::<Value>(&data).is_ok_and(|v| {
+                matches!(
+                    v["schema"].as_str(),
+                    Some("fastllm.bench.v1" | "fastllm.doctor.v1")
+                )
+            }),
             "md" => data.starts_with(b"**FastLLM Hub "),
             _ => false,
         }

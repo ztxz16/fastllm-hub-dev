@@ -230,6 +230,17 @@ export type Advice = {
   models?: Record<string, Fit>
   simulations?: Record<string, Record<number, Fit>>
 }
+type CheckLevel = 'ok' | 'warning' | 'error'
+export type Diagnostic = {
+  schema: 'fastllm.doctor.v1'
+  model: string | null
+  status: CheckLevel
+  version: string
+  os: string
+  arch: string
+  timestamp: number
+  checks: { level: CheckLevel; title: string; detail: string }[]
+}
 export type StudioState = {
   node_port?: number | null
   guided?: boolean
@@ -506,6 +517,7 @@ type Routes = {
   'agent.read': [{ id: string }, AgentReport & { text: string }]
   'metrics.recent': [null, Metrics]
   'studio.state': [null, StudioState]
+  'node.doctor': [{ id: string } | null, Diagnostic | { checking: true }]
   'model.advice': [null, Advice]
   'model.recheck': [null, Advice]
   'setup.begin': [{ id: string; ticket: string } & SetupOptions, StudioState]

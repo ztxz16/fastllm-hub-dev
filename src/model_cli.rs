@@ -20,6 +20,7 @@ use std::{
 pub const HELP: &str = r#"
   update status | check | install PACKAGE | rollback NAME | pin NAME | unpin NAME
   list                              available models and installation status
+  doctor [--model MODEL] [--json]   diagnose the current inference node
   pull MODEL                        download or resume a catalog model
   model verify MODEL                verify downloaded file hashes
   model repair MODEL                verify and replace damaged managed files
@@ -72,6 +73,7 @@ pub const HELP: &str = r#"
 const DEFAULT: u16 = 17861;
 #[derive(Default)]
 struct Args {
+    model: Option<String>,
     storage: Option<String>,
     draft: bool,
     connect: Option<u16>,
@@ -129,6 +131,7 @@ impl Args {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| format!("{flag} 缺少参数"))?;
             match flag {
+                "--model" => a.model = Some(launch::model_id(value)),
                 "--storage" => a.storage = Some(value.into()),
                 "--connect" => {
                     a.connect = Some(
@@ -172,6 +175,7 @@ impl Args {
         let starting = matches!(verb, "run" | "serve");
         let save = verb == "preset" && a.words.get(1).is_some_and(|s| s == "save");
         if (a.port.is_some() && (!starting || a.connect.is_some()))
+            || (a.model.is_some() && verb != "doctor")
             || (a.connect.is_some() && verb == "serve" && !a.dry)
             || (a.replace && !save)
             || (a.prompt.is_some() && (verb != "run" || a.dry || a.port.is_some()))
@@ -910,6 +914,39 @@ pub fn run(input: &[&str]) -> Result<()> {
     };
     server::install_signals()?;
     match refs.as_slice() {
+        ["doctor"] => {
+            let params = a.model.map_or_else(|| json!({}), |id| json!({"id":id}));
+            let start = std::time::Instant::now();
+            let report = loop {
+                let response = node.call("node.doctor", params.clone())?;
+                if response["checking"] != true {
+                    break response;
+                }
+                if start.elapsed() >= Duration::from_secs(100) {
+                    return Err("环境诊断超时，请检查节点是否可用".into());
+                }
+                pause(350)?;
+            };
+            if a.json {
+                println!("{report}");
+            } else {
+                println!(
+                    "FastLLM Hub {} · {} {} · {}",
+                    text(&report["version"]),
+                    text(&report["os"]),
+                    text(&report["arch"]),
+                    text(&report["status"])
+                );
+                for check in report["checks"].as_array().ok_or("无效的诊断报告")? {
+                    println!(
+                        "[{}] {} · {}",
+                        text(&check["level"]),
+                        text(&check["title"]),
+                        text(&check["detail"])
+                    );
+                }
+            }
+        }
         ["update", args @ ..] => {
             let mut v = match args {
                 ["status"] => node.call("release.state", json!({}))?,
@@ -1222,6 +1259,14 @@ pub fn run(input: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn doctor_arguments() {
+        let a = Args::parse(&["doctor", "--model", "qwen4", "--json"]).unwrap();
+        assert_eq!(a.model.as_deref(), Some("fastq4"));
+        assert!(a.json);
+        assert!(Args::parse(&["doctor", "--context", "64K"]).is_err());
+        assert!(Args::parse(&["list", "--model", "qwen4"]).is_err());
+    }
     #[test]
     fn turn_off_drafts() {
         let mut opts =

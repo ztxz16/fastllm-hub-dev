@@ -123,7 +123,7 @@ fn run() -> Result<()> {
             )?
         }
         ["run" | "serve" | "list" | "ps" | "stop" | "bench" | "update" | "model" | "pull"
-        | "downloads" | "storage" | "preset" | "agent" | "api-key" | "--connect", ..] => {
+        | "doctor" | "downloads" | "storage" | "preset" | "agent" | "api-key" | "--connect", ..] => {
             model_cli::run(&refs)?
         }
         #[cfg(feature = "release-tools")]

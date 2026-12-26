@@ -910,6 +910,23 @@
   margin-left: auto;
   color: var(--accent);
 }
+.fh-modal:has(.fh-doctor) {width:min(620px,100%)}
+.fh-doctor {display:grid;gap:16px;font-size:13px;line-height:1.6;min-width:0}
+.fh-doctor-summary,.fh-doctor footer {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fh-doctor-summary {justify-content:space-between}
+.fh-doctor footer {justify-content:flex-end}
+.fh-doctor footer svg.lucide {color:inherit}
+.fh-doctor small {color:var(--secondary);font-size:12px}
+.fh-modal .fh-doctor select {width:100%;min-width:0}
+.fh-doctor ul {list-style:none;padding:0;margin:0;display:grid}
+.fh-doctor li {display:grid;grid-template-columns:18px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.fh-doctor li svg {width:17px;height:17px;margin-top:2px}
+.fh-doctor li span {display:block;color:#4b6060}
+.fh-doctor [data-level=ok] {color:var(--accent)}
+.fh-doctor [data-level=warning] {color:#975600}
+.fh-doctor [data-level=error] {color:#b4362b}
+.fh-runtime-heading {flex-wrap:wrap;gap:10px}
+.fh-runtime-heading > div:first-child {margin-right:auto}
 .fh-modal:has(.fh-import) {width:min(560px,100%)}
 .fh-modal:has(.fh-community) {width:min(910px,100%);min-width:0}
 .fh-modal .fh-community {min-width:0}

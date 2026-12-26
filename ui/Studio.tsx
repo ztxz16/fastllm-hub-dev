@@ -25,6 +25,7 @@ import {
   RefreshCcw,
   Search,
   Settings2,
+  Stethoscope,
   Square,
   Trash2,
   X,
@@ -71,6 +72,7 @@ import './studio.css'
 import './guide.css'
 const Storage = lazy(() => import('./Storage'))
 const Nodes = lazy(() => import('./Nodes'))
+const Doctor = lazy(() => import('./Doctor'))
 
 const LaunchPanel = lazy(async () => ({ default: (await import('./Launch')).LaunchPanel }))
 const ShareImport = lazy(async () => ({ default: (await import('./ShareImport')).ShareImport }))
@@ -363,6 +365,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
     | 'storage'
     | 'local'
     | 'nodes'
+    | 'doctor'
     | null
   >(null)
   const [shareText, setShareText] = useState('')
@@ -1119,6 +1122,11 @@ export function Studio({ blocked }: { blocked: boolean }) {
                 核对分享配置
               </button>
             )}
+            {setup.stage === 'failed' && (
+              <button className="fh-text" onClick={() => setPanel('doctor')}>
+                环境诊断
+              </button>
+            )}
             {setup.stage === 'downloading' && (
               <button className="fh-text" onClick={viewQueue}>
                 查看任务
@@ -1138,6 +1146,11 @@ export function Studio({ blocked }: { blocked: boolean }) {
           <div className="fh-alert">
             <CircleAlert />
             {errorMsg}
+            {online && info?.error && !error && (
+              <button className="fh-text" onClick={() => setPanel('doctor')}>
+                环境诊断
+              </button>
+            )}
             {error && (
               <button aria-label="关闭提示" onClick={() => alert('')}>
                 <X />
@@ -1569,11 +1582,15 @@ export function Studio({ blocked }: { blocked: boolean }) {
                 </>
               ) : (
                 <>
-                  <div className="fh-heading">
+                  <div className="fh-heading fh-runtime-heading">
                     <div>
                       <h1>运行管理</h1>
                       <p>管理推理节点、模型进程与资源</p>
                     </div>
+                    <button className="fh-btn" onClick={() => setPanel('doctor')}>
+                      <Stethoscope />
+                      环境诊断
+                    </button>
                     <button className="fh-btn" onClick={() => setPanel('nodes')}>
                       <Server />
                       节点管理
@@ -1780,6 +1797,16 @@ export function Studio({ blocked }: { blocked: boolean }) {
             浏览和下载模型
             <ArrowRight />
           </button>
+        </Modal>
+      )}
+      {panel === 'doctor' && (
+        <Modal title="环境诊断" close={() => setPanel(null)}>
+          <Suspense fallback="正在读取节点信息…">
+            <Doctor
+              models={list.filter((m) => !(engine?.attached && m.id === engine.id))}
+              initial={setup?.stage === 'failed' ? setup.id : undefined}
+            />
+          </Suspense>
         </Modal>
       )}
       {panel === 'nodes' && (

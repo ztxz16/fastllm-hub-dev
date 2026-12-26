@@ -1,76 +1,33 @@
-import { useEffect, useState } from 'react'
-import { call, pollVisible, type LocalModel, type Preflight, type StudioState } from './api'
+import type { LocalModel, Advice, SetupOptions, StudioState } from './api'
 import { assess, models, parseShare, shareSummary, type SharedLaunch } from './share'
+import { activeDownload, fmt, InstallPlan, left } from './Downloads'
 
 const gib = (mib: number) => (mib / 1024).toFixed(1) + ' GiB'
-
-function Resources({ shared }: { shared: SharedLaunch }) {
-  const [result, show] = useState<Preflight>()
-  useEffect(
-    () =>
-      pollVisible(
-        (signal) => call('model.preflight', { id: shared.id }, signal),
-        (next) => {
-          if (next.checking) return 350
-          show(next)
-        },
-        (e) => {
-          show({ warning: String(e) })
-          return false
-        },
-      ),
-    [shared.id],
-  )
-  const issues = result && assess(shared, result)
-  return (
-    <section aria-live="polite">
-      <strong>
-        {!issues
-          ? '正在检查引擎与显卡…'
-          : issues.length
-            ? '需要核对运行条件'
-            : '资源初筛通过，启动前还需规划'}
-      </strong>
-      {shared.peak > 0 && (
-        <div>
-          分享方估算 · {shared.cards} 卡 × {gib(shared.peak)} 峰值 · 主存 {gib(shared.host)}
-        </div>
-      )}
-      {result?.gpus?.length && result.host_mib != null ? (
-        <div>
-          节点预算 ·{' '}
-          {result.gpus
-            .slice(0, shared.cards)
-            .map((g) => 'SM' + g.sm + ' ' + gib(g.available))
-            .join(' + ')}{' '}
-          · 主存 {gib(result.host_mib)}
-        </div>
-      ) : null}
-      {issues?.map((v) => (
-        <div className="fh-error" key={v}>
-          {v}
-        </div>
-      ))}
-    </section>
-  )
-}
 
 export function ShareImport({
   text,
   change,
   info,
   busy,
-  downloading,
   download,
   runtime,
   preview,
+  advice,
+  refresh,
+  start,
+  nodes,
+  close,
 }: {
+  advice?: Advice
+  refresh: () => void
+  start: (m: LocalModel, ticket: string, o: SetupOptions) => void
+  nodes: () => void
+  close: () => void
   text: string
   change: (value: string) => void
   info: StudioState
   busy: boolean
-  downloading: boolean
-  download: (m: LocalModel) => void
+  download: (m: LocalModel, includeDraft?: boolean) => void
   runtime: () => void
   preview: (m: LocalModel, s: SharedLaunch) => void
 }) {
@@ -84,9 +41,28 @@ export function ShareImport({
         (m.quant === models[s.id][1] || (m.local && m.quant === 'Safetensors')),
     )
   const installed = m?.status === 'installed'
-  const remaining = m ? Math.max(0, m.size - m.bytes) : 0
-  const short = info.free_bytes != null && remaining > info.free_bytes
-  const canDownload = m && !m.local && ['available', 'paused'].includes(m.status)
+  const draft = info.drafts?.find((d) => d.id === m?.draft_id)
+  const needsDraft = s?.options.speculative === 'dflash2' && draft?.status !== 'installed'
+  const canDraft = draft && !draft.local && ['available', 'failed', 'paused'].includes(draft.status)
+  const canDownload = m && !m.local && ['available', 'paused', 'failed'].includes(m.status)
+  const idle = info.engine.status === 'idle' && (!info.setup || info.setup.stage === 'failed')
+  const fit = m && advice?.models?.[m.id]
+  const capacity = fit?.capacity
+  const checking = !!m && info.guided && idle && !advice
+  const issues: string[] = []
+  if (s && m) {
+    if (s.revision && (m.revision !== s.revision || (installed && !m.managed)))
+      issues.push('版本不同或无法验证。请手动核对本机权重。')
+    if (!idle) issues.push('当前节点正在运行或准备其他任务，请先停止或连接其他节点。')
+    else if (advice?.error) issues.push(advice.error)
+    else if (fit?.level === 'blocked') issues.push(fit.reason)
+    else if (capacity) issues.push(...assess(s, { ...capacity, dflash: !needsDraft || !!canDraft }))
+    else if (!checking) issues.push('暂时无法检查此节点的兼容性。')
+    if (!installed && !canDownload)
+      issues.push(activeDownload(m) ? '主模型正在处理，完成后可直接运行。' : '请先在模型库检查权重完整性。')
+    if (needsDraft && !canDraft && !capacity) issues.push('请在模型库检查 DFlash2 草稿。')
+  }
+  const ready = s && m && !checking && !issues.length && advice?.ticket
   return (
     <div className="fh-import">
       <label>
@@ -123,51 +99,92 @@ export function ShareImport({
             <div role="alert">当前模型库没有相匹配的权重，请检查模型目录或更新 Hub。</div>
           ) : (
             <>
-              <section>
+              <section aria-live="polite">
                 <strong>
-                  {installed
-                    ? '已安装'
-                    : m.local || m.status === 'invalid'
-                      ? '请检查权重完整性'
-                      : m.status === 'verifying'
-                        ? '正在校验'
-                        : '还需下载 ' + gib(remaining / 2 ** 20)}{' '}
-                  · {m.repo || m.name}
+                  {checking ? '正在检查推理节点…' : issues.length ? '暂不能按原配置运行' : '资源初筛通过'}
                 </strong>
-                {s.revision && (m.revision !== s.revision || (installed && !m.managed)) && (
-                  <div className="fh-error">本机版本不同或无法验证。仅使用本机目录提供的权重。</div>
-                )}
-                {m.revision && !m.local && <div>目录版本 · {m.revision.slice(0, 12)}</div>}
-                {canDownload && short && <div className="fh-error">节点磁盘空间不足。</div>}
-                {s.options.speculative === 'dflash2' && (
+                <div>
+                  分享方 · {s.cards} 卡 × {s.peak ? gib(s.peak) : '显存未知'} · 主存 {gib(s.host)}
+                </div>
+                {capacity && (
                   <div>
-                    另需匹配的 DFlash2 草稿权重，配置到节点的 FASTLLM_HUB_{m.engine.toUpperCase()}
-                    _DFLASH_DIR。
+                    本机预算 ·{' '}
+                    {capacity.gpus
+                      ?.slice(0, s.cards)
+                      .map((g) => 'SM' + g.sm + ' ' + gib(g.available))
+                      .join(' + ')}{' '}
+                    · 主存 {gib(capacity.host_mib ?? 0)}
                   </div>
                 )}
+                {!m.supported && ready && fit?.package && (
+                  <div>将先安装 {m.engine}，复核引擎能力后再下载权重。</div>
+                )}
+                {issues.map((v) => (
+                  <div className="fh-error" key={v}>
+                    {v}
+                  </div>
+                ))}
               </section>
-              {m.supported ? (
-                <Resources key={s.code} shared={s} />
+              {ready ? (
+                <InstallPlan
+                  key={s.code + String(needsDraft) + m.status}
+                  model={m}
+                  info={info}
+                  repair={false}
+                  disabled={busy}
+                  advice={advice}
+                  start={start}
+                  close={close}
+                  runtime={runtime}
+                  nodes={nodes}
+                  includeDraft={needsDraft}
+                  shared={{
+                    revision: s.revision ?? undefined,
+                    options: s.options,
+                    mode: s.mode,
+                    peak: s.peak,
+                    host: s.host,
+                    draft: s.draft,
+                  }}
+                />
               ) : (
-                <div>尚未安装 {m.engine}，请先在运行管理中安装兼容引擎。</div>
+                !checking && (
+                  <small>
+                    {m.name} · {installed ? '主模型已安装' : '主模型预计还需下载 ' + fmt(left(m))}
+                    {needsDraft && draft ? ' · 草稿还需 ' + fmt(left(draft)) : ''}
+                  </small>
+                )
               )}
               <div className="fh-row">
-                {!m.supported && (
-                  <button className="fh-btn" onClick={runtime}>
-                    前往运行管理
-                  </button>
+                {!checking && !ready && (
+                  <>
+                    {idle && info.guided && (
+                      <button className="fh-btn" disabled={busy} onClick={refresh}>
+                        重新检查
+                      </button>
+                    )}
+                    <button className="fh-btn" onClick={nodes}>
+                      连接节点
+                    </button>
+                    {!m.supported && (
+                      <button className="fh-btn" onClick={runtime}>
+                        运行管理
+                      </button>
+                    )}
+                    {canDownload && (
+                      <button className="fh-btn" disabled={busy} onClick={() => download(m, !!needsDraft)}>
+                        查看其他安装方案
+                      </button>
+                    )}
+                    {installed && needsDraft && canDraft && (
+                      <button className="fh-btn" disabled={busy} onClick={() => download(draft)}>
+                        单独下载草稿
+                      </button>
+                    )}
+                  </>
                 )}
-                {canDownload && (
-                  <button
-                    className="fh-btn primary"
-                    disabled={busy || downloading || short}
-                    onClick={() => download(m)}
-                  >
-                    {m.status === 'paused' ? '继续下载' : '从 ModelScope 下载'}
-                  </button>
-                )}
-                {installed && m.supported && (
-                  <button className="fh-btn primary" disabled={busy} onClick={() => preview(m, s)}>
+                {installed && m.supported && !needsDraft && (
+                  <button className="fh-btn" disabled={busy} onClick={() => preview(m, s)}>
                     检查本机启动方案
                   </button>
                 )}

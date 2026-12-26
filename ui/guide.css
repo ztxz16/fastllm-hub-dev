@@ -1,0 +1,223 @@
+.guide-empty {
+  margin: 14px auto;
+  color: var(--secondary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.fh .guide-heading {
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+}
+.guide-heading > div {
+  margin-right: auto;
+}
+.guide-heading .fh-search {
+  flex: 1 1 180px;
+  max-width: 260px;
+}
+.guide-pick,
+.guide-stage,
+.guide-fit,
+.fit-links,
+.node-list .fh-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.guide-pick {
+  background: linear-gradient(115deg, #f2fbf8, #ecf7f4);
+  border: 1px solid #d7eae5;
+  border-radius: 16px;
+  padding: 19px 22px;
+  margin: 22px auto 0;
+  text-align: left;
+  justify-content: space-between;
+  gap: 18px;
+}
+.guide-pick strong {
+  font-size: 18px;
+  display: block;
+  margin: 6px 0;
+}
+.guide-pick small,
+.node-list small {
+  color: var(--secondary);
+  display: block;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.guide-stage {
+  padding: 12px clamp(16px, 3vw, 40px);
+  font-size: 13px;
+  background: #f0f9f6;
+  color: #16534d;
+  overflow-wrap: anywhere;
+}
+.guide-stage span {
+  flex: 1 1 200px;
+}
+.guide-fit {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #41675e;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.guide-fit b {
+  background: var(--tint);
+  color: var(--accent);
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+.guide-fit.review b,
+.guide-stage.failed {
+  background: #fff5e7;
+  color: #945020;
+}
+.guide-fit.blocked {
+  color: var(--secondary);
+}
+.guide-fit.blocked b {
+  background: #eff2f3;
+  color: #566463;
+}
+.fit-links {
+  margin-top: 6px;
+}
+.fh-fit b,
+.fh-fit-list span,
+.fh-hero .fh-sub {
+  overflow-wrap: anywhere;
+}
+.fh-modal:has(.node-list) {
+  width: min(530px, 100%);
+}
+.node-list,
+.node-list section {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.node-list section {
+  background: #f0f7f5;
+  border-radius: 12px;
+  padding: 15px;
+  gap: 7px;
+}
+.node-list .fh-row {
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.node-list .fh-text {
+  justify-self: start;
+}
+.node-list h3 {
+  margin: 8px 0 0;
+}
+.node-list a {
+  text-decoration: none;
+}
+.node-list details {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.node-list summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.node-list code {
+  display: block;
+  border-radius: 8px;
+  background: #f2f5f5;
+  padding: 9px 12px;
+  user-select: all;
+  margin: 8px 0;
+}
+.node-fields {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 12px;
+}
+.node-list .node-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.node-list input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  background: white;
+}
+.fh-import,
+.fh-import > *,
+.fh-import .dl-plan > * {
+  min-width: 0;
+}
+.fh-import .fh-row:empty {
+  display: none;
+}
+.fh-import .dl-plan .fh-controls {
+  position: sticky;
+  bottom: -1px;
+  background: white;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+@media (min-width: 850px) {
+  .fh-modal:has(.fh-import .dl-plan) {
+    width: min(960px, 100%);
+  }
+  .fh-import:has(.dl-plan) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 12px 24px;
+    grid-template-rows: auto auto auto auto 1fr;
+    align-items: start;
+  }
+  .fh-import:has(.dl-plan) > :not(.dl-plan) {
+    grid-column: 1;
+  }
+  .fh-import .dl-plan {
+    grid-row: 1 / 6;
+    grid-column: 2;
+    padding-left: 24px;
+    border-left: 1px solid var(--border);
+  }
+  .fh-import .dl-plan dl {
+    gap: 8px 12px;
+  }
+}
+@media (max-width: 850px) {
+  .guide-heading .fh-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .fh .guide-heading .fh-btn {
+    font-size: 12px;
+    padding: 6px 9px;
+    gap: 5px;
+  }
+  .fh .guide-heading {
+    gap: 7px;
+  }
+  .guide-pick {
+    padding: 16px;
+    justify-content: center;
+    text-align: center;
+  }
+  .guide-stage {
+    max-height: 23vh;
+    overflow: auto;
+  }
+}

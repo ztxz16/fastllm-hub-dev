@@ -1,0 +1,278 @@
+.dl-list,
+.dl-plan {
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+}
+.dl-list .fh-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.dl-list .fh-card h2 {
+  overflow-wrap: anywhere;
+  margin: 0 0 3px;
+}
+.dl-list .fh-controls,
+.dl-plan .fh-controls {
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dl-list .fh-controls:empty {
+  display: none;
+}
+.dl-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 7px;
+  padding: 4px 10px;
+  background: #edf1f1;
+  color: #526564;
+  font-size: 12px;
+  font-weight: 600;
+}
+.dl-status.downloading,
+.dl-status.verifying,
+.dl-status.done {
+  color: var(--accent);
+  background: var(--tint);
+}
+.dl-status.failed,
+.dl-plan .dl-warn {
+  color: #945020;
+  background: #fff5e7;
+}
+.dl-storage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  background: #edf5f2;
+  border: 1px solid #d4e7df;
+  border-radius: 12px;
+  color: #2b564f;
+  overflow-wrap: anywhere;
+}
+.dl-storage small,
+.dl-progress small {
+  display: block;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.dl-storage svg {
+  flex: none;
+}
+.dl-plan h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.dl-plan dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px 16px;
+  font-size: 13px;
+}
+.dl-plan dt {
+  color: var(--secondary);
+}
+.dl-plan dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.dl-plan small {
+  overflow-wrap: anywhere;
+}
+.dl-plan dd b {
+  font-size: 18px;
+  color: var(--accent);
+}
+.dl-plan p {
+  margin: 0;
+  border-radius: 9px;
+  padding: 12px 14px;
+  background: #eff7f4;
+  color: #335b51;
+  font-size: 13px;
+}
+.dl-plan p.fh-error {
+  color: #982928;
+  background: #fff1ee;
+}
+.fh-tabs .dl-shortcut {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.fh-modal:has(.dl-plan) {
+  width: min(510px, 100%);
+}
+@media (max-width: 850px) {
+  .fh-tabs .dl-shortcut {
+    display: none;
+  }
+  .dl-list .fh-card {
+    padding: 15px;
+  }
+  .dl-list .fh-controls .fh-btn {
+    padding: 7px 9px;
+  }
+  .dl-plan dl {
+    gap: 10px;
+  }
+  .fh-tabs:has(.dl-shortcut) {
+    gap: 14px;
+  }
+}
+
+.fh-modal:has(.dl-locations) {
+  width: min(620px, 100%);
+}
+.dl-locations {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dl-locations h3 {
+  font-size: 14px;
+  margin: 5px 0 0;
+}
+.dl-locations section {
+  padding: 15px;
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.dl-locations .dl-line,
+.dl-locations form,
+.dl-locations .fh-controls,
+.dl-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.dl-locations .dl-line > strong,
+.dl-locations .dl-line > small {
+  flex: 1;
+  min-width: 100px;
+  font-size: 13px;
+}
+.dl-locations svg {
+  flex: none;
+  color: var(--accent);
+}
+.dl-locations .fh-controls,
+.dl-plan .dl-draft {
+  justify-content: flex-end;
+}
+.dl-locations .fh-text {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.dl-locations .fh-controls .fh-text {
+  margin-right: auto;
+}
+.dl-locations small,
+.dl-feedback {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--secondary);
+}
+.dl-locations input {
+  flex: 1;
+  min-width: 160px;
+  max-width: 100%;
+  border-radius: 9px;
+  background: white;
+  border: 1px solid var(--border);
+  padding: 10px;
+}
+.dl-locations code {
+  display: inline-block;
+  padding: 2px 4px;
+  background: var(--tint);
+  color: var(--accent);
+  user-select: all;
+}
+.dl-feedback {
+  border-radius: 9px;
+  background: var(--tint);
+  color: var(--accent);
+  padding: 10px 12px;
+}
+.dl-plan select {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fh-modal .dl-draft input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.dl-draft {
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+.fh-heading:has(.fh-btn + .fh-btn) {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.fh-heading:has(.fh-btn + .fh-btn) > div {
+  margin-right: auto;
+}
+.dl-component > span {
+  color: var(--secondary);
+}
+.dl-component button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dl-path > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--secondary);
+}
+.dl-list .fh-card > small {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 850px) {
+  .fh-heading:has(.fh-btn + .fh-btn) > div {
+    width: 100%;
+  }
+  .fh-heading:has(.fh-btn + .fh-btn) .fh-search {
+    width: 100%;
+  }
+  .dl-locations .dl-line {
+    align-items: flex-start;
+  }
+  .dl-locations section {
+    padding: 11px;
+  }
+  .dl-locations .fh-btn {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+}

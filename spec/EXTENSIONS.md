@@ -58,7 +58,17 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 | --- | --- | --- |
 | studio.state | 空对象 | 模型、下载进度、运行库、引擎状态及错误 |
 | model.preflight | id | 只检查当前节点的引擎、模型架构和可见 GPU。返回 checking 为 true 时稍后再查，完成后 warning 为空或包含风险说明。不会下载权重 |
-| model.download、model.pause | id | 更新后的工作台状态，下载与验证异步完成 |
+| model.advice / model.recheck | 空 | 获取或重新检查节点资源、标准布局估算与受信任的引擎包。checking 为 true 时轮询 model.advice。返回的 ticket 用于确认当前方案。单卡模拟只供比较 |
+| setup.begin | id、ticket，可选 storage、draft_revision、shared | 确认后按需安装引擎、下载校验权重、规划并启动。shared 包含解析后的 Launch 参数、运行方式、草稿上限、资源估算及可选权重版本，禁止指定设备编号。仅在候选匹配时启动。主模型已安装时 storage 用于缺失的草稿。节点一次只接受一个准备任务，不切换运行中的引擎。用 studio.state 查看 setup 和 engine |
+| setup.cancel | id | 传入 setup.token，撤销自动启动并保留已入队的下载和进行中的组件安装。进入加载阶段后改用 engine.stop |
+| model.download、model.verify | id | 加入下载或校验队列，返回工作台状态。相同任务合并 |
+| model.install | id、revision，可选 storage、draft_revision | 按已确认的清单版本入队。storage 只能是已登记的位置 ID，draft_revision 指定配套的 DFlash2 版本 |
+| model.repair | id、revision | 修复 Hub 管理的主模型或草稿 |
+| storage.scan、storage.results | id | 仅扫描已登记的位置。scanning 为 false 时读取 items 和 key |
+| storage.import、storage.detach | id | 导入使用扫描结果 key，取消关联使用模型或草稿 ID。只读访问原文件 |
+| storage.default、storage.remove | id | 切换默认位置或移除空闲位置的登记。登记新路径仅限本机 CLI 和内嵌桌面端 |
+| model.pause、model.resume、model.prioritize、model.cancel | id | 暂停、恢复或重试、移至等候队首、取消或清除记录。取消保留文件，活动任务需先暂停 |
+| model.remove | id、revision、partial | 清理未完成下载或移除受管权重。正在使用、排队和外部目录不可移除 |
 | metrics.recent | 空对象 | 节点硬件、引擎信息、请求样本、活动状态和保存状态，见[节点指标](ENGINE_API.md) |
 | bench.run | 模型 id | 执行固定提示词，使用 chat.read、chat.cancel 查询或取消 |
 | api.state、api.rotate | 空对象 | 获取状态或重置会话密钥，仅返回密钥尾号 |

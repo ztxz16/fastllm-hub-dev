@@ -292,54 +292,62 @@ export function LaunchPanel({
               </button>
             ))}
           </div>
-          <div className="lp-fields">
-            {number(
-              'context',
-              '上下文 · tokens',
-              last ? '自动 · 上限 ' + tokens(last.max_context) : '自动',
-              last?.max_context,
-            )}
-            {number('concurrency', '最大并发', '自动', limits?.concurrency ?? 128)}
-            {field('prefix_cache', '前缀缓存', ['on', 'off'])}
-            {field('speculative', '推测解码', ['off', ...(draftMissing ? [] : (desc?.speculative ?? []))])}
-            {number('gpu_mib', '每卡预算 · MiB')}
-            {limits?.experts !== false
-              ? field('offload', '专家放置', ['allow', 'deny'])
-              : number('host_mib', '主存预算 · MiB', '自动', 16777216)}
-          </div>
-          <div className="lp-devices">
-            <span>GPU</span>
-            <button aria-pressed={!devices.length} onClick={() => patch('devices', [])}>
-              自动
-            </button>
-            {Array.from(new Set([...(last?.hardware.map((g) => g.id) ?? []), ...devices])).map((id) => {
-              const gpu = last?.hardware.find((g) => g.id === id)
-              const on = devices.includes(id)
-              return (
-                <button
-                  key={id}
-                  title={
-                    gpu
-                      ? gpu.name +
-                        ' · SM ' +
-                        gpu.sm +
-                        ' · 空闲 ' +
-                        gib(gpu.free) +
-                        ' · 可回收 ' +
-                        gib(gpu.reclaim)
-                      : '不可用'
-                  }
-                  disabled={!on && ((!single && devices.length >= 2) || !!(desc?.sm && gpu?.sm !== desc.sm))}
-                  aria-pressed={on}
-                  onClick={() =>
-                    patch('devices', on ? devices.filter((i) => i !== id) : single ? [id] : [...devices, id])
-                  }
-                >
-                  {id}
-                </button>
-              )
-            })}
-          </div>
+          <details open={!!initial || !!shared}>
+            <summary>调整上下文、并发和显卡</summary>
+            <div className="lp-fields">
+              {number(
+                'context',
+                '上下文 · tokens',
+                last ? '自动 · 上限 ' + tokens(last.max_context) : '自动',
+                last?.max_context,
+              )}
+              {number('concurrency', '最大并发', '自动', limits?.concurrency ?? 128)}
+              {field('prefix_cache', '前缀缓存', ['on', 'off'])}
+              {field('speculative', '推测解码', ['off', ...(draftMissing ? [] : (desc?.speculative ?? []))])}
+              {number('gpu_mib', '每卡预算 · MiB')}
+              {limits?.experts !== false
+                ? field('offload', '专家放置', ['allow', 'deny'])
+                : number('host_mib', '主存预算 · MiB', '自动', 16777216)}
+            </div>
+            <div className="lp-devices">
+              <span>GPU</span>
+              <button aria-pressed={!devices.length} onClick={() => patch('devices', [])}>
+                自动
+              </button>
+              {Array.from(new Set([...(last?.hardware.map((g) => g.id) ?? []), ...devices])).map((id) => {
+                const gpu = last?.hardware.find((g) => g.id === id)
+                const on = devices.includes(id)
+                return (
+                  <button
+                    key={id}
+                    title={
+                      gpu
+                        ? gpu.name +
+                          ' · SM ' +
+                          gpu.sm +
+                          ' · 空闲 ' +
+                          gib(gpu.free) +
+                          ' · 可回收 ' +
+                          gib(gpu.reclaim)
+                        : '不可用'
+                    }
+                    disabled={
+                      !on && ((!single && devices.length >= 2) || !!(desc?.sm && gpu?.sm !== desc.sm))
+                    }
+                    aria-pressed={on}
+                    onClick={() =>
+                      patch(
+                        'devices',
+                        on ? devices.filter((i) => i !== id) : single ? [id] : [...devices, id],
+                      )
+                    }
+                  >
+                    {id}
+                  </button>
+                )
+              })}
+            </div>
+          </details>
           {draftMissing && <small>未配置匹配的 DFlash2 草稿，自动模式使用普通解码。</small>}
           <details open={advanced} onToggle={(e) => expand(e.currentTarget.open)}>
             <summary>引擎高级参数</summary>

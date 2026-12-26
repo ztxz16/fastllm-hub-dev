@@ -28,6 +28,11 @@ fastllm-hub run qwen4 --preset my-agent --context 32K
 - 已有同名模型就绪且未指定启动选项时，`run` 复用进程。指定启动选项会重新规划并启动，替换模型前检查在途请求。只有 `--prompt` 且没有节点时，生成完即释放临时进程。
 - `stop` 卸载当前模型，节点保持可用。`bench` 与仪表盘使用相同的单请求样例。Prefill 估计值用未缓存输入除以首 token 延迟，Decode 使用首末输出时间差。短输出或全缓存时相应速率可能为空。
 - `pull` 支持断点续传和校验。交互输出会在下载前检查运行环境并显示警告，仍可预先下载权重。`--json` 保留直接下载行为。已安装时直接返回。所有内置模型均用 ModelScope 固定版本。使用 `model verify MODEL` 复核，`model discard MODEL confirm` 清理未完成下载，`model remove MODEL confirm` 移除由 Hub 管理的整套权重。外部挂载不允许删除。
+- `downloads list` 显示任务与进度。连接运行中的节点后使用 `downloads add MODEL`、`downloads pause MODEL`、`downloads resume MODEL`、`downloads next MODEL` 和 `downloads cancel MODEL` 管理后台队列。取消保留文件，运行中的任务需要先暂停。可用 `--connect PORT` 指定服务。
+- `model repair MODEL` 逐文件校验受管权重，仅重新下载缺失和损坏的文件。参见[模型库和下载管理](MODELS.md)。
+- 在推理节点本机运行 `storage add DIR` 登记已有的绝对目录。`storage list` 列出位置 ID 和容量，`storage default ID` 切换默认下载位置，`storage remove ID` 移除空闲位置。
+- `storage scan ID` 扫描模型，`storage import ID KEY` 用扫描结果中的 KEY 只读导入，`storage detach MODEL` 取消关联，保留磁盘文件。
+- `downloads add MODEL --storage ID --with-draft` 在运行中的节点上指定位置并添加匹配的 DFlash2，两项参数都可省略。已安装主模型时可单独执行 `pull qwen4-dflash2` 或 `pull muse-dflash2`。
 - `--json` 输出便于脚本处理。预览用 `--dry-run`，候选编号从 0 开始，`--candidate 1` 选第一个备选。预算不足、固定参数冲突或候选不存在时 Hub 命令以非零状态退出。
 - 服务只监听本机。访问转发后的远程节点时，管理命令显式添加 `--connect 本机端口`。该参数只接受端口号，连接失败即报错。参见[无桌面部署](HEADLESS.md)。
 

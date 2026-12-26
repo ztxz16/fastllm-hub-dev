@@ -17,7 +17,7 @@ fastllm-hub run muse --context 16K --concurrency 2
 
 也可以不设置 `FASTLLM_HUB_FASTMUSE_DIR`，在模型库下载或执行 `fastllm-hub pull muse`。下载清单对应 [RedHatAI 权重快照](https://www.modelscope.cn/models/RedHatAI/Muse-Glimmer-30B-FP8-block)，共 7 个文件、34,421,163,540 字节。下载固定版本 `ec2779cf85fc969542ae09490b377224355573cb`，每个文件均须通过[清单](../src/studio/models.json)中的大小和 SHA-256 校验。已挂载的本地目录只读，启动前复核文件大小。
 
-节点管理员可以单独配置 DFlash2 草稿。Muse 只读取 `FASTLLM_HUB_FASTMUSE_DFLASH_DIR`，Qwen4 只读取 `FASTLLM_HUB_FASTQ4_DFLASH_DIR`。没有草稿时自动使用普通解码，强制指定 DFlash2 会报错。
+在[模型库](MODELS.md)可勾选 DFlash2，也可以执行 `fastllm-hub pull muse-dflash2`。Muse 只读取 `FASTLLM_HUB_FASTMUSE_DFLASH_DIR`，Qwen4 只读取 `FASTLLM_HUB_FASTQ4_DFLASH_DIR`。Hub 为规划和启动子进程设置匹配的目录，管理员显式指定的目录优先。Muse 没有草稿时自动使用普通解码，强制指定 DFlash2 会报错。
 
 ## 能力与边界
 

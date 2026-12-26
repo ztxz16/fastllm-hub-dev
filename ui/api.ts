@@ -37,6 +37,13 @@ export type Job = {
 }
 export type LogItem = { seq: number; at: number; job_id: string; status: Job['status'] }
 export type LocalModel = {
+  reuse?: { bytes: number; files: number; links: Record<string, number> }
+  storage?: string
+  fixed?: boolean
+  draft?: boolean
+  draft_id?: string | null
+  in_use?: boolean
+  imported?: boolean
   id: string
   name: string
   file: string
@@ -47,7 +54,25 @@ export type LocalModel = {
   size: number
   quant: string
   intro: string
-  status: 'installed' | 'available' | 'downloading' | 'paused' | 'pausing' | 'verifying' | 'invalid'
+  status:
+    | 'installed'
+    | 'available'
+    | 'downloading'
+    | 'paused'
+    | 'pausing'
+    | 'verifying'
+    | 'invalid'
+    | 'queued'
+    | 'failed'
+  file_count?: number
+  task?: {
+    action: 'download' | 'verify' | 'repair'
+    status: 'queued' | 'downloading' | 'verifying' | 'pausing' | 'paused' | 'failed' | 'done'
+    checked: number
+    files: number
+    current?: string | null
+    position?: number | null
+  }
   bytes: number
   speed?: number
   error?: string
@@ -79,6 +104,7 @@ export type LaunchOptions = {
 }
 export type LaunchPreset = { id: string; name: string; options: LaunchOptions }
 export type Preflight = {
+  limits?: Partial<Record<'context' | 'concurrency' | 'chunk' | 'threads' | 'draft_tokens', number>> | null
   checking?: boolean
   warning?: string | null
   gpus?: { sm: number; available: number }[]
@@ -145,7 +171,75 @@ export type LaunchPreview = {
   plans: LaunchPlan[]
   commands: string[]
 }
+export type StorageLocation = {
+  id: string
+  path: string
+  default: boolean
+  online: boolean
+  volume: number
+  reserved: number
+  used: number
+  free_bytes?: number | null
+}
+export type ScanItem = {
+  key: string
+  id: string
+  name: string
+  engine: string
+  quant: string
+  path: string
+  size: number
+  conflict: boolean
+  draft: boolean
+}
+export type InstallOptions = { storage?: string; draft_revision?: string }
+export type SetupOptions = InstallOptions & {
+  shared?: {
+    revision?: string
+    options: LaunchOptions
+    mode: string
+    draft: number
+    peak: number
+    host: number
+  }
+}
+export type Fit = {
+  capacity?: Preflight
+  level: 'gpu' | 'hybrid' | 'review' | 'blocked'
+  reason: string
+  host_mib?: number
+  package?: {
+    id: string
+    version: string
+    bytes: number
+    sm: number
+    runtime: string[]
+    libraries: string[]
+  } | null
+}
+export type Advice = {
+  ticket?: string
+  checking?: boolean
+  error?: string
+  gpus?: { name: string; sm: number; available: number }[]
+  host_mib?: number
+  models?: Record<string, Fit>
+  simulations?: Record<string, Record<number, Fit>>
+}
 export type StudioState = {
+  node_port?: number | null
+  guided?: boolean
+  setup?: {
+    id: string
+    shared?: boolean
+    token: string
+    stage: 'installing' | 'checking' | 'downloading' | 'planning' | 'failed'
+    error?: string
+  } | null
+  local_storage?: boolean
+  locations?: StorageLocation[]
+  drafts?: LocalModel[]
+  downloads?: { reserved: number; error?: string | null; background: boolean }
   free_bytes?: number | null
   models: LocalModel[]
   engine: {
@@ -353,7 +447,14 @@ export type ReleaseState = {
   }[]
   result?: {
     origin?: string
-    available?: (Generation & { name: string; kind: string; bytes: number; sm: number; libraries?: string[]; runtime?: string[] })[]
+    available?: (Generation & {
+      name: string
+      kind: string
+      bytes: number
+      sm: number
+      libraries?: string[]
+      runtime?: string[]
+    })[]
     component?: string
   }
 }
@@ -385,7 +486,22 @@ type Routes = {
   'agent.read': [{ id: string }, AgentReport & { text: string }]
   'metrics.recent': [null, Metrics]
   'studio.state': [null, StudioState]
+  'model.advice': [null, Advice]
+  'model.recheck': [null, Advice]
+  'setup.begin': [{ id: string; ticket: string } & SetupOptions, StudioState]
+  'setup.cancel': [{ id: string }, StudioState]
+  'storage.default': [{ id: string }, StudioState]
+  'storage.import': [{ id: string }, StudioState]
+  'storage.remove': [{ id: string }, StudioState]
+  'storage.detach': [{ id: string }, StudioState]
+  'storage.scan': [{ id: string }, { scanning: true }]
+  'storage.results': [{ id: string }, { scanning: true } | { scanning: false; items: ScanItem[] }]
   'model.download': [{ id: string }, StudioState]
+  'model.install': [{ id: string; revision: string } & InstallOptions, StudioState]
+  'model.repair': [{ id: string; revision: string }, StudioState]
+  'model.resume': [{ id: string }, StudioState]
+  'model.cancel': [{ id: string }, StudioState]
+  'model.prioritize': [{ id: string }, StudioState]
   'model.preflight': [{ id: string }, Preflight]
   'model.verify': [{ id: string }, StudioState]
   'model.remove': [{ id: string; revision: string; partial: boolean }, StudioState]

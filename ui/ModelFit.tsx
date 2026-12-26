@@ -1,13 +1,84 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Gauge } from 'lucide-react'
-import { call, pollVisible, type StudioState, type Metrics } from './api'
+import {
+  call,
+  pollVisible,
+  type StudioState,
+  type Metrics,
+  type Fit,
+  type Advice,
+  type LocalModel,
+} from './api'
 import { modelLabel } from './metrics'
+import { insufficientSpace } from './Downloads'
 
-export function ModelFit({ info, select }: { info: StudioState; select: (query: string) => void }) {
+export function useAdvice(info: StudioState | undefined, enabled: boolean) {
+  const [advice, set] = useState<Advice>()
+  const [refresh, update] = useState(0)
+  const requested = useRef(0)
+  const key =
+    info?.guided && enabled && info.engine.status === 'idle' && (!info.setup || info.setup.stage === 'failed')
+      ? info.models.map((m) => [m.id, m.revision, m.local, m.supported, m.file, m.size].join('|')).join('/')
+      : ''
+  useEffect(() => {
+    set(undefined)
+    if (!key) return
+    return pollVisible(
+      (signal) => {
+        const force = requested.current !== refresh
+        requested.current = refresh
+        return call(force ? 'model.recheck' : 'model.advice', null, signal)
+      },
+      (v) => {
+        if (v.checking) return 480
+        set(v)
+        return 121000
+      },
+      (e) => {
+        set({ error: String(e) })
+        return false
+      },
+    )
+  }, [key, refresh])
+  return { advice: key ? advice : undefined, refreshAdvice: () => update((n) => n + 1) }
+}
+export function priority(info: StudioState, m: LocalModel, advice?: Advice) {
+  if (m.status === 'invalid' || insufficientSpace(info, m)) return 6
+  const fit = advice?.models?.[m.id]
+  if (!fit) return 4
+  return { gpu: 0, hybrid: 1, review: 2, blocked: 5 }[fit.level]
+}
+export const gib = (n: number) => (n / 1024).toFixed(1) + ' GiB'
+export function explanation(fit: Fit) {
+  return (
+    fit.reason + (fit.host_mib && fit.level !== 'blocked' ? ' · 建议可用主存约 ' + gib(fit.host_mib) : '')
+  )
+}
+export function nodeLabel(a?: Advice) {
+  if (!a) return '正在检查显卡、内存和引擎版本…'
+  if (a.error) return a.error
+  return (
+    a.gpus?.map((g) => g.name + ' · SM' + g.sm + ' · 可用预算 ' + gib(g.available)).join(' / ') +
+    ' · 主存预算 ' +
+    gib(a.host_mib ?? 0)
+  )
+}
+export function ModelFit({
+  info,
+  select,
+  advice,
+  refresh,
+}: {
+  info: StudioState
+  select: (query: string) => void
+  advice?: Advice
+  refresh: () => void
+}) {
   const [budget, choose] = useState(0)
   const [expanded, open] = useState(false)
   const [data, set] = useState<Metrics>()
   useEffect(() => {
+    if (info.engine.status !== 'ready') return
     return pollVisible(
       (signal) => call('metrics.recent', null, signal),
       (next) => {
@@ -16,8 +87,7 @@ export function ModelFit({ info, select }: { info: StudioState; select: (query: 
       },
       () => set(undefined),
     )
-  }, [])
-  const gpu = data?.hardware?.gpus
+  }, [info.engine.status])
   const active = info.engine.status === 'ready' ? info.models.find((m) => m.id === info.engine.id) : null
   const observed = data?.samples
     .filter(
@@ -48,66 +118,55 @@ export function ModelFit({ info, select }: { info: StudioState; select: (query: 
         </div>
       </div>
     )
-  if (info.engine.status !== 'idle') return null
-  const seen = data?.hardware && data.at - data.hardware.at < 10000 ? (gpu ?? []) : []
-  const available = Math.max(
-    0,
-    ...seen.map((g) => (g.total != null && g.used != null ? g.total - g.used : 0)),
-  )
-  const limit = budget * 1024 || available
-  const items = info.models.filter((m) => m.size > 0 && !m.local).sort((a, b) => a.size - b.size)
+  if (info.engine.status !== 'idle' || (info.setup && info.setup.stage !== 'failed')) return null
+  if (!info.guided) return null
   return (
     <div className="fh-fit">
       <Gauge />
       <div>
-        <b>
-          {seen
-            .map((g) =>
-              [
-                g.name,
-                g.sm && 'SM' + g.sm,
-                g.total != null &&
-                  g.used != null &&
-                  ((g.total - g.used) / 1024).toFixed(1) + ' / ' + (g.total / 1024).toFixed(1) + ' GiB 可用',
-              ]
-                .filter(Boolean)
-                .join(' · '),
-            )
-            .join('　') || '未读到节点显卡，可手动选择容量估算'}
-        </b>
-        <button className="fh-text" onClick={() => open(!expanded)} aria-expanded={expanded}>
-          {expanded ? '收起' : '我的显卡能跑哪些模型？'}
-        </button>
+        <b>{nodeLabel(advice)}</b>
+        <div className="fit-links">
+          <button className="fh-text" onClick={() => open(!expanded)} aria-expanded={expanded}>
+            {expanded ? '收起' : '我的显卡能跑哪些模型？'}
+          </button>
+          {advice && (
+            <button className="fh-text" onClick={refresh}>
+              重新检查
+            </button>
+          )}
+        </div>
         {expanded && (
           <div className="fh-fit-list">
             <label>
               单卡可用显存　
               <select value={budget} onChange={(e) => choose(+e.target.value)}>
-                <option value={0}>自动 · 取空闲最多的一张</option>
-                {[8, 11, 12, 16, 20, 24, 32, 48, 64, 72, 80, 96].map((g) => (
+                <option value={0}>自动 · 当前节点</option>
+                {Object.keys(Object.values(advice?.simulations ?? {})[0] ?? {}).map((g) => (
                   <option key={g} value={g}>
                     {g} GiB
                   </option>
                 ))}
               </select>
             </label>
-            {items.map((m) => (
-              <div className="fh-row" key={m.id}>
-                <button className="fh-text" onClick={() => select(m.name)}>
-                  {m.name}
-                </button>
-                <span>
-                  {(m.size / 2 ** 30).toFixed(1)} GiB ·{' '}
-                  {!limit ? '待选择容量' : m.size > limit * 2 ** 20 ? '优先评估混推或多卡' : '可评估单卡全载'}
-                  {m.status !== 'installed' && info.free_bytes != null && m.size - m.bytes > info.free_bytes
-                    ? ' · 磁盘不足'
-                    : ''}
-                </span>
-              </div>
-            ))}
+            {info.models.map((m) => {
+              const f = budget ? advice?.simulations?.[m.id]?.[budget] : advice?.models?.[m.id]
+              return (
+                <div className="fh-row" key={m.id}>
+                  <button className="fh-text" onClick={() => select(m.name)}>
+                    {m.name}
+                  </button>
+                  <span>
+                    {f ? explanation(f) : '待检查'}
+                    {!budget && insufficientSpace(info, m) ? ' · 磁盘不足' : ''}
+                  </span>
+                </div>
+              )
+            })}
             <small>
-              仅按下载体积粗筛，未计入 KV 缓存、工作区和格式转换。实际支持取决于
-              SM、引擎及主存，请在启动预览中确认。
+              {budget
+                ? '仅模拟单卡显存预算，假设主存充足，不代表当前系统或驱动支持。'
+                : '自动检查使用当前节点和可用发布包。'}
+              按标准权重布局估算，映射表可按需读取。上下文、草稿、实际分片和工作区以启动规划为准。
             </small>
             <button className="fh-text" onClick={() => select('')}>
               显示全部模型

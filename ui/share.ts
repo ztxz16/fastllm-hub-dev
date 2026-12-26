@@ -220,6 +220,11 @@ export function assess(s: SharedLaunch, check: Preflight) {
   if (!check.gpus?.length || check.host_mib == null) return ['缺少节点容量信息，请在启动预览中确认。']
   const issues: string[] = []
   const o = s.options
+  for (const k of ['context', 'concurrency', 'chunk', 'threads', 'draft_tokens'] as const) {
+    const max = check.limits?.[k]
+    if (typeof max === 'number' && (k === 'draft_tokens' ? s.draft : (o[k] ?? 0)) > max)
+      issues.push('参数 ' + k + ' 超过引擎上限 ' + max)
+  }
   for (const k of ['parallel', 'speculative', 'precision', 'memory', 'kv'] as const) {
     const v = o[k]
     if (v && v !== 'off' && check[k] && !check[k].includes(v)) issues.push('引擎不支持 ' + v)
@@ -232,7 +237,7 @@ export function assess(s: SharedLaunch, check: Preflight) {
   else if (gpu.available < need)
     issues.push('每卡预算差 ' + (need - gpu.available).toLocaleString() + ' MiB，可尝试混推或缩短上下文。')
   if (check.host_mib < ram) issues.push('主存预算差 ' + (ram - check.host_mib).toLocaleString() + ' MiB。')
-  if (!s.peak || !s.host) issues.push('分享方未提供完整的资源估算，需在本机重新规划。')
+  if (!s.peak) issues.push('分享方未提供显存估算，需在本机重新规划。')
   return issues
 }
 
@@ -261,7 +266,7 @@ export function shareSummary(s: SharedLaunch, en = false) {
     o.host_mib && 'RAM ' + o.host_mib + ' MiB',
     o.profile,
     o.engram && 'Engram ' + o.engram,
-    o.threads && o.threads + ' threads',
+    o.threads && o.threads + (en ? ' threads' : ' 线程'),
     o.resident && 'Resident ' + o.resident,
     o.offload && 'Offload ' + o.offload,
   ]

@@ -10,7 +10,7 @@ use std::process::Child;
 
 // Only the node administrator can opt in. No paths, commands or tokens from
 // the HTTP request, the model or an Agent workspace enter this configuration.
-fn fastplugin_paths(root: &Path) -> Result<[(&'static str, PathBuf); 3]> {
+pub(super) fn fastplugin_paths(root: &Path) -> Result<[(&'static str, PathBuf); 3]> {
     let config = env::var_os("FASTPLUGIN_CONFIG").ok_or("未配置 FastPlugin")?;
     let cli = env::var_os("FASTPLUGIN_CLI").ok_or("FASTPLUGIN_CLI is required")?;
     let node = env::var_os("FASTPLUGIN_NODE")
@@ -33,7 +33,7 @@ fn fastplugin_paths(root: &Path) -> Result<[(&'static str, PathBuf); 3]> {
 
 impl Agents {
     pub(super) fn media_status(&self, agent: &Adapter, selected: Option<&str>) -> &'static str {
-        if env::var_os("FASTPLUGIN_CONFIG").is_none() {
+        if !self.has_media() {
             return "disabled";
         }
         let Some(root) = self.root.as_ref() else {
@@ -45,7 +45,7 @@ impl Agents {
         if !agent.supports_media(version) {
             return "upgrade";
         }
-        if fastplugin_paths(root).is_err() {
+        if self.media_paths(root).is_err() {
             return "invalid";
         }
         "configured"
@@ -54,7 +54,9 @@ impl Agents {
     // Probe only during explicit node diagnostics. Run as the same account as
     // Studio, never as the Hub service account, and expose only known tool names.
     pub(in crate::studio) fn media_probe(&self) -> Option<Result<(Command, Vec<String>)>> {
-        env::var_os("FASTPLUGIN_CONFIG")?;
+        if !self.has_media() {
+            return None;
+        }
         Some(self.media_command())
     }
 
@@ -70,7 +72,7 @@ impl Agents {
                 "当前 FastAgent 安装包未声明媒体支持，请切换到支持 FastPlugin 的版本".into(),
             );
         }
-        let [(_, config), (_, cli), (_, node)] = fastplugin_paths(root)?;
+        let [(_, config), (_, cli), (_, node)] = self.media_paths(root)?;
         let mut cmd = command(root, RUNNER, &root.join("fastagent"))?;
         cmd.current_dir(root)
             .arg(node)
@@ -236,7 +238,7 @@ impl Agents {
         }
         let a = self.adapter("dsh")?;
         if !self.available(&a) {
-            return Err("Harness 需要 Node.js 与 npm".into());
+            return Err("Harness 需要包内 Node.js".into());
         }
         if a.selection(&root).as_ref() != Some(&open.version) {
             return Err("请先安装并选择 Harness 版本".into());
@@ -444,8 +446,8 @@ impl Agents {
         if let Some(rt) = workspace::runtime(&root) {
             cmd.env("FASTAGENT_HUB_PROJECTS", rt.join("workspace"));
         }
-        if env::var_os("FASTPLUGIN_CONFIG").is_some() && a.supports_media(&version) {
-            cmd.envs(fastplugin_paths(&root)?);
+        if self.has_media() && a.supports_media(&version) {
+            cmd.envs(self.media_paths(&root)?);
         }
         let mut child = cmd
             .current_dir(&data)

@@ -6,6 +6,8 @@ mod codex;
 mod fastagent;
 #[path = "harness.rs"]
 mod harness;
+#[path = "media_tools.rs"]
+mod media_tools;
 #[path = "workspace.rs"]
 mod workspace;
 use super::{
@@ -95,6 +97,10 @@ struct Report {
     kind: String,
     started: u64,
     elapsed: u64,
+    spawn_ms: Option<u64>,
+    last_event_ms: Option<u64>,
+    exit_ms: Option<u64>,
+    stdout_closed_ms: Option<u64>,
     status: String,
     title: String,
     text: String,
@@ -103,6 +109,7 @@ struct Report {
 }
 struct Worker {
     report: Arc<Mutex<Report>>,
+    totals: super::metrics::Totals,
     preview: Option<super::bridge::Preview>,
     stop: Arc<AtomicBool>,
     thread: JoinHandle<()>,
@@ -110,6 +117,7 @@ struct Worker {
 pub struct Agents {
     root: Option<PathBuf>,
     media: Value,
+    tools: media_tools::Tools,
     adapters: Vec<Adapter>,
     work: Option<Worker>,
     history: VecDeque<Report>,
@@ -193,6 +201,7 @@ impl Agents {
     pub fn new(slot: super::gateway::Slot) -> Result<Self> {
         let root = env::var_os("FASTLLM_HUB_AGENT_HOME")
             .map(PathBuf::from)
+            .or_else(|| super::models::portable_root().map(|dir| dir.join("agents")))
             .filter(|p| {
                 cfg!(target_os = "linux")
                     && cfg!(target_arch = "x86_64")
@@ -203,6 +212,7 @@ impl Agents {
             });
         Ok(Self {
             root,
+            tools: Default::default(),
             media: serde_json::from_str(include_str!("plugins.json")).map_err(err)?,
             adapters: serde_json::from_str(include_str!("agents.json")).map_err(err)?,
             work: None,
@@ -216,9 +226,13 @@ impl Agents {
         self.root.is_some()
     }
     fn available(&self, a: &Adapter) -> bool {
+        self.root
+            .as_ref()
+            .is_some_and(|p| a.id != "dsh" || p.join("node/bin/node").is_file())
+    }
+    fn can_install(&self, a: &Adapter) -> bool {
         self.root.as_ref().is_some_and(|p| {
-            a.id == "fastagent"
-                || (p.join("node/bin/node").is_file() && p.join("node/bin/npm").is_file())
+            a.id == "fastagent" || (p.join("node/bin/node").is_file() && npm_cli(p).is_some())
         })
     }
     pub(super) fn studio_busy(&self) -> bool {
@@ -251,6 +265,7 @@ impl Agents {
         }
     }
     fn state(&self) -> Value {
+        let media_link = self.media_link();
         let mut media_status = "disabled";
         let entries: Vec<_> = self
             .adapters
@@ -258,7 +273,11 @@ impl Agents {
             .map(|a| {
                 let selected = self.root.as_ref().and_then(|p| a.selection(p));
                 if a.id == "fastagent" {
-                    media_status = self.media_status(a, selected.as_deref());
+                    media_status = if media_link["status"] == "error" {
+                        "invalid"
+                    } else {
+                        self.media_status(a, selected.as_deref())
+                    };
                 }
                 let versions: Vec<_> = a
                     .versions
@@ -268,7 +287,7 @@ impl Agents {
                         json!({"version": v, "installed": installed})
                     })
                     .collect();
-                json!({"id": a.id, "enabled": self.available(a), "name": a.name, "current": selected, "versions": versions})
+                json!({"id": a.id, "enabled": self.available(a), "can_install":self.can_install(a), "name": a.name, "current": selected, "versions": versions})
             })
             .collect();
         let summary = |r: &Report| {
@@ -288,7 +307,7 @@ impl Agents {
             .map(|r| workspace::list(&r.join("workspace")));
         json!({
             "browser_installed":self.root.as_ref().is_some_and(|p|p.join("fastagent/bin/bwrap").is_file()&&p.join("fastagent/bin/chromium/chrome-headless-shell").is_file()),
-            "fastplugin": {"catalog":self.media, "status":media_status},
+            "fastplugin": {"catalog":self.media, "status":media_status,"managed":media_link},
             "workspaces":workspaces, "web":self.web.as_ref().map(|w|w.state()),
             "enabled":self.root.is_some(), "agents":entries, "current":current, "history":past
         })
@@ -314,6 +333,10 @@ impl Agents {
                         r.status = "cancelling".into();
                     }
                     let mut response = json!(&*r);
+                    if r.kind == "run" && r.usage.is_none() {
+                        response["elapsed"] = json!(now().saturating_sub(r.started));
+                        response["usage"] = json!(&*w.totals.lock().unwrap());
+                    }
                     if let Some(preview) = &w.preview {
                         if r.text.is_empty()
                             && matches!(r.status.as_str(), "running" | "cancelling")
@@ -334,7 +357,7 @@ impl Agents {
         let root = self
             .root
             .clone()
-            .ok_or("请先在 Linux 推理节点配置 Agent 运行目录")?;
+            .ok_or("请先在运行 Hub 的 Linux 系统上配置 Agent 运行目录")?;
         if method == "agent.web.close" {
             let id = parse::<super::Id>(p)?.id;
             if !self.web.as_ref().is_some_and(|w| w.id == id) {
@@ -364,7 +387,7 @@ impl Agents {
                 let s = parse::<Selection>(p)?;
                 let a = self.adapter(&s.agent)?;
                 if !self.available(&a) {
-                    return Err("该 Agent 需要 Node.js 与 npm".into());
+                    return Err("DeepSeek Harness 需要包内 Node.js".into());
                 }
                 if self.studio_busy() {
                     return Err("FastAgent 正在执行任务".into());
@@ -380,6 +403,9 @@ impl Agents {
                         self.close_web();
                     }
                     return Ok(self.state());
+                }
+                if !self.can_install(&a) {
+                    return Err("安装新版本需补齐安装组件，已安装的版本仍可直接使用。".into());
                 }
                 if a.installed(&root, &s.version) {
                     return Err("此版本已安装".into());
@@ -431,6 +457,9 @@ impl Agents {
                     resume = Some(id);
                 }
                 let a = self.adapter(&run.agent)?;
+                if !self.available(&a) {
+                    return Err("DeepSeek Harness 需要包内 Node.js".into());
+                }
                 if a.selection(&root).as_deref() != Some(&run.version) {
                     return Err("当前版本已变更，请刷新后重试".into());
                 }
@@ -495,6 +524,10 @@ impl Agents {
             kind: if install { "install" } else { "run" }.into(),
             started: now(),
             elapsed: 0,
+            spawn_ms: None,
+            last_event_ms: None,
+            exit_ms: None,
+            stdout_closed_ms: None,
             status: "running".into(),
             title,
             text: String::new(),
@@ -505,10 +538,11 @@ impl Agents {
         // Codex streams app-server events directly into the report.
         let preview = (!install && adapter.id != "codex").then(super::bridge::Preview::default);
         let stream = preview.clone();
+        let totals = super::metrics::Totals::default();
         let job = Job {
             project,
             native,
-            totals: Default::default(),
+            totals: totals.clone(),
             metrics,
             root,
             adapter,
@@ -545,6 +579,7 @@ impl Agents {
         });
         self.work = Some(Worker {
             report,
+            totals,
             preview,
             stop,
             thread: worker,
@@ -601,10 +636,15 @@ impl Job {
         if self.adapter.id == "fastagent" {
             fastagent::install(self, &temp.0)?;
         } else {
-            let mut command = command(&self.root, INSTALLER, &self.root.join("cache"))?;
+            let cache = self.root.join("cache/npm");
+            if !cache.exists() {
+                private_dir(&cache, INSTALLER, 0o700)?;
+            }
+            let mut command = command(&self.root, INSTALLER, &cache)?;
             command
                 .current_dir(&temp.0)
-                .arg(self.root.join("node/bin/npm"))
+                .arg(self.root.join("node/bin/node"))
+                .arg(npm_cli(&self.root).ok_or("缺少版本安装组件")?)
                 .args([
                     "install",
                     "--ignore-scripts",
@@ -765,7 +805,19 @@ fn private_dir(dir: &Path, uid: u32, mode: u32) -> Result<()> {
 }
 #[cfg(not(target_os = "linux"))]
 fn private_dir(_: &Path, _: u32, _: u32) -> Result<()> {
-    Err("请连接 Linux 节点".into())
+    Err("该功能需要在 Linux 上运行 Hub".into())
+}
+
+// Updater files are deliberately outside the agent runtime PATH.
+fn npm_cli(root: &Path) -> Option<PathBuf> {
+    [
+        "installer/npm/bin/npm-cli.js",
+        "node/lib/node_modules/npm/bin/npm-cli.js",
+        "node/bin/npm",
+    ]
+    .into_iter()
+    .map(|p| root.join(p))
+    .find(|p| p.is_file())
 }
 
 fn command(root: &Path, uid: u32, home: &Path) -> Result<Command> {
@@ -808,6 +860,8 @@ impl Job {
             .spawn()
             .map_err(|e| format!("启动失败，检查节点运行环境。{e}"))?;
         let starting = Instant::now();
+        let start = self.report.lock().unwrap().started;
+        self.report.lock().unwrap().spawn_ms = Some(now().saturating_sub(start));
         if let Some(mut stdin) = child.stdin.take() {
             thread::spawn(move || {
                 let _ = writeln!(stdin, "{}", input.unwrap_or_default());
@@ -815,6 +869,9 @@ impl Job {
         }
         let report = self.report.clone();
         let adapter = self.adapter.id.clone();
+        let finished = Arc::new(Mutex::new(None::<Instant>));
+        let terminal = finished.clone();
+        let one_shot = self.project.is_none() && adapter == "opencode";
         let reader = child.stdout.take().map(|stdout| {
             thread::spawn(move || {
                 for line in BufReader::new(stdout.take(4 * 1024 * 1024))
@@ -822,9 +879,21 @@ impl Job {
                     .map_while(std::result::Result::ok)
                 {
                     if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                        consume(&mut report.lock().unwrap(), &value, &adapter);
+                        let mut r = report.lock().unwrap();
+                        r.last_event_ms = Some(now().saturating_sub(start));
+                        consume(&mut r, &value, &adapter);
+                        if one_shot {
+                            // Only an explicit final stop with an answer may
+                            // finish a one-shot task. Never truncate a tool step.
+                            *terminal.lock().unwrap() = (value["type"] == "step_finish"
+                                && value["part"]["reason"] == "stop"
+                                && !r.text.trim().is_empty()
+                                && r.error.is_none())
+                            .then(Instant::now);
+                        }
                     }
                 }
+                report.lock().unwrap().stdout_closed_ms = Some(now().saturating_sub(start));
             })
         });
         let status = loop {
@@ -836,10 +905,34 @@ impl Job {
                 }
                 let _ = child.kill();
                 let _ = child.wait();
-                break Err("执行超时或已停止".to_string());
+                let r = self.report.lock().unwrap();
+                let reason = if self.cancelled() {
+                    "已停止"
+                } else if !run {
+                    "安装超时"
+                } else if r.last_event_ms.is_none() {
+                    "Agent 超时，未收到有效事件"
+                } else {
+                    "Agent 超时，任务尚未结束"
+                };
+                break Err(reason.to_string());
             }
             match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
+                Ok(Some(status)) => break Ok(Some(status)),
+                Ok(None)
+                    if finished
+                        .lock()
+                        .unwrap()
+                        .is_some_and(|t| t.elapsed() >= Duration::from_secs(3)) =>
+                {
+                    #[cfg(target_os = "linux")]
+                    unsafe {
+                        libc::kill(-(child.id() as i32), libc::SIGKILL);
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Ok(None);
+                }
                 Ok(None) => thread::sleep(Duration::from_millis(90)),
                 Err(e) => {
                     let _ = child.kill();
@@ -848,8 +941,17 @@ impl Job {
                 }
             }
         };
+        self.report.lock().unwrap().exit_ms = Some(now().saturating_sub(start));
+        // A helper inheriting stdout must not hold the job open after the CLI exits.
         if let Some(reader) = reader {
-            let _ = reader.join();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !reader.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if !reader.is_finished() {
+                return Err("Agent 输出管道未关闭".into());
+            }
+            reader.join().map_err(|_| "Agent 输出读取失败")?;
         }
         let status = status?;
         if self.cancelled() {
@@ -858,7 +960,7 @@ impl Job {
         if let Some(reason) = self.report.lock().unwrap().error.clone() {
             return Err(reason);
         }
-        if !status.success() {
+        if let Some(status) = status.filter(|s| !s.success()) {
             let reason = if run {
                 "Agent 运行失败，请核对模型上下文与节点依赖"
             } else {
@@ -960,6 +1062,25 @@ pub fn browser_setup(archives: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_clients_do_not_require_installer() {
+        let root = env::temp_dir().join(format!("agents-{}", uuid::Uuid::new_v4()));
+        let mut agents = Agents::new(Default::default()).unwrap();
+        agents.root = Some(root.clone());
+        for a in &agents.adapters {
+            assert_eq!(agents.available(a), a.id != "dsh");
+            assert_eq!(agents.can_install(a), a.id == "fastagent");
+        }
+        fs::create_dir_all(root.join("node/bin")).unwrap();
+        fs::write(root.join("node/bin/node"), b"node").unwrap();
+        assert!(agents.adapters.iter().all(|a| agents.available(a)));
+        assert!(npm_cli(&root).is_none());
+        fs::create_dir_all(root.join("installer/npm/bin")).unwrap();
+        fs::write(root.join("installer/npm/bin/npm-cli.js"), b"npm").unwrap();
+        assert!(agents.adapters.iter().all(|a| agents.can_install(a)));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn output_omits_private_events_and_counts_generation() {

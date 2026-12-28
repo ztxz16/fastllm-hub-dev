@@ -16,7 +16,7 @@ export function checkShared(decoded: ReturnType<typeof parseShare>, info: Studio
     )
   const installed = m?.status === 'installed'
   const draft = info.drafts?.find((d) => d.id === m?.draft_id)
-  const needsDraft = s?.options.speculative === 'dflash2' && draft?.status !== 'installed'
+  const needsDraft = (s?.options.speculative === 'dflash2' || (s?.options.speculative === 'dspark' && !!m?.draft_id)) && draft?.status !== 'installed'
   const canDraft = draft && !draft.local && ['available', 'failed', 'paused'].includes(draft.status)
   const canDownload = m && !m.local && ['available', 'paused', 'failed'].includes(m.status)
   const idle = info.engine.status === 'idle' && (!info.setup || info.setup.stage === 'failed')
@@ -27,15 +27,15 @@ export function checkShared(decoded: ReturnType<typeof parseShare>, info: Studio
   if (s && m) {
     if (s.revision && (m.revision !== s.revision || (installed && !m.managed)))
       issues.push('版本不同或无法验证。请手动核对本机权重。')
-    if (!idle) issues.push('当前节点正在运行或准备其他任务，请先停止或连接其他节点。')
+    if (!idle) issues.push('正在运行或准备其他任务，请先在「运行管理」中停止。')
     else if (advice?.error) issues.push(advice.error)
     else if (fit?.level === 'blocked') issues.push(fit.reason)
-    else if (fit && !m.supported && !fit.package) issues.push('当前节点缺少可用引擎。')
+    else if (fit && !m.supported && !fit.package) issues.push('缺少可用引擎。')
     else if (capacity) issues.push(...assess(s, { ...capacity, dflash: !needsDraft || !!canDraft }))
-    else if (!checking) issues.push('暂时无法检查此节点的兼容性。')
+    else if (!checking) issues.push('暂时无法检查兼容性。')
     if (!installed && !canDownload)
       issues.push(activeDownload(m) ? '主模型正在处理，完成后可直接运行。' : '请先在模型库检查权重完整性。')
-    if (needsDraft && !canDraft && !capacity) issues.push('请在模型库检查 DFlash2 草稿。')
+    if (needsDraft && !canDraft && !capacity) issues.push('请在模型库检查匹配的推测草稿。')
   }
   const ready = s && m && !checking && !issues.length && advice?.ticket
   return {
@@ -68,13 +68,11 @@ export function ShareImport({
   advice,
   refresh,
   start,
-  nodes,
   close,
 }: {
   advice?: Advice
   refresh: () => void
   start: (m: LocalModel, ticket: string, o: SetupOptions) => void
-  nodes: () => void
   close: () => void
   text: string
   change?: (value: string) => void
@@ -126,7 +124,7 @@ export function ShareImport({
               onChange={(e) => change(e.target.value)}
             />
           </label>
-          <small>仅检查当前推理节点。粘贴不会下载文件、启动模型或执行命令。</small>
+          <small>仅检查当前环境的兼容性。粘贴不会下载文件、启动模型或执行命令。</small>
         </>
       )}
       {text.trim() && !s && (
@@ -151,7 +149,7 @@ export function ShareImport({
             <>
               <section aria-live="polite">
                 <strong>
-                  {checking ? '正在检查推理节点…' : issues.length ? '暂不能按原配置运行' : '资源初筛通过'}
+                  {checking ? '正在检查运行环境…' : issues.length ? '暂不能按原配置运行' : '资源初筛通过'}
                 </strong>
                 <div>
                   {decoded?.peak ? '分享方估算' : s.peak ? '原记录缺少预算，按本机全显存估算' : '分享方'} ·{' '}
@@ -197,7 +195,6 @@ export function ShareImport({
                   start={start}
                   close={close}
                   runtime={runtime}
-                  nodes={nodes}
                   includeDraft={needsDraft}
                   shared={{
                     revision: s.revision ?? undefined,
@@ -224,10 +221,7 @@ export function ShareImport({
                         重新检查
                       </button>
                     )}
-                    <button className="fh-btn" onClick={nodes}>
-                      连接节点
-                    </button>
-                    {!m.supported && (
+                    {(!m.supported || !idle) && (
                       <button className="fh-btn" onClick={runtime}>
                         运行管理
                       </button>

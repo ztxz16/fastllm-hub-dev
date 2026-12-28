@@ -2,13 +2,14 @@
 
 ## 接入本地应用
 
-在「API 服务」开启服务，复制 Base URL、模型 ID 和密钥。需要运行 `fastllm-hub serve [PORT]`。默认端口为 17861，推理 API 与工作台共用端口，支持一层 `--connect` 转发。桌面端使用 `--connect` 连接同一个服务。内嵌桌面模式不对外提供推理 API。桌面端为 Harness 创建的回环端口仅用于工作区页面。
+在「API 服务」开启服务，复制 Base URL、模型 ID 和密钥。桌面版使用当前进程的模型，仅在开启时监听本机回环地址，优先使用 17862，端口已占用时自动选择空闲端口。关闭服务后释放端口。桌面管理操作走进程内 IPC，推理端口不提供工作台或管理接口。Web 版由 `fastllm-hub serve [PORT]` 启动，推理 API 与工作台共用端口，默认为 17861。
 
-服务初始关闭。每次启用生成新的会话密钥。重置、关闭或重启使原密钥失效，已进入引擎的请求会继续完成。所有下列接口都要求 `Authorization: Bearer <key>` 或 `x-api-key: <key>`。管理接口 `/api/v1` 依赖可信单用户回环环境，同机程序可以读取或重置密钥。不要直接暴露端口。
+服务初始关闭。每次启用生成新的会话密钥。重置、关闭或重启使原密钥失效，已进入引擎的请求会继续完成。所有下列接口都要求 `Authorization: Bearer <key>` 或 `x-api-key: <key>`。Web 管理接口 `/api/v1` 依赖可信单用户回环环境，同机程序可以读取或重置密钥。不要直接暴露端口。
 
 ```bash
 # 从工作台复制密钥并在终端内交互输入，避免写入命令历史
 read -rs FASTLLM_HUB_API_KEY
+# 使用界面显示的地址，去掉末尾 /v1
 base=http://127.0.0.1:17861
 curl -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" "$base/v1/capabilities"
 curl -N -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" -H 'Content-Type: application/json' \
@@ -54,7 +55,10 @@ OpenCode 使用 Chat，Codex 使用 Responses，FastAgent 与 DeepSeek Harness �
 - samples 按完成顺序记录对话、外部 API、各 Agent 和性能测试。包含 source、protocol、model、context、prompt、cached、tokens、first_us、decode_us、elapsed_ms、finish 和 status。旧样本缺少 context 时返回 null。模型外部拒绝如鉴权失败、未加载、错误 ID 和 429 不进入推理样本。
 - Chat 使用 prompt_tokens、completion_tokens 和 prompt_tokens_details.cached_tokens。Responses 从 response.usage 或 usage 读取 input_tokens、output_tokens 和 input_tokens_details.cached_tokens。Messages 将 input_tokens 加上 cache_read_input_tokens 与 cache_creation_input_tokens 得到总输入。缓存只计读取命中。
 - first_us 从请求开始至首个非空输出片段，decode_us 从首片段至末片段。非流式或片段不足时对应时长为 0，界面显示缺失并从对应速率分母和分子中同时排除。计时可能包含分词、调度、缓冲与客户端反压。前缀复用和实时 KV 占用是不同指标。
-- hardware 是异步采样的节点资源，首轮可能为 null。Linux 通过 /proc 读取主机负载，GPU 来自 nvidia-smi，按数字形式的 CUDA_VISIBLE_DEVICES 筛选。内存和显存单位为 MiB，功率为 W，温度为摄氏度。资源值覆盖对应主机或显卡上全部进程。
+- hardware 是异步采样的节点资源，首轮可能为 null。Linux 读取 /proc 和 DMI，Windows 读取系统计数器和注册表。processor、board、arch、threads 分别表示处理器型号、主板型号、Hub 编译目标架构和可用并行度。cpu 需要两次采样，缺失值为 null。
+- GPU 来自 nvidia-smi，按 CUDA_VISIBLE_DEVICES 的数字索引或唯一 GPU UUID 前缀筛选。返回物理索引，不返回 UUID。gpu_available 表示采集命令是否成功。内存和显存单位为 MiB，功耗和功率上限 limit 为 W，温度为摄氏度，图形时钟 clock 为 MHz，风扇转速 fan 为百分比。资源值覆盖对应主机或显卡上全部进程。
+- 每张卡的 pci_bus 标识 PCI 地址。pcie_gen、pcie_width 表示当前协商代际和通道数，pcie_max_gen、pcie_max_width 表示上限。空闲时协商代际可能降低。rx_mbps、tx_mbps 沿用 nvidia-smi dmon 的 MB/s，分别是显卡 PCIe 端口接收和发送的采样值。读数可能包含其他进程和其他显卡的传输，不能据此分摊到某对设备、推理请求或 NVLink。
+- hardware.links 记录可见 GPU 的两两连接路径，a、b 是物理索引，kind 取自 nvidia-smi topo -m，包括 PIX、PXB、PHB、NODE、SYS、SOC 或 NV 加链路数。路径不表示 P2P 已启用。拓扑缓存 60 秒，可见设备变化时重新采集。无路径或驱动未上报时返回 null。旧节点可能省略拓扑和端口指标。
 - engine.kv 由 fastq4 启动日志中的容量、分页及预留空间构成。无法解析时返回 null。used_tokens 为 null 表示未上报。原生指标从 native 读取，逻辑 KV 含义及缺失值规则见 [Metrics v1](ENGINE_V1.md#metrics-v1)。原生计数涵盖同一引擎实例收到的全部生成请求，网关历史仅包含经由 FastLLM Hub 的请求。
 
 ## 图像能力与独立部署

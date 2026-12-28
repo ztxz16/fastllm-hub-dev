@@ -239,7 +239,10 @@ pub(super) fn command(id: &str, options: &Value, p: &Value) -> Result<String> {
             continue;
         }
         // For Muse a positive explicit width switches auto:N to a fixed window.
-        if id == "fastmuse" && k == "draft_tokens" && options[k].as_u64().unwrap_or(0) == 0 {
+        if (id == "fastmuse" || id.starts_with("muse-"))
+            && k == "draft_tokens"
+            && options[k].as_u64().unwrap_or(0) == 0
+        {
             continue;
         }
         flags[k] = p[k].clone();

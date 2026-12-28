@@ -371,6 +371,7 @@ fn component(p: &Package) -> Result<(&str, String)> {
     let name = match p.kind {
         Kind::Engine => ENGINES
             .into_iter()
+            .chain(models::MEDIA_ENGINES)
             .find(|s| p.id == *s || p.id.starts_with(&format!("{s}-")))
             .ok_or("未注册的引擎组件")?,
         Kind::Application => [
@@ -474,9 +475,17 @@ fn check_bin(path: &Path, name: &str, version: &Version, sm: u16) -> Result<()> 
                 return Err("清单需保留内置快照，新权重请使用新 ID 与目录".into());
             }
         }
-    } else if ENGINES.contains(&name) {
+        Model::with_bundles(entries)?;
+    } else if ENGINES.contains(&name) || models::MEDIA_ENGINES.contains(&name) {
         if env::var_os(format!("FASTLLM_HUB_{}", name.to_ascii_uppercase())).is_some() {
             return Err("该引擎由节点管理员指定，无法切换".into());
+        }
+        if models::MEDIA_ENGINES.contains(&name) {
+            let help = planner::run(models::engine_command(path)?.arg("--help"), None)?;
+            if !help.contains(&format!("{name} --model")) {
+                return Err("媒体引擎与清单不匹配".into());
+            }
+            return Ok(());
         }
         let d = planner::probe(path, name, None)?;
         if !planner::supports_sm(&d, u32::from(sm)) {
@@ -716,6 +725,9 @@ pub fn launch_selected(name: &str) -> Result<()> {
         return Err("应用安装记录无效，请在更新中心修复或回滚".into());
     }
     let mut cmd = Command::new(path);
+    if let Some(root) = models::portable_root() {
+        cmd.env("FASTLLM_HUB_PORTABLE_ROOT", root);
+    }
     cmd.args(env::args_os().skip(1));
     #[cfg(unix)]
     {
@@ -947,6 +959,7 @@ impl Studio {
     pub(super) fn install_for_setup(&mut self, id: String, digest: String) -> Result<()> {
         if self.updates.task.is_some()
             || self.engine.is_some()
+            || self.media.active()
             || self.loading.is_some()
             || self.downloads.busy()
             || self.agents.studio_busy()
@@ -985,6 +998,8 @@ impl Studio {
             self.failed_checks.retain(|id, _| unchanged(id));
             self.downloads.refresh(&self.dir, &next)?;
             self.models = next;
+        } else if models::MEDIA_ENGINES.contains(&component) {
+            self.media.refresh(&self.home);
         } else if let Some(kind) = ENGINES.into_iter().find(|&k| k == component) {
             self.programs.remove(kind);
             if let Some(path) = models::program(&self.home, kind) {
@@ -1054,7 +1069,10 @@ impl Studio {
                     return Err("请等待模型启动完成再更改组件".into());
                 }
                 if matches!(p.action.as_str(), "install" | "rollback")
-                    && (self.downloads.busy() || self.engine.is_some() || self.agents.studio_busy())
+                    && (self.downloads.busy()
+                        || self.engine.is_some()
+                        || self.media.active()
+                        || self.agents.studio_busy())
                 {
                     return Err("请先停止引擎并暂停下载，运行中的任务不会被打断".into());
                 }
@@ -1083,6 +1101,36 @@ impl Drop for Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bundled_engines_are_updatable_and_archive_limits_are_separate() {
+        let mut packages = vec![];
+        for name in ENGINES.into_iter().chain(models::MEDIA_ENGINES) {
+            let exe = format!("{name}{}", env::consts::EXE_SUFFIX);
+            let blob = json!({"sha256":"a".repeat(64),"bytes":1});
+            let p: Package = serde_json::from_value(json!({
+                "id":format!("{name}-linux-x86_64-sm120"),"kind":"engine","version":"1.0.0",
+                "source":"b".repeat(40),"target":{"os":"linux","arch":"x86_64","backend":"cuda",
+                "cpu":"baseline","driver":580,"sm":120},"protocol":{"min":1,"max":1},"requires":[],
+                "files":[{"file":exe,"content":blob,"full":blob,"deltas":[]}]
+            }))
+            .unwrap();
+            assert_eq!(component(&p).unwrap(), (name, exe));
+            packages.push(p);
+        }
+        let mut feed = Catalog::compose(None, "preview", 1, packages).unwrap();
+        let key = "fastllm-hub-linux-x86_64.tar.gz";
+        let large = catalog::Blob {
+            sha256: "c".repeat(64),
+            bytes: 2 * catalog::LIMIT - 1,
+        };
+        feed.downloads.insert(key.into(), large.clone());
+        feed.validate().unwrap();
+        feed.downloads.get_mut(key).unwrap().bytes += 1;
+        assert!(feed.validate().is_err());
+        feed.downloads.clear();
+        feed.downloads.insert("agent.tar.gz".into(), large);
+        assert!(feed.validate().is_err());
+    }
     #[test]
     fn build_metadata_requires_matching_generation() {
         let folder = uuid::Uuid::new_v4().to_string();

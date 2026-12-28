@@ -44,26 +44,11 @@
   color: #945020;
   background: #fff5e7;
 }
-.dl-storage {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 13px 16px;
-  background: #edf5f2;
-  border: 1px solid #d4e7df;
-  border-radius: 12px;
-  color: #2b564f;
-  overflow-wrap: anywhere;
-}
-.dl-storage small,
 .dl-progress small {
   display: block;
   margin-top: 4px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-}
-.dl-storage svg {
-  flex: none;
 }
 .dl-plan h3 {
   margin: 0;
@@ -105,21 +90,10 @@
   color: #982928;
   background: #fff1ee;
 }
-.fh-tabs .dl-shortcut {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--accent);
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
 .fh-modal:has(.dl-plan) {
   width: min(510px, 100%);
 }
 @media (max-width: 850px) {
-  .fh-tabs .dl-shortcut {
-    display: none;
-  }
   .dl-list .fh-card {
     padding: 15px;
   }
@@ -128,9 +102,6 @@
   }
   .dl-plan dl {
     gap: 10px;
-  }
-  .fh-tabs:has(.dl-shortcut) {
-    gap: 14px;
   }
 }
 
@@ -143,9 +114,76 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.dl-locations h3 {
+.fh-modal:has(.dl-import) {
+  width: min(530px, 100%);
+}
+.dl-pick-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+}
+.fh .dl-pick-options button,
+.fh .dl-entries button {
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 12px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
   font-size: 14px;
-  margin: 5px 0 0;
+}
+.fh .dl-pick-options button {
+  justify-content: center;
+  padding: 23px 8px;
+  flex-direction: column;
+}
+.fh .dl-pick-options svg {
+  height: 27px;
+  width: 27px;
+  stroke-width: 1.7;
+}
+.fh .dl-pick-options button:hover,
+.fh .dl-entries button:hover {
+  border-color: #8fc9ba;
+  background: var(--tint);
+}
+.dl-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.dl-entries {
+  display: grid;
+  min-width: 0;
+  max-height: min(46vh, 380px);
+  overflow: auto;
+  gap: 2px;
+}
+.fh .dl-entries button {
+  padding: 10px;
+  border-color: transparent;
+  border-radius: 8px;
+}
+.dl-entries span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.dl-entries svg:last-child {
+  color: var(--secondary);
+}
+.dl-import .fh-btn.primary svg {
+  color: inherit;
+}
+.dl-import .fh-error {
+  margin: 0;
+}
+@media (max-width: 520px) {
+  .fh .mm .fh-tabs {
+    justify-content: space-between;
+  }
 }
 .dl-locations section {
   padding: 15px;
@@ -155,10 +193,7 @@
   border: 1px solid var(--border);
   border-radius: 12px;
 }
-.dl-locations .dl-line,
-.dl-locations form,
-.dl-locations .fh-controls,
-.dl-feedback {
+.dl-locations .dl-line {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -174,7 +209,6 @@
   flex: none;
   color: var(--accent);
 }
-.dl-locations .fh-controls,
 .dl-plan .dl-draft {
   justify-content: flex-end;
 }
@@ -184,42 +218,10 @@
   gap: 5px;
   font-size: 12px;
 }
-.dl-locations .fh-controls .fh-text {
-  margin-right: auto;
-}
-.dl-locations small,
-.dl-feedback {
+.dl-locations small {
   font-size: 12px;
   line-height: 1.65;
   color: var(--secondary);
-}
-.dl-locations input {
-  flex: 1;
-  min-width: 160px;
-  max-width: 100%;
-  border-radius: 9px;
-  background: white;
-  border: 1px solid var(--border);
-  padding: 10px;
-}
-.dl-locations code {
-  display: inline-block;
-  padding: 2px 4px;
-  background: var(--tint);
-  color: var(--accent);
-  user-select: all;
-}
-.dl-feedback {
-  border-radius: 9px;
-  background: var(--tint);
-  color: var(--accent);
-  padding: 10px 12px;
-}
-.dl-plan select {
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .fh-modal .dl-draft input {
   width: 16px;
@@ -239,21 +241,6 @@
 }
 .fh-heading:has(.fh-btn + .fh-btn) > div {
   margin-right: auto;
-}
-.dl-component > span {
-  color: var(--secondary);
-}
-.dl-component button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.dl-path > span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--secondary);
 }
 .dl-list .fh-card > small {
   overflow-wrap: anywhere;

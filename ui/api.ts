@@ -37,8 +37,12 @@ export type Job = {
 }
 export type LogItem = { seq: number; at: number; job_id: string; status: Job['status'] }
 export type LocalModel = {
+  series?: string
+  category?: 'text' | 'image' | 'video'
+  module?: string | null
+  download_only?: boolean
   reuse?: { bytes: number; files: number; links: Record<string, number> }
-  storage?: string
+  storage?: string | null
   fixed?: boolean
   draft?: boolean
   draft_id?: string | null
@@ -103,6 +107,15 @@ export type LaunchOptions = {
   threads?: number
   resident?: number
 }
+// Planner state includes zero budgets and empty device lists. Keep only user overrides.
+// Threshold "0" is a real setting, unlike a numeric 0 in an automatic field.
+export function fixedLaunchOptions(options: LaunchOptions = {}): LaunchOptions {
+  return Object.fromEntries(
+    Object.entries(options).filter(([, value]) =>
+      Array.isArray(value) ? value.length > 0 : value != null && value !== 0 && value !== 'auto',
+    ),
+  )
+}
 export type LaunchPreset = { id: string; name: string; options: LaunchOptions }
 export type Preflight = {
   limits?: Partial<Record<'context' | 'concurrency' | 'chunk' | 'threads' | 'draft_tokens', number>> | null
@@ -144,6 +157,9 @@ export type LaunchPreview = {
   engine: string
   max_context: number
   draft_limit: number
+  dflash?: boolean
+  target?: { context: number; concurrency: number; model_limited?: boolean }
+  weights_mib?: { vision?: number }
   description: {
     kv: string[]
     parallel: string[]
@@ -175,6 +191,7 @@ export type LaunchPreview = {
   commands: string[]
 }
 export type StorageLocation = {
+  library_allowed?: boolean
   id: string
   path: string
   default: boolean
@@ -184,17 +201,26 @@ export type StorageLocation = {
   used: number
   free_bytes?: number | null
 }
-export type ScanItem = {
-  key: string
-  id: string
-  name: string
-  engine: string
-  quant: string
-  path: string
-  size: number
-  conflict: boolean
-  draft: boolean
-}
+export type ModelSelection = { id: string; parts: string[] }
+export type PublishedModel = Pick<
+  LocalModel,
+  | 'id'
+  | 'name'
+  | 'file'
+  | 'size'
+  | 'intro'
+  | 'repo'
+  | 'revision'
+  | 'quant'
+  | 'draft'
+  | 'draft_id'
+  | 'engine'
+  | 'series'
+  | 'module'
+  | 'category'
+  | 'download_only'
+>
+export type ModelImport = { id: string; state: StudioState } | { media: MediaModel }
 export type InstallOptions = { storage?: string; draft_revision?: string }
 export type SetupOptions = InstallOptions & {
   shared?: {
@@ -228,6 +254,7 @@ export type Advice = {
   gpus?: { name: string; sm: number; total?: number; available: number }[]
   host_mib?: number
   models?: Record<string, Fit>
+  support?: Record<string, { revision: string; status: 'verified' | 'incompatible' | 'experimental' }>
   simulations?: Record<string, Record<number, Fit>>
 }
 type CheckLevel = 'ok' | 'warning' | 'error'
@@ -241,8 +268,49 @@ export type Diagnostic = {
   timestamp: number
   checks: { level: CheckLevel; title: string; detail: string }[]
 }
+export type MediaAgent = {
+  active?: boolean
+  status:
+    'no_host' | 'no_agent' | 'upgrade' | 'invalid' | 'external' | 'checking' | 'idle' | 'configured' | 'error'
+  error?: string | null
+  tools: string[]
+}
+export type MediaOptions = {
+  devices?: number[]
+  gpu_mib?: number
+  host_mib?: number
+  generate_only?: boolean
+  parallel?: 'tp' | 'sp' | null
+  vae_precision?: 'fp16' | 'bf16' | 'fp32' | null
+}
+export type MediaEdit = { model: MediaModel; create: boolean; resources?: boolean; duplicate?: boolean }
+export type MediaModel = {
+  id: string
+  source_id: string
+  title: string
+  pending_changes?: boolean
+  engine: string
+  name: string
+  group: 'image' | 'video'
+  file: string
+  supported: boolean
+  options: MediaOptions
+  status: 'idle' | 'loading' | 'ready' | 'stopping'
+  error?: string | null
+  plan?: Required<Pick<MediaOptions, 'devices' | 'gpu_mib' | 'host_mib'>>
+  target_mib: number
+  host_default_mib: number
+  capabilities: string[]
+}
+export type MediaPreview = {
+  can_save: boolean
+  gpus: { id: number; name: string; available: number }[]
+  system: number
+  plan?: MediaModel['plan'] | null
+  error?: string | null
+}
 export type StudioState = {
-  node_port?: number | null
+  media?: { models: MediaModel[]; error?: string | null; agent: MediaAgent; engines: string[] }
   guided?: boolean
   setup?: {
     id: string
@@ -251,9 +319,9 @@ export type StudioState = {
     stage: 'installing' | 'checking' | 'downloading' | 'planning' | 'failed'
     error?: string
   } | null
-  local_storage?: boolean
   locations?: StorageLocation[]
   drafts?: LocalModel[]
+  assets?: LocalModel[]
   downloads?: { reserved: number; error?: string | null; background: boolean }
   free_bytes?: number | null
   models: LocalModel[]
@@ -282,6 +350,7 @@ export type StudioState = {
     command?: string | null
     image_input?: boolean
     instance?: string
+    preset?: string | null
     setup_token?: string | null
     gpus?: string | null
     pid?: number | null
@@ -352,6 +421,16 @@ export type Gpu = {
   total: number | null
   power: number | null
   temp: number | null
+  clock?: number | null
+  limit?: number | null
+  fan?: number | null
+  pci_bus?: string | null
+  pcie_gen?: number | null
+  pcie_width?: number | null
+  pcie_max_gen?: number | null
+  pcie_max_width?: number | null
+  rx_mbps?: number | null
+  tx_mbps?: number | null
 }
 export type NativeMetrics = {
   schema: 1
@@ -382,6 +461,12 @@ export type Metrics = {
   source: string | null
   hardware: {
     at: number
+    processor?: string | null
+    arch?: string
+    threads?: number | null
+    board?: string | null
+    gpu_available?: boolean
+    links?: { a: string; b: string; kind: string }[] | null
     cpu: number | null
     used: number | null
     total: number | null
@@ -402,6 +487,7 @@ export type AgentTurn = { user: string; assistant: string }
 export type AgentVersion = { version: string; installed: boolean }
 export type AgentInfo = {
   enabled?: boolean
+  can_install?: boolean
   id: AgentId
   name: string
   current: string | null
@@ -443,6 +529,7 @@ export type AgentWeb = {
 }
 export type AgentState = {
   fastplugin?: {
+    managed?: MediaAgent
     status: 'disabled' | 'no_host' | 'no_agent' | 'upgrade' | 'invalid' | 'configured'
     catalog: { engine: string; name: string; model: string; capabilities: string[] }[]
   }
@@ -517,17 +604,25 @@ type Routes = {
   'agent.read': [{ id: string }, AgentReport & { text: string }]
   'metrics.recent': [null, Metrics]
   'studio.state': [null, StudioState]
+  'model.catalog': [null, { items: PublishedModel[] }]
+  'media.sources': [null, { sources: MediaModel[] }]
+  'media.plan': [{ id: string; options: MediaOptions; create?: boolean }, MediaPreview]
+  'media.save': [{ id: string; options: MediaOptions; title?: string; create?: boolean }, StudioState]
+  'media.start': [{ id: string }, StudioState]
+  'media.stop': [{ id: string }, StudioState]
+  'media.remove': [{ id: string }, StudioState]
   'node.doctor': [{ id: string } | null, Diagnostic | { checking: true }]
   'model.advice': [null, Advice]
   'model.recheck': [null, Advice]
   'setup.begin': [{ id: string; ticket: string } & SetupOptions, StudioState]
   'setup.cancel': [{ id: string }, StudioState]
   'storage.default': [{ id: string }, StudioState]
-  'storage.import': [{ id: string }, StudioState]
+  'storage.browse': [ModelSelection, { folders: string[]; files: string[] }]
+  'storage.places': [null, { roots: { id: string; path: string; registered: boolean }[] }]
+  'storage.library': [ModelSelection & { create?: true }, StudioState]
+  'storage.choose': [ModelSelection, ModelImport]
   'storage.remove': [{ id: string }, StudioState]
   'storage.detach': [{ id: string }, StudioState]
-  'storage.scan': [{ id: string }, { scanning: true }]
-  'storage.results': [{ id: string }, { scanning: true } | { scanning: false; items: ScanItem[] }]
   'model.download': [{ id: string }, StudioState]
   'model.install': [{ id: string; revision: string } & InstallOptions, StudioState]
   'model.repair': [{ id: string; revision: string }, StudioState]
@@ -539,11 +634,14 @@ type Routes = {
   'model.remove': [{ id: string; revision: string; partial: boolean }, StudioState]
   'model.pause': [{ id: string }, StudioState]
   'preset.list': [{ id?: string }, PresetResult]
-  'preset.save': [LaunchPreset & { replace?: boolean }, PresetResult]
+  'preset.save': [LaunchPreset & { replace?: boolean; previous?: string }, PresetResult]
   'preset.delete': [{ id: string; name: string }, PresetResult]
   'engine.plan': [{ id: string; options?: LaunchOptions }, { plan_id: string }]
   'engine.plan.read': [{ id: string }, LaunchPreview | { status: 'planning' }]
-  'engine.start': [{ id: string; context: number } | ({ id: string } & PlanChoice), StudioState]
+  'engine.start': [
+    { id: string; context: number } | ({ id: string; preset?: string } & PlanChoice),
+    StudioState,
+  ]
   'engine.stop': [{ id: string }, StudioState]
   'chat.send': [
     { id: string; messages: ChatMessage[]; temperature: number; max_tokens: number },

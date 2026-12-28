@@ -7,9 +7,11 @@ mod bridge;
 mod doctor;
 mod downloads;
 mod engine;
+mod engram;
 pub mod gateway;
 mod hardware;
 pub mod launch;
+mod media;
 mod metrics;
 mod models;
 mod native;
@@ -18,6 +20,7 @@ mod presets;
 mod setup;
 mod startup;
 mod storage;
+mod support;
 pub mod surface;
 #[cfg(feature = "release-tools")]
 pub mod updates;
@@ -137,14 +140,26 @@ struct Start {
     context: Option<u32>,
     plan_id: Option<String>,
     candidate: Option<usize>,
+    preset: Option<String>,
 }
 
-const METHODS: [&str; 38] = [
+const METHODS: [&str; 49] = [
+    "media.sources",
+    "media.plan",
+    "media.save",
+    "media.remove",
+    "media.start",
+    "media.stop",
     "node.doctor",
     "model.recheck",
     "model.advice",
+    "model.catalog",
     "setup.begin",
     "setup.cancel",
+    "storage.browse",
+    "storage.places",
+    "storage.library",
+    "storage.choose",
     "storage.scan",
     "storage.results",
     "storage.default",
@@ -191,6 +206,7 @@ pub struct Studio {
     setup: Option<setup::Setup>,
     gateway: gateway::Gateway,
     agents: agents::Agents,
+    media: media::Manager,
     home: PathBuf,
     dir: PathBuf,
     models: Vec<Model>,
@@ -203,6 +219,7 @@ pub struct Studio {
     failed_checks: std::collections::BTreeMap<String, String>,
     loading: Option<Task<Engine, Arc<Mutex<startup::Progress>>>>,
     engine: Option<Engine>,
+    running_preset: Option<String>,
     engine_error: Option<String>,
     chat: Option<Generation>,
 }
@@ -231,6 +248,7 @@ impl Studio {
             doctor: Default::default(),
             setup: None,
             agents: agents::Agents::new(gateway.slot.clone())?,
+            media: media::Manager::new(&home),
             gateway,
             home,
             dir,
@@ -244,6 +262,7 @@ impl Studio {
             failed_checks: Default::default(),
             loading: None,
             engine: None,
+            running_preset: None,
             engine_error: None,
             chat: None,
         })
@@ -296,6 +315,7 @@ impl Studio {
         };
         self.gateway.slot = gateway::Slot::new(caps.max_concurrent_requests.min(128));
         self.agents.slot = self.gateway.slot.clone();
+        self.running_preset = None;
         self.engine = Some(Engine {
             instance: uuid::Uuid::new_v4(),
             caps: Some(caps),
@@ -317,6 +337,7 @@ impl Studio {
         self.agents.route.clone()
     }
     pub fn tick(&mut self) {
+        self.tick_media();
         self.poll_downloads();
         self.advance_setup();
         if self
@@ -434,7 +455,8 @@ impl Studio {
             list.push(json!({
                 "reuse":savings,
                 "id":m.id, "name":m.name, "file":file.display().to_string(),
-                "storage":self.storage.location(m,&self.dir),"fixed":self.storage.pinned(&m.id)||m.local()||file.exists()||offset>0||self.downloads.pending(&m.id),
+                "series":m.bundle.series,"category":m.category(),"download_only":m.bundle.download_only,"module":m.bundle.module,
+                "storage":(!m.local()).then(||self.storage.location(m,&self.dir)),"fixed":self.storage.pinned(&m.id)||m.local()||file.exists()||offset>0||self.downloads.pending(&m.id),
                 "imported":m.imported,"draft":m.is_draft(),"draft_id":m.draft_id(),"in_use":self.in_use(&m.id),
                 "managed":m.managed(&self.dir),"revision":m.revision,"verified":installed&&self.verified.contains(&m.id),
                 "repo":m.repo, "size":m.size(), "quant":m.quant, "intro":m.intro,
@@ -443,8 +465,10 @@ impl Studio {
             }));
         }
         let queue = self.downloads.describe(&mut list);
-        let (drafts, mut list): (Vec<_>, Vec<_>) =
-            list.into_iter().partition(|m| m["draft"] == true);
+        let (drafts, list): (Vec<_>, Vec<_>) = list.into_iter().partition(|m| m["draft"] == true);
+        let (assets, mut list): (Vec<_>, Vec<_>) = list
+            .into_iter()
+            .partition(|m| m["download_only"] == true || m["category"] != "text");
         let running = if let Some(e) = &self.engine {
             if e.child.is_none() {
                 // External models are selectable only for the lifetime of the attachment.
@@ -457,7 +481,7 @@ impl Studio {
                 }));
             }
             json!({
-                "id":e.launch.id,"status":"ready","build":e.launch.build,"image_input":e.caps.as_ref().is_some_and(|c|c.image_input),
+                "id":e.launch.id,"preset":self.running_preset,"status":"ready","build":e.launch.build,"image_input":e.caps.as_ref().is_some_and(|c|c.image_input),
                 "command":e.launch.plan.as_ref().and_then(|p|launch::command(&e.launch.id,&p.options,&p.plan).ok()),
                 "protocols":self.protocols(),"native_protocols":e.caps.as_ref().map(|c|&c.protocols),
                 "context":e.launch.context,"plan":e.launch.plan.as_ref().map(|p|&p.plan),
@@ -470,6 +494,7 @@ impl Studio {
             let progress = t.progress.lock().unwrap();
             let mut view = progress.view();
             view["id"] = json!(t.id);
+            view["preset"] = json!(self.running_preset);
             view["status"] = json!(if t.cancelled() { "stopping" } else { "loading" });
             view["elapsed"] = json!(elapsed.as_millis());
             view["idle_seconds"] = json!(progress.idle(elapsed.as_secs()));
@@ -478,7 +503,7 @@ impl Studio {
             json!({"status":"idle"})
         };
         let default = locations.iter().find(|r| r["default"] == true).unwrap();
-        json!({"locations":locations,"drafts":drafts,"downloads":queue,"free_bytes":default["free_bytes"],"models":list,"engine":running,"error":self.engine_error,"directory":default["path"],"runtime":self.programs.get("fastq4"),"runtimes":self.programs,"os":env::consts::OS,"version":env!("CARGO_PKG_VERSION"),
+        json!({"media":self.media.view(&self.agents),"locations":locations,"drafts":drafts,"assets":assets,"downloads":queue,"free_bytes":default["free_bytes"],"models":list,"engine":running,"error":self.engine_error,"directory":default["path"],"runtime":self.programs.get("fastq4"),"runtimes":self.programs,"os":env::consts::OS,"version":env!("CARGO_PKG_VERSION"),
             "setup":self.setup.as_ref().map(setup::Setup::view), "guided":true})
     }
     fn resolve(&self, id: &str) -> Result<(Model, PathBuf, PathBuf)> {
@@ -492,6 +517,9 @@ impl Studio {
             .ok_or("未找到模型")?;
         if model.is_draft() {
             return Err("草稿不能单独启动".into());
+        }
+        if !model.is_text_target() {
+            return Err("该权重不能用于 Hub 文本启动项".into());
         }
         if model.imported && !model.contained(&model.path(&self.dir)) {
             return Err("外部目录已变化，请重新导入".into());
@@ -539,12 +567,22 @@ impl Studio {
             if !d.local() {
                 weights.push(d.lock(&self.dir, false)?);
             }
-            if !d.installed(p) || (d.imported && !d.contained(p)) {
+            let root = d.path(&self.dir);
+            if d.entry(&root) != *p || !d.installed(&root) || (d.imported && !d.contained(&root)) {
                 return Err("草稿已变化，请重新检查".into());
             }
         }
         if !model.installed(&path) {
             return Err("权重发生变化".into());
+        }
+        if s.context.is_some() && model.format().is_some() {
+            return Err("此权重格式需要自动规划参数，请先预览启动方案。".into());
+        }
+        if s.context.is_some() && self.media.active() {
+            return Err("兼容启动无法核对媒体显存，请使用启动预览或先停止媒体模型。".into());
+        }
+        if s.preset.is_some() && (s.context.is_some() || s.candidate != Some(0)) {
+            return Err("启动项仅适用于已规划的首选方案。".into());
         }
         let (context, plan) = match (s.context, s.plan_id, s.candidate) {
             (Some(context @ (2048 | 4096 | 8192 | 16384)), None, None) => {
@@ -557,9 +595,23 @@ impl Studio {
                 if self.gateway.busy() {
                     return Err("模型仍有运行中的请求，请稍后再试".into());
                 }
-                let selected =
-                    self.planner
-                        .select(&key, index, &model, self.pid(), &program, &path)?;
+                let selected = self.planner.select(
+                    (&key, index),
+                    &model,
+                    self.pid(),
+                    &program,
+                    &path,
+                    self.media.reservations(),
+                )?;
+                if let Some(name) = s.preset.as_deref() {
+                    presets::verify_launch(
+                        &self.home,
+                        &self.models,
+                        &model.id,
+                        name,
+                        &selected.options,
+                    )?;
+                }
                 let context =
                     serde_json::from_value(selected.plan["context"].clone()).map_err(err)?;
                 if self.engine.is_some() {
@@ -581,7 +633,7 @@ impl Studio {
         let draft_revision = if model.draft.is_some()
             && plan
                 .as_ref()
-                .is_some_and(|p| p.plan["speculative"] == "dflash2")
+                .is_some_and(|p| p.plan["speculative"] == model.external_spec())
         {
             self.models
                 .iter()
@@ -597,7 +649,7 @@ impl Studio {
             draft: model.draft.clone(),
             id: s.id.clone(),
             program,
-            path,
+            path: model.entry(&path),
             context,
             plan,
             log: self.home.join(format!("engine-{}.log", std::process::id())),
@@ -608,6 +660,7 @@ impl Studio {
         self.planner.invalidate();
         let mapped = launch.plan.as_ref().map_or(0, |p| p.mapped_bytes);
         let progress = Arc::new(Mutex::new(startup::Progress::new(model.size(), mapped)));
+        self.running_preset = s.preset;
         self.loading = Some(Task {
             id: s.id,
             cancel,
@@ -657,6 +710,7 @@ impl Studio {
         if method == "studio.state"
             || method == "setup.begin"
             || method.starts_with("storage.")
+            || method.starts_with("media.")
             || method.starts_with("model.")
         {
             self.sync_storage()?;
@@ -666,9 +720,11 @@ impl Studio {
             && matches!(
                 method,
                 "engine.start"
+                    | "media.start"
                     | "release.run"
                     | "storage.detach"
                     | "storage.import"
+                    | "storage.choose"
                     | "model.remove"
                     | "model.repair"
                     | "model.verify"
@@ -685,6 +741,7 @@ impl Studio {
                 && matches!(
                     method,
                     "engine.start"
+                        | "media.start"
                         | "model.download"
                         | "model.install"
                         | "model.verify"
@@ -696,6 +753,9 @@ impl Studio {
                 return Err("请等待组件更新完成".into());
             }
         }
+        if method.starts_with("media.") {
+            return self.media_call(method, params);
+        }
         if method.starts_with("storage.") {
             #[cfg(feature = "release-tools")]
             if self.updates.task.is_some() {
@@ -704,7 +764,29 @@ impl Studio {
             return self.storage_call(method, params);
         }
         if method.starts_with("preset.") {
-            return presets::manage(&self.home, &self.models, method, params);
+            let previous = if method == "preset.delete" {
+                &params["name"]
+            } else {
+                &params["previous"]
+            };
+            let editing = previous.is_string()
+                && previous.as_str() == self.running_preset.as_deref()
+                && params["id"].as_str()
+                    == self
+                        .engine
+                        .as_ref()
+                        .map(|e| e.launch.id.as_str())
+                        .or_else(|| self.loading.as_ref().map(|t| t.id.as_str()));
+            let next = if method == "preset.save" {
+                params["name"].as_str().map(str::to_owned)
+            } else {
+                None
+            };
+            let result = presets::manage(&self.home, &self.models, method, params)?;
+            if editing {
+                self.running_preset = next;
+            }
+            return Ok(result);
         }
         if method.starts_with("api.") {
             let protocols = self.protocols();
@@ -717,6 +799,15 @@ impl Studio {
         }
         match method {
             "node.doctor" => return self.diagnose(params),
+            "model.catalog" if params == json!({}) => {
+                let items=Model::published(&self.home)?.into_iter().map(|m|{
+                    json!({"id":m.id,"name":m.name,"file":m.file,"size":m.size(),"intro":m.intro,
+                        "series":m.bundle.series,"category":m.category(),"download_only":m.bundle.download_only,"module":m.bundle.module,
+                        "repo":m.repo,"revision":m.revision,"quant":m.quant,"draft":m.is_draft(),
+                        "draft_id":m.draft_id(),"engine":m.kind()})
+                }).collect::<Vec<_>>();
+                return Ok(json!({"items":items}));
+            }
             "model.advice" | "model.recheck" if params == json!({}) => {
                 return self.advice(method == "model.recheck")
             }
@@ -730,10 +821,16 @@ impl Studio {
                     .iter()
                     .find(|m| m.id == id)
                     .ok_or("模型目录已更新，请刷新")?;
+                if !model.is_text_target() {
+                    return Ok(json!({}));
+                }
                 let model = self.with_draft(model);
-                return self
-                    .preflight
-                    .check(&model, self.programs.get(model.kind()), self.pid());
+                return self.preflight.check(
+                    &model,
+                    self.programs.get(model.kind()),
+                    self.pid(),
+                    self.media.reservations(),
+                );
             }
             "model.download" | "model.install" | "model.verify" | "model.repair"
             | "model.pause" | "model.resume" | "model.cancel" | "model.prioritize" => {
@@ -755,6 +852,12 @@ impl Studio {
                     .ok_or("请刷新模型列表")?;
                 if self.in_use(&p.id) || self.downloads.pending(&p.id) {
                     return Err("请先停止使用模型并暂停下载".into());
+                }
+                if !p.partial
+                    && model.category() != "text"
+                    && self.media.uses_root(&model.path(&self.dir))
+                {
+                    return Err("请先移除使用该模型的启动项。".into());
                 }
                 self.downloads.own(&self.dir, &self.models)?;
                 model.remove(&self.dir, p.partial)?;
@@ -778,7 +881,14 @@ impl Studio {
                 }
                 let intent: planner::Intent = parse(params)?;
                 let (model, program, path) = self.resolve(&intent.id)?;
-                return self.planner.begin(intent, model, program, path, self.pid());
+                return self.planner.begin(
+                    intent,
+                    model,
+                    program,
+                    path,
+                    self.pid(),
+                    self.media.reservations(),
+                );
             }
             "engine.plan.read" => return self.planner.read(&parse::<Id>(params)?.id),
             "engine.start" => {

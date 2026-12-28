@@ -1,4 +1,4 @@
-//! Node-owned paths. RPC accepts only registered location IDs and scan result IDs.
+//! Only the active library receives new downloads. Imports remain read-only file references.
 use super::{err, models, parse, Id, Model, Studio};
 use crate::catalog::Result;
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,7 @@ use std::{
     thread,
 };
 
+mod picker;
 const FILE: &str = "storage-v1.json";
 pub(super) const PRIMARY: &str = "default";
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -18,7 +19,8 @@ pub(super) struct Storage {
     roots: BTreeMap<String, PathBuf>,
     default: Option<String>,
     pins: BTreeMap<String, String>,
-    imports: BTreeMap<String, (String, PathBuf)>,
+    // Older records include the location used to discover the model.
+    imports: BTreeMap<String, (Option<String>, PathBuf)>,
 }
 pub(super) fn same_volume(a: &Path, b: &Path) -> bool {
     if a == b {
@@ -124,6 +126,9 @@ impl Storage {
         }
         result
     }
+    pub(super) fn media_roots(&self) -> impl Iterator<Item = &PathBuf> {
+        self.roots.values()
+    }
     pub(super) fn default_id(&self) -> &str {
         self.default.as_deref().unwrap_or(PRIMARY)
     }
@@ -138,9 +143,6 @@ impl Storage {
         }
     }
     pub(super) fn location<'a>(&'a self, m: &Model, dir: &Path) -> &'a str {
-        if let Some((id, _)) = self.imports.get(&m.id) {
-            return id;
-        }
         if let Some(id) = self.pins.get(&m.id) {
             return id;
         }
@@ -148,6 +150,42 @@ impl Storage {
             return PRIMARY;
         }
         self.default_id()
+    }
+    fn register(&mut self, path: PathBuf) -> Result<String> {
+        if self.roots.len() >= 32 || self.roots.values().any(|p| p == &path) {
+            return Err("文件夹重复或已达 32 个授权位置。".into());
+        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.roots.insert(id.clone(), path);
+        Ok(id)
+    }
+    fn library_allowed(&self, path: &Path, models: &[Model]) -> bool {
+        !path.join("config.json").is_file()
+            && !path.join("params.json").is_file()
+            && !path.join("model_index.json").exists()
+            && !path.join("base_model/model_index.json").exists()
+            && !path.join(".fastllm-hub").exists()
+            && !self
+                .imports
+                .values()
+                .map(|(_, p)| p)
+                .chain(models.iter().filter_map(|m| m.local.as_ref()))
+                .any(|p| path.starts_with(p) || p.starts_with(path))
+    }
+    fn select_library(&mut self, dir: &Path, id: &str, models: &[Model]) -> Result<()> {
+        let root = self.root(dir, id)?;
+        if id == PRIMARY && !root.try_exists().map_err(err)? {
+            fs::create_dir_all(root).map_err(err)?;
+        }
+        let path = canonical(root)?;
+        if !path.is_dir() || (id != PRIMARY && path != root) {
+            return Err("文件夹不可用，请检查路径。".into());
+        }
+        if !self.library_allowed(&path, models) {
+            return Err("请选择专用的模型库文件夹。已有模型请使用「导入本地模型」。".into());
+        }
+        self.default = Some(id.to_owned());
+        Ok(())
     }
     pub(super) fn pinned(&self, id: &str) -> bool {
         self.pins.contains_key(id)
@@ -163,16 +201,26 @@ impl Storage {
                     .transpose()?;
             }
             if let Some((id, path)) = self.imports.get(&m.id) {
-                let root = self.root(dir, id)?;
-                if let Ok(found) = canonical(root).and_then(|base| {
-                    if !path.starts_with(base) {
-                        return Err("导入路径超出存储目录".into());
-                    }
-                    detect(path, m.kind(), m.is_draft())
-                }) {
-                    if found.id == m.id {
-                        *m = found;
-                        continue;
+                let allowed = id.as_deref().is_none_or(|id| {
+                    self.root(dir, id)
+                        .and_then(canonical)
+                        .is_ok_and(|root| path.starts_with(root))
+                });
+                if allowed {
+                    if let Ok(mut found) = detect(path, m.kind(), m.is_draft()) {
+                        // Existing launch presets refer to the IDs used before variants were split.
+                        if matches!(
+                            (m.id.as_str(), found.id.as_str()),
+                            ("fasthy4flash", "hy4.1-flash-nvfp4" | "hy4.1-flash-bf16")
+                                | ("fastmuse", "muse-1.5-fp8")
+                                | ("fastmuse-dflash2", "muse-1.5-dflash2")
+                        ) {
+                            found.id.clone_from(&m.id);
+                        }
+                        if found.id == m.id {
+                            *m = found;
+                            continue;
+                        }
                     }
                 }
                 m.local = Some(path.clone());
@@ -226,8 +274,39 @@ pub(super) struct Scanner {
 }
 struct Found {
     key: String,
-    root: String,
+    root: Option<String>,
     model: Model,
+}
+impl Found {
+    fn inspect(path: &Path, root: Option<String>) -> Result<Self> {
+        use sha2::{Digest, Sha256};
+        let model = if path.join("model.safetensors").is_file()
+            && !path.join("model.safetensors.index.json").is_file()
+        {
+            detect(path, "fastq4", true).or_else(|_| detect(path, "fastmuse", true))?
+        } else {
+            detect(path, "", false)?
+        };
+        let key = format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "{}|{}|{}|{}",
+                root.as_deref().unwrap_or_default(),
+                path.display(),
+                model.id,
+                model.fingerprint()
+            ))
+        );
+        Ok(Self { key, root, model })
+    }
+    fn view(&self, studio: &Studio) -> Value {
+        let m = &self.model;
+        json!({
+            "key":self.key,"id":m.id,"name":m.name,"engine":m.kind(),
+            "quant":m.quant,"path":m.local,"size":m.size(),
+            "conflict":!studio.can_import(m),"draft":m.is_draft()
+        })
+    }
 }
 fn detect(path: &Path, kind: &str, draft: bool) -> Result<Model> {
     if [
@@ -248,12 +327,21 @@ fn detect(path: &Path, kind: &str, draft: bool) -> Result<Model> {
     {
         return Err("不是外部模型目录".into());
     }
+    if path.is_file() {
+        let mut m = Model::scan_directory(path)?;
+        if m.format() != Some("gguf") && !m.is_draft()
+            || !kind.is_empty() && (m.kind() != kind || m.is_draft() != draft)
+        {
+            return Err("GGUF 文件与已选模型不匹配".into());
+        }
+        m.imported = true;
+        return Ok(m);
+    }
     let mut m = if draft {
-        let files = Model::external_draft(path, kind).ok_or("不匹配的草稿")?;
-        let mut d = serde_json::from_slice::<Vec<Model>>(include_bytes!("drafts.json"))
-            .map_err(err)?
+        let (draft_id, files) = Model::external_draft(path, kind).ok_or("不匹配的草稿")?;
+        let mut d = Model::with_bundles(Vec::new())?
             .into_iter()
-            .find(|d| d.kind() == kind)
+            .find(|d| d.id == draft_id)
             .ok_or("未知草稿")?;
         d.files = files;
         d.repo.clear();
@@ -267,7 +355,7 @@ fn detect(path: &Path, kind: &str, draft: bool) -> Result<Model> {
     }
     m.local = Some(path.to_owned());
     m.imported = true;
-    m.intro = "从存储目录导入 · 只读，原文件由用户管理。".into();
+    m.intro = "只读导入，原文件由你管理。".into();
     Ok(m)
 }
 fn scan(id: String, root: PathBuf) -> Result<Vec<Found>> {
@@ -295,30 +383,8 @@ fn scan(id: String, root: PathBuf) -> Result<Vec<Found>> {
             continue;
         }
         if path.join("config.json").is_file() || path.join("params.json").is_file() {
-            let draft = path.join("model.safetensors").is_file()
-                && !path.join("model.safetensors.index.json").is_file();
-            let model = if draft {
-                detect(&path, "fastq4", true).or_else(|_| detect(&path, "fastmuse", true))
-            } else {
-                detect(&path, "", false)
-            };
-            if let Ok(model) = model {
-                use sha2::{Digest, Sha256};
-                let key = format!(
-                    "{:x}",
-                    Sha256::digest(format!(
-                        "{}|{}|{}|{}",
-                        id,
-                        path.display(),
-                        model.id,
-                        model.fingerprint()
-                    ))
-                );
-                results.push(Found {
-                    key,
-                    root: id.clone(),
-                    model,
-                });
+            if let Ok(found) = Found::inspect(&path, Some(id.clone())) {
+                results.push(found);
                 continue;
             }
         }
@@ -358,30 +424,68 @@ impl Studio {
                 self.verified.clear();
                 self.failed_checks.clear();
             }
+            if self.storage.roots != next.roots {
+                self.media.clear_candidates();
+            }
             self.storage = next;
         }
         Ok(())
     }
-    // Only local CLI or embedded Tauri may authorize a new directory.
-    pub fn register_storage(&mut self, path: &Path) -> Result<String> {
+    /// CLI and native desktop selection never register a new download location.
+    pub fn inspect_import(&mut self, path: &Path) -> Result<Value> {
+        self.sync_storage()?;
+        let found = self.selected_weights(path)?;
+        let item = found.view(self);
+        self.scanner.results = vec![found];
+        Ok(item)
+    }
+    // A native folder choice updates the library atomically, without scanning.
+    pub fn set_library(&mut self, path: &Path) -> Result<Value> {
+        self.sync_storage()?;
+        let path = Self::folder(path)?;
+        if path != self.dir
+            && (path.starts_with(&self.home)
+                || self.home.starts_with(&path)
+                || self.media.uses_root(&path)
+                || self.models.iter().any(|m| {
+                    path.starts_with(m.path(&self.dir)) || path.starts_with(m.staged(&self.dir))
+                }))
+        {
+            return Err("请选择独立的模型库文件夹。".into());
+        }
+        let mut next = self.storage.clone();
+        let id = if canonical(&self.dir).is_ok_and(|p| p == path) {
+            PRIMARY.to_owned()
+        } else if let Some((id, _)) = next.roots.iter().find(|(_, p)| **p == path) {
+            id.clone()
+        } else {
+            next.register(path)?
+        };
+        next.select_library(&self.dir, &id, &self.models)?;
+        next.save(&self.dir, &self.storage)?;
+        self.storage = next;
+        Ok(self.state())
+    }
+    fn folder(path: &Path) -> Result<PathBuf> {
         if !path.is_absolute() || !path.is_dir() {
-            return Err("请指定节点上已存在的绝对目录".into());
+            return Err("请指定本机已存在的文件夹绝对路径。".into());
         }
         let path = canonical(path)?;
-        if path.parent().is_none()
-            || path.to_str().is_none()
-            || path == canonical(&self.dir).unwrap_or_default()
-        {
-            return Err("请选择独立的模型目录".into());
+        if path.parent().is_none() || path.to_str().is_none() {
+            return Err("请选择独立的文件夹。".into());
         }
-        let mut next = Storage::read(&self.dir)?;
-        if next.roots.len() >= 32 || next.roots.values().any(|p| p == &path) {
-            return Err("目录重复或已达 32 个存储位置".into());
+        Ok(path)
+    }
+    // The server operator can authorize additional web choices through the CLI.
+    pub fn register_storage(&mut self, path: &Path) -> Result<String> {
+        self.sync_storage()?;
+        let path = Self::folder(path)?;
+        if canonical(&self.dir).is_ok_and(|p| p == path) {
+            return Err("该文件夹已登记。".into());
         }
-        let old = next.clone();
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        next.roots.insert(id.clone(), path);
-        next.save(&self.dir, &old)?;
+        let mut next = self.storage.clone();
+        let id = next.register(path)?;
+        next.save(&self.dir, &self.storage)?;
         self.storage = next;
         Ok(id)
     }
@@ -417,6 +521,7 @@ impl Studio {
             locations.push(json!({
                 "id": id, "path": path, "default": id == self.storage.default_id(),
                 "online": available, "volume": volume,
+                "library_allowed": id == self.storage.default_id() || self.storage.library_allowed(path, &self.models),
                 "free_bytes": if available { models::free_space(disk) } else { None },
                 "reserved": reserved, "used": used
             }));
@@ -428,14 +533,30 @@ impl Studio {
             return false;
         };
         let current_path = current.path(&self.dir);
+        let Some(path) = &m.local else { return false };
+        if self
+            .storage
+            .root(&self.dir, self.storage.default_id())
+            .is_ok_and(|root| path.starts_with(root) || root.starts_with(path))
+            || path.starts_with(&self.dir)
+            || self.models.iter().filter(|x| !x.local()).any(|x| {
+                path.starts_with(x.staged(&self.dir)) || path.starts_with(x.path(&self.dir))
+            })
+        {
+            return false;
+        }
         !current.local()
             && !self.downloads.pending(&m.id)
             && !self.in_use(&m.id)
             && current.progress(&self.dir) == 0
-            && (!current_path.exists()
-                || (!current.managed(&self.dir) && canonical(&current_path).ok() == m.local))
+            && !current_path.exists()
     }
     pub(super) fn in_use(&self, id: &str) -> bool {
+        if self.models.iter().any(|m| {
+            m.id == id && m.category() != "text" && self.media.uses_model(&m.path(&self.dir))
+        }) {
+            return true;
+        }
         let active = self.engine.as_ref().map(|e| e.launch.id.as_str());
         let loading = self.loading.as_ref().map(|t| t.id.as_str());
         [active, loading].into_iter().flatten().any(|v| {
@@ -459,19 +580,25 @@ impl Studio {
                 && (d.local() || d.managed(&self.dir))
                 && d.installed(&p)
             {
-                resolved.draft = Some(p);
+                resolved.draft = Some(d.entry(&p));
             }
         }
         resolved
     }
     pub(super) fn storage_call(&mut self, method: &str, p: Value) -> Result<Value> {
+        if matches!(
+            method,
+            "storage.places" | "storage.library" | "storage.browse" | "storage.choose"
+        ) {
+            return self.pick_storage(method, p);
+        }
         let id = parse::<Id>(p)?.id;
         if method == "storage.scan" || method == "storage.results" {
             let root = self.storage.root(&self.dir, &id)?.to_owned();
             let scanner = &mut self.scanner;
             if method == "storage.scan" {
-                if id == PRIMARY && !root.try_exists().map_err(err)? {
-                    fs::create_dir_all(&root).map_err(err)?;
+                if id == PRIMARY || id == self.storage.default_id() {
+                    return Err("请单独选择模型库之外的模型文件夹。".into());
                 }
                 if scanner
                     .running
@@ -504,69 +631,66 @@ impl Studio {
                 .scanner
                 .results
                 .iter()
-                .filter(|e| e.root == id)
-                .map(|e| {
-                    let m = &e.model;
-                    json!({
-                        "key": e.key, "id": m.id, "name": m.name, "engine": m.kind(),
-                        "quant": m.quant, "path": m.local, "size": m.size(),
-                        "conflict": !self.can_import(m), "draft": m.is_draft()
-                    })
-                })
+                .filter(|e| e.root.as_deref() == Some(&id))
+                .map(|e| e.view(self))
                 .collect();
             return Ok(json!({"scanning":false,"items":entries}));
         }
+        self.change_storage(method, &id, None)
+    }
+
+    fn change_storage(
+        &mut self,
+        method: &str,
+        id: &str,
+        selected: Option<&Found>,
+    ) -> Result<Value> {
         let dir = &self.dir;
         self.downloads.own(dir, &self.models)?;
         let mut next = self.storage.clone();
         let mut changed = None;
         match method {
-            "storage.default" => {
-                let root = next.root(dir, &id)?;
-                if !root.is_dir() || (id != PRIMARY && canonical(root)? != root) {
-                    return Err("目录不可用".into());
-                }
-                next.default = Some(id);
-            }
+            "storage.default" => next.select_library(dir, id, &self.models)?,
             "storage.remove" => {
                 if id == PRIMARY
                     || next.default_id() == id
-                    || next.pins.values().any(|x| *x == id)
-                    || next.imports.values().any(|(x, _)| *x == id)
+                    || next.pins.values().any(|x| x == id)
+                    || self.media.uses_root(next.root(dir, id)?)
+                    || next.imports.values().any(|(x, _)| x.as_deref() == Some(id))
                 {
                     return Err("请先切换默认位置并解除该目录中的模型关联".into());
                 }
-                next.roots.remove(&id).ok_or("位置不存在")?;
+                next.roots.remove(id).ok_or("位置不存在")?;
             }
             "storage.import" => {
-                let found = self
-                    .scanner
-                    .results
-                    .iter()
-                    .find(|e| e.key == id)
-                    .ok_or("扫描结果已过期")?;
+                let found = selected
+                    .or_else(|| self.scanner.results.iter().find(|e| e.key == id))
+                    .ok_or("模型信息已过期，请重新选择")?;
                 let m = &found.model;
                 let path = m.local.as_ref().ok_or("路径无效")?;
-                if !path.starts_with(canonical(next.root(dir, &found.root)?)?)
-                    || !self.can_import(m)
-                {
-                    return Err("该模型已有权重或任务，未替换现有目录".into());
+                if let Some(root) = &found.root {
+                    if !path.starts_with(canonical(next.root(dir, root)?)?) {
+                        return Err("导入路径已变化，请重新选择。".into());
+                    }
                 }
-                let fresh = detect(path, m.kind(), m.is_draft())?;
+                if found.root.as_deref() == Some(next.default_id()) || !self.can_import(m) {
+                    return Err("请选择模型库外的独立目录，并确认没有同款模型或下载任务。".into());
+                }
+                let entry = m.entry(path);
+                let fresh = detect(&entry, m.kind(), m.is_draft())?;
                 if fresh.id != m.id || fresh.fingerprint() != m.fingerprint() {
-                    return Err("目录已变更，请重新扫描".into());
+                    return Err("目录已变更，请重新选择".into());
                 }
                 self.downloads.forget(dir, &self.models, &m.id)?;
                 next.pins.remove(&m.id);
-                next.imports
-                    .insert(m.id.clone(), (found.root.clone(), path.clone()));
+                next.imports.insert(m.id.clone(), (None, entry));
                 changed = Some(fresh);
             }
             "storage.detach" => {
-                if self.in_use(&id) || !self.models.iter().any(|m| m.id == id && m.imported) {
+                if self.in_use(id) || !self.models.iter().any(|m| m.id == id && m.imported) {
                     return Err("请先停止模型，仅可取消已导入的关联".into());
                 }
-                next.imports.remove(&id).ok_or("找不到导入记录")?;
+                next.imports.remove(id).ok_or("找不到导入记录")?;
                 changed = Some(
                     Model::catalog(&self.home)?
                         .into_iter()
@@ -578,6 +702,9 @@ impl Studio {
         }
         next.save(dir, &self.storage)?;
         self.storage = next;
+        if method == "storage.remove" {
+            self.media.clear_candidates();
+        }
         if let Some(m) = changed {
             self.verified.remove(&m.id);
             self.failed_checks.remove(&m.id);

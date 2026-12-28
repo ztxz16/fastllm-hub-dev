@@ -49,14 +49,14 @@ export default function Doctor({ models, initial }: { models: LocalModel[]; init
   return (
     <section className="fh-doctor" aria-busy={busy}>
       <select aria-label="诊断范围" value={id} disabled={busy} onChange={(e) => check(e.target.value)}>
-        <option value="">当前节点 · 已安装的引擎</option>
+        <option value="">已安装的引擎</option>
         {models.map((m) => (
           <option key={m.id} value={m.id}>
             {m.name.includes(m.quant) ? m.name : m.name + ' · ' + m.quant}
           </option>
         ))}
       </select>
-      {busy && <div role="status">正在检查节点资源和引擎依赖…</div>}
+      {busy && <div role="status">正在检查系统资源和引擎依赖…</div>}
       {error && (
         <div role="alert" data-level="error">
           {error}
@@ -89,7 +89,7 @@ export default function Doctor({ models, initial }: { models: LocalModel[]; init
           </ul>
         </>
       )}
-      <small>仅检查当前节点，不下载或加载权重。报告已排除路径、对话、密钥和原始日志。</small>
+      <small>仅检查运行环境，不下载或加载权重。报告已排除路径、对话、密钥和原始日志。</small>
       <footer>
         <button className="fh-btn" disabled={busy} onClick={() => check(id)}>
           <RefreshCcw />

@@ -4,10 +4,11 @@ use fastllm_hub::catalog::Result;
 mod cli;
 mod model_cli;
 mod server;
+mod service_client;
 
 fn help() -> String {
     let mode = server::MODE;
-    let usage = format!("FastLLM Hub · protocol 1 · {mode}\n  serve [PORT] [--connect LOCAL_PORT]    localhost, default 17861, 0 selects an available port\n");
+    let usage = format!("FastLLM Hub · protocol 1 · {mode}\n  serve [PORT]                         localhost, default 17861, 0 selects an available port\n");
     let usage = usage + model_cli::HELP;
     #[cfg(feature = "release-tools")]
     let usage = usage + cli::HELP;
@@ -112,15 +113,9 @@ fn run() -> Result<()> {
             port.parse().map_err(|_| "invalid Hub port")?,
             upstream.parse().map_err(|_| "invalid engine port")?,
         )?,
-        ["serve"] => server::serve(17861, None)?,
+        ["serve"] => server::serve(17861)?,
         ["serve", port] if port.bytes().all(|b| b.is_ascii_digit()) => {
-            server::serve(port.parse().map_err(|_| "invalid port")?, None)?
-        }
-        ["serve", port, "--connect", peer] if port.bytes().all(|b| b.is_ascii_digit()) => {
-            server::serve(
-                port.parse().map_err(|_| "invalid port")?,
-                Some(peer.parse().map_err(|_| "invalid local port")?),
-            )?
+            server::serve(port.parse().map_err(|_| "invalid port")?)?
         }
         ["run" | "serve" | "list" | "ps" | "stop" | "bench" | "update" | "model" | "pull"
         | "doctor" | "downloads" | "storage" | "preset" | "agent" | "api-key" | "--connect", ..] => {

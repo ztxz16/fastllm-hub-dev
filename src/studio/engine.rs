@@ -89,6 +89,10 @@ impl Launch {
             .map(|s| format!("CUDA · GPU {s}"))
             .unwrap_or_else(|| "CUDA".into());
         let mut cmd = super::models::engine_command(&self.program)?;
+        if self.kind == "fastdsv41" {
+            let home = self.log.parent().ok_or("缺少 Hub 数据目录")?;
+            super::engram::prepare(&mut cmd, &self.path, home)?;
+        }
         super::Model::set_draft(&mut cmd, &self.kind, self.draft.as_deref());
         super::hidden(&mut cmd);
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(err)?;

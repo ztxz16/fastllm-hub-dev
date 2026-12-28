@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { useState, useEffect } from 'react'
 import { Check, Copy, KeyRound, Terminal, Activity, Server, RefreshCw, ArrowUpRight } from 'lucide-react'
 import { call, pollVisible, type StudioState, type ServiceState, type Sample } from './api'
@@ -70,8 +71,9 @@ export function ApiService({ info, go }: { info: StudioState; go: (p: 'runtime' 
       saving(false)
     }
   }
+  const desktop = isTauri()
   const base =
-    location.protocol === 'http:' && location.hostname !== 'tauri.localhost'
+    !desktop
       ? location.origin
       : state?.port
         ? 'http://127.0.0.1:' + state.port
@@ -113,7 +115,7 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
         </div>
         <button
           className={'fh-btn ' + (state?.enabled ? '' : 'primary')}
-          disabled={!state?.port || pending}
+          disabled={!state || pending}
           onClick={() => change()}
         >
           <Server />
@@ -121,11 +123,6 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
         </button>
       </div>
       {error && <div className="fh-error">{error}</div>}
-      {state && !state.port && (
-        <div className="fh-error">
-          请使用 fastllm-hub serve 17862 启动节点，再以 --connect 17862 打开桌面端。
-        </div>
-      )}
       <div className="svc-panel">
         <div className="svc-title">
           <h2>
@@ -146,7 +143,7 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
         </div>
         <div className="svc-line">
           <label>Base URL</label>
-          <code>{base ? base + '/v1' : '—'}</code>
+          <code>{base ? base + '/v1' : '开启后显示'}</code>
           {base && <CopyButton value={() => base + '/v1'} />}
         </div>
         <div className="svc-line">
@@ -182,9 +179,10 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
             </button>
           </div>
         )}
-        <p>仅监听本机回环地址。关闭服务或重启节点会使密钥失效。端口由 fastllm-hub serve 指定。</p>
+        <p>仅监听本机回环地址。关闭服务或退出 Hub 后密钥失效。
+          {desktop ? '开启时自动选择本机端口。' : 'API 与当前网页使用同一端口。'}</p>
       </div>
-      <div className="svc-panel">
+      {base && <div className="svc-panel">
         <div className="svc-title">
           <h2>
             <Terminal />
@@ -221,9 +219,9 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
             : endpoint === 'responses'
               ? 'Responses 仅支持无状态请求。'
               : ''}{' '}
-          通过 GET /v1/models 查询模型，/v1/capabilities 查询协议能力，/v1/metrics 读取节点指标。
+          通过 GET /v1/models 查询模型，/v1/capabilities 查询协议能力，/v1/metrics 读取运行指标。
         </p>
-      </div>
+      </div>}
       <div className="svc-panel">
         <div className="svc-title">
           <h2>

@@ -1135,3 +1135,15 @@
   display: block;
   overflow-wrap: anywhere;
 }
+.md-agent-tools {
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--tint);
+  padding: 4px 9px;
+  border-radius: 8px;
+}
+@media (max-width: 720px) {
+  .md-agent-tools {
+    display: none;
+  }
+}

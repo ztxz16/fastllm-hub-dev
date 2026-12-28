@@ -22,7 +22,9 @@ import {
 } from 'lucide-react'
 import { call, pollVisible, type Metrics, type StudioState } from './api'
 import { modelLabel, toRow, summarize, type Row, peakMin, sources, success } from './metrics'
+import { Cockpit } from './cockpit/Cockpit'
 import './dashboard.css'
+import './cockpit/race.css'
 
 const number = (n: number | null, digits = 0) =>
   n == null
@@ -207,7 +209,7 @@ function Hardware({ data }: { data?: Metrics }) {
       <div className="db-title">
         <h2>
           <Cpu />
-          推理节点
+          推理服务
         </h2>
         <span>{hw ? '采样于 ' + clock(hw.at) : '正在采样'}</span>
       </div>
@@ -307,8 +309,10 @@ export function Dashboard({
   go,
   replay,
   dismiss,
+  racing,
 }: {
   info: StudioState
+  racing: boolean
   replay?: Replay
   dismiss: () => void
   go: (page: 'chat' | 'library' | 'runtime') => void
@@ -356,16 +360,25 @@ export function Dashboard({
   const [page, move] = useState(0)
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
+    // The first read after an idle period queues a fresh hardware probe.
+    // Retrieve it promptly without busy-polling nodes that lack telemetry.
+    let warming = false
     return pollVisible(
       (signal) => call('metrics.recent', null, signal),
       (next) => {
         update(next)
         fail(false)
-        return next.phase ? 650 : 2400
+        if (racing && (!next.hardware || next.at - next.hardware.at > 10000)) {
+          if (!warming) {
+            warming = true
+            return 550
+          }
+        } else warming = false
+        return next.phase ? 650 : racing ? 1200 : 2400
       },
       () => fail(true),
     )
-  }, [refresh])
+  }, [refresh, racing])
   const window =
     data?.samples.filter(
       (r) =>
@@ -373,12 +386,20 @@ export function Dashboard({
         (!model || r.model === model) &&
         (!source || r.source === source),
     ) ?? []
-  const { rows, input, output, cached, ttft, peak, prefill, decode, p50, p95, timed } = summarize(window)
+  const totals = summarize(window)
+  const { rows, input, output, cached, ttft, peak, prefill, decode, p50, p95, timed } = totals
   const errors = window.filter((r) => !success(r))
   const cancelled = errors.filter((r) => r.finish === 'cancelled').length
   const byTime = window.map(toRow)
   const active = info.models.find((m) => m.id === info.engine.id)
   const ready = info.engine.status === 'ready'
+  const activity = data?.phase === 'decode' ? '生成中' : data?.phase === 'prefill' ? '读取中' : data?.phase ? '推理中' : '就绪'
+  const nodeLabel = [
+    active?.name ?? '暂无运行模型',
+    data?.phase && data.source && (sources[data.source] ?? data.source),
+    ready && info.engine.device,
+    ready ? activity : active && (info.engine.status === 'stopping' ? '停止中' : '加载中'),
+  ].filter(Boolean).join(' · ')
   const pages = Math.max(1, Math.ceil(byTime.length / count)),
     current = Math.min(pages - 1, page)
   const rowList = byTime
@@ -409,29 +430,20 @@ export function Dashboard({
       hint: 'P50 ' + number(p50) + ' / P95 ' + number(p95) + ' ms',
     },
   ]
+  const hardware = racing ? (
+    <details className="race-more">
+      <summary>引擎与硬件明细</summary>
+      <Hardware data={data} />
+    </details>
+  ) : <Hardware data={data} />
   return (
     <section className="db">
       <div className="db-tools">
         <div>
-          <h1>推理概览</h1>
-          <button className="db-node" onClick={() => go('runtime')}>
+          <h1>{racing ? '推理座舱' : '推理概览'}</h1>
+          <button className="db-node" onClick={() => go('runtime')} title={nodeLabel}>
             <span className={ready ? 'on' : ''} />
-            {active?.name ?? '暂无运行模型'}
-            {data?.phase && data.source && ' · ' + sources[data.source]}
-            {ready
-              ? ' · ' +
-                info.engine.device +
-                ' · ' +
-                (data?.phase === 'decode'
-                  ? '生成中'
-                  : data?.phase === 'prefill'
-                    ? '读取中'
-                    : data?.phase
-                      ? '推理中'
-                      : '就绪')
-              : active
-                ? ' · 加载中'
-                : ''}
+            {racing ? <span className="db-running">{nodeLabel}</span> : nodeLabel}
             <ArrowUpRight />
           </button>
         </div>
@@ -490,21 +502,25 @@ export function Dashboard({
           {error ? '无法刷新指标，正在重新连接。' : '指标暂时保存在内存中，无法写入数据目录。'}
         </div>
       )}
-      <div className="db-stats">
-        {cards.map(({ title, value, digits, Icon, hint }, idx) => (
-          <div key={title}>
-            <div>
-              <Icon />
-              {title}
+      {racing ? (
+        <Cockpit data={data} info={info} totals={totals} disconnected={error} />
+      ) : (
+        <div className="db-stats">
+          {cards.map(({ title, value, digits, Icon, hint }, idx) => (
+            <div key={title}>
+              <div>
+                <Icon />
+                {title}
+              </div>
+              <div className="db-value">
+                {number(value, digits)}
+                <small>{idx === 3 ? 'ms' : 'tok/s'}</small>
+              </div>
+              <small>{hint}</small>
             </div>
-            <div className="db-value">
-              {number(value, digits)}
-              <small>{idx === 3 ? 'ms' : 'tok/s'}</small>
-            </div>
-            <small>{hint}</small>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
       <div className="db-monitor">
         <span>
           {`共 ${window.length} 次　成功 ${rows.length}　失败 ${errors.length - cancelled}　取消 ${cancelled}　有效 TTFT ${timed}`}
@@ -599,7 +615,7 @@ export function Dashboard({
               </div>
             </div>
           )}
-          <Hardware data={data} />
+          {hardware}
           <div className="db-panel db-history">
             <div className="db-title">
               <h2>
@@ -669,11 +685,11 @@ export function Dashboard({
         </>
       ) : (
         <>
-          <Hardware data={data} />
+          {hardware}
           <div className="db-panel db-empty">
             <LineChart />
             <h2>{data ? '当前条件下暂无请求' : '正在获取推理数据'}</h2>
-            <p>{data ? '每轮回复完成后，吞吐趋势和请求明细会自动更新。' : '正在连接推理节点。'}</p>
+            <p>{data ? '每轮回复完成后，吞吐趋势和请求明细会自动更新。' : '正在读取运行指标。'}</p>
             {data && (
               <button className="fh-btn primary" onClick={() => go(ready ? 'chat' : 'library')}>
                 {ready ? '开始对话' : '前往模型库'}
@@ -697,7 +713,7 @@ export function Dashboard({
           {peakMin} 个 token 的单轮最高值。过短或无有效时间的样本显示为 —。图中每个点代表一次请求。
         </p>
         <p>
-          覆盖通过本节点发起的聊天、Agent 模型调用、测试和 API
+          统计当前 Hub 的聊天、Agent 模型调用、测试和 API
           推理。非流式调用仅统计用量和总耗时。缓存命中表示输入 token 复用比例。时间按当前浏览器所在时区显示。
         </p>
       </details>

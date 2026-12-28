@@ -1,6 +1,6 @@
 # 在无桌面服务器上运行 FastLLM Hub
 
-`fastllm-hub` 单文件内嵌页面和 API。下载需要系统 curl。运行模型需要单独部署选用的引擎和对应 CUDA 运行库。在自己的电脑上打开浏览器。基础服务无需显示器、桌面会话、WebView、浏览器、Node.js 或 Python。FastAgent 可独立运行，另外三个 Agent 需要 Node.js 和 npm。Linux 包面向 x86-64，Windows x64 包使用 `fastllm-hub.exe`。
+`fastllm-hub` 内嵌页面和 API。Linux x86_64 绿色包解压后保留同级的 `engines/` 和 `agents/` 即可使用预装组件。自行部署单文件时另行准备引擎和 CUDA 运行库。下载需要系统 curl，基础服务无需显示器、桌面会话、WebView、浏览器、Node.js 或 Python。Windows x64 包使用 `fastllm-hub.exe`。
 
 ## 启动和访问
 
@@ -13,7 +13,7 @@ chmod +x ./fastllm-hub
 ./fastllm-hub serve
 ```
 
-使用发行包时，从「运行管理 → 更新中心」安装匹配的引擎，在[模型库](MODELS.md)下载权重。可在节点本机执行 `fastllm-hub storage add /data/models` 登记已有目录，再从浏览器的「存储管理」扫描并只读导入模型。Hub 使用独立的静态构建。更新中心会列出引擎需要由节点提供的系统库和随包安装的运行库。
+使用发行包时，从「运行管理 → 更新中心」安装匹配的引擎，在[模型库](MODELS.md)下载权重。「模型管理 → 模型库文件夹」可以直接选择或新建服务器上的下载位置。已有模型从「新增启动项 → 导入本地模型」选择。Hub 使用独立的静态构建。更新中心会列出引擎需要由节点提供的系统库和随包安装的运行库。
 
 已有自己的引擎或权重时，可以在启动前按需配置下列变量。管理员指定的引擎由管理员自行更新。
 
@@ -51,11 +51,13 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17861:127.0.0.1:17861 user@serve
 
 保持 SSH 连接，在自己电脑的浏览器中打开 [FastLLM Hub](http://127.0.0.1:17861/)。如果客户端和服务在同一台机器上，直接打开该地址即可。默认端口冲突可用 `./fastllm-hub serve 18080`，并将隧道两端及浏览器中的端口统一换成 18080。传 0 可自动选择空闲端口，以启动输出为准。
 
-桌面版也可以执行 `fastllm-hub-desktop --connect 17861` 接入本机端口的后台，包括上述隧道。此时浏览器和桌面共享下载、模型进程、审批与事件。对话记录保存在各自的客户端。桌面版默认独立运行，使用进程内状态。选择的设备、当前页、勾选项等属于各窗口的本地状态。
+网页和管理 API 由同一个 Hub 进程提供，下载、推理、Agent 和硬件采样均在服务器本地执行。浏览器打开页面后即可操作。多个浏览器共享模型进程、下载、审批与事件，对话记录分别保存在各自的浏览器中。桌面版独立管理其所在电脑。
 
 ## 启用 Agent
 
-可选的图片、视频和交互世界工具通过 [FastPlugin](FASTPLUGIN.md) 接入。使用 `fastllm-hub agent plugins` 查看节点的兼容清单和配置状态。
+Linux 绿色包已内置 FastAgent、Codex、DeepSeek Harness、OpenCode 以及 Node.js 和 npm。直接启动 Hub，默认使用解压目录下的 `agents/`。下方手动安装步骤适用于自行部署或使用独立 Agent 目录的情况。显式配置 `FASTLLM_HUB_AGENT_HOME` 将优先使用指定目录中的版本与数据。
+
+在「新增启动项」中选择图片或视频模型，或使用「导入本地模型」打开媒体权重文件夹。自动接入 FastAgent 的媒体工具需要 Node.js 22.16 或更高版本，Hub 已内置 FastPlugin。部署路径、显存规划与外部工具配置见[媒体引擎](FASTPLUGIN.md)。
 
 ### FastAgent
 
@@ -80,7 +82,7 @@ Windows 原生批处理程序 `fastagent.exe` 使用 Messages API 和 Docker 或
 
 ### 其他 Agent
 
-可选功能。Windows 桌面和 Web 共用 Linux x86_64 推理节点上的版本与任务。只需在运行 FastLLM Hub 的节点配置，普通对话无需 Node.js。节点需要 glibc、/usr/bin/setpriv、带 npm 的 Node.js 24。下例假定已将校验过的 Node.js 发行包解压到 /opt/node-v24.24.0-linux-x64，用专用普通用户首次配置。
+其他 Agent 运行在 Linux x86_64 节点上，需要 glibc、/usr/bin/setpriv、带 npm 的 Node.js 24。普通对话无需 Node.js。下例假定已将校验过的 Node.js 发行包解压到 /opt/node-v24.24.0-linux-x64，用专用普通用户首次配置。
 
 ```sh
 export FASTLLM_HUB_AGENT_HOME="$HOME/.local/share/fastllm-hub-agents"
@@ -107,7 +109,7 @@ ln -s /opt/node-v24.24.0-linux-x64 "$FASTLLM_HUB_AGENT_HOME/node"
 
 - `home/.dsh` 保存官方 Harness 工作区与会话。Harness 在独立文件系统根下运行，目录选择器默认打开 `/workspace`，侧栏可查看项目文件。
 - `workspace/<项目名>` 供各 Agent 共用。新建一级目录，或将可信项目副本放入这里，确保 61330 能够读写。项目名支持中英文、数字、空格、连字符、点、下划线和括号。隐藏目录、符号链接和嵌套目录不会出现在 FastLLM Hub 列表中。
-- Codex、OpenCode 在新会话中点击「打开节点工作区」。选择项目后可直接写文件，切换项目新开会话。Codex 的项目线程按项目独立保存。未选工作区时只处理对话上下文和用户添加的附件。选择浏览器本地文件夹只提供附件，不同步目录。
+- Codex、OpenCode 在新会话中点击「打开工作区」。选择项目后可直接写文件，切换项目新开会话。Codex 的项目线程按项目独立保存。未选工作区时只处理对话上下文和用户添加的附件。选择浏览器本地文件夹只提供附件，不同步目录。
 
 Harness 和 Codex 文件工具使用 chroot，OpenCode 需要 procfs，使用低权限账户和 OpenCode 自身的目录权限。仅启用文件工具，未启用终端命令。工作区和会话由节点用户共用，没有多租户隔离或网络隔离。请选择可信的单用户环境，不要放入密钥或不受信任的项目。
 

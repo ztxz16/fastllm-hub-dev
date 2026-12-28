@@ -114,7 +114,7 @@ impl Queue {
                 .open(dir.join("downloads-v1.lock"))
                 .map_err(err)?;
             lock.try_lock()
-                .map_err(|_| "下载队列由另一个 Hub 进程管理，请连接该节点")?;
+                .map_err(|_| "下载队列由另一个 Hub 进程管理，请在该进程中管理下载或将其关闭")?;
             self.jobs = Self::read(dir)?;
             self.jobs.retain(|j| models.iter().any(|m| j.matches(m)));
             self.owner = Some(lock);
@@ -456,15 +456,11 @@ impl Studio {
                 }
                 continue;
             }
-            let existing = self.storage.location(m, dir);
-            let pinned = self.storage.pinned(&m.id) || m.progress(dir) > 0 || m.path(dir).exists();
-            let storage = if pinned {
-                existing
-            } else {
-                location.unwrap_or(existing)
-            };
-            if pinned && m.id == id && location.is_some_and(|v| v != existing) {
-                return Err("请继续原位置的下载或先清理未完成文件".into());
+            // An incoming location is a check on the preview, never a routing override.
+            // Resume pinned files in place, including a draft queued with an older main model.
+            let storage = self.storage.location(m, dir);
+            if m.id == id && location.is_some_and(|v| v != storage) {
+                return Err("模型库文件夹已变化，请重新确认下载位置。续传使用原目录。".into());
             }
             let root = self.storage.root(dir, storage)?;
             if !root.is_dir()

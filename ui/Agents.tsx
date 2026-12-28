@@ -37,7 +37,6 @@ import {
   Archive,
   ArchiveRestore,
   ListChecks,
-  Cpu,
   FileDiff,
   FileDown,
   MessageSquare,
@@ -78,6 +77,7 @@ import {
   type FileData,
 } from './agentThreads'
 import { modelLabel } from './metrics'
+import { RunningModels } from './Library'
 import { AgentReview, Counts } from './AgentReview'
 import { Updates } from './Updates'
 import './agents.css'
@@ -202,7 +202,8 @@ function Versions({ node, close, only }: { node: NodeState; close: () => void; o
               <Mark id={a.id} />
               {a.name}
             </h2>
-            {state.enabled && a.enabled === false && <small>需要在节点配置 Node.js 和 npm。</small>}
+            {state.enabled && a.enabled === false && <small>缺少 Harness 运行组件。</small>}
+            {a.enabled && a.can_install === false && <small>缺少升级组件，可使用已安装版本。</small>}
             {a.versions.map((v, i) => (
               <div className="ag-line" key={v.version}>
                 <div>
@@ -230,6 +231,7 @@ function Versions({ node, close, only }: { node: NodeState; close: () => void; o
                       !!job ||
                       !state.enabled ||
                       a.enabled === false ||
+                      (!v.installed && a.can_install === false) ||
                       node.offline ||
                       state.web?.busy
                     }
@@ -244,7 +246,7 @@ function Versions({ node, close, only }: { node: NodeState; close: () => void; o
           </section>
         ))}
       {job?.kind === 'run' && <small>任务进行中，完成后可切换版本。</small>}
-      {!state?.enabled && <small>请在 Linux 节点配置 Agent 运行目录。</small>}
+      {!state?.enabled && <small>请在 Linux 上配置 Agent 运行目录。</small>}
     </Modal>
   )
 }
@@ -271,7 +273,7 @@ function Recent({ node, only, open }: { node: NodeState; only?: AgentId; open: (
           </button>
         ))
       ) : (
-        <p>这里会显示节点上最近运行的任务。</p>
+        <p>这里会显示最近运行的任务。</p>
       )}
     </div>
   )
@@ -348,11 +350,11 @@ const mediaTools: Record<string, string> = {
 
 function MediaCatalog({ media }: { media: NonNullable<AgentState['fastplugin']> }) {
   const note = {
-    disabled: '节点未启用。由管理员配置 FastPlugin 后，FastAgent 可按授权调用媒体工具。',
-    no_host: '请先在 Linux 节点配置 Agent 运行目录。',
+    disabled: '在模型库启动图片或视频模型，FastAgent 将自动接入媒体工具。',
+    no_host: '请先在 Linux 上配置 Agent 运行目录。',
     no_agent: '请安装支持 FastPlugin 的 FastAgent。',
     upgrade: '请在「管理 Agent 版本」安装 FastAgent 的推荐版本并切换到该版本。',
-    invalid: '插件路径无效。请检查节点的 FastPlugin 配置、CLI 和 Node.js。',
+    invalid: '媒体工具不可用，请检查 FastPlugin 配置和 Node.js。',
     configured: '已配置。请运行环境诊断检查在线工具，使用 FastAgent 时需开启写入权限。',
   }[media.status]
   return (
@@ -365,7 +367,13 @@ function MediaCatalog({ media }: { media: NonNullable<AgentState['fastplugin']> 
             ? ' · 已配置'
             : ' · 需处理'}
       </summary>
-      <p>{note}</p>
+      <p>
+        {media.managed?.error ||
+          (media.managed?.status === 'configured' && media.managed.tools.length
+            ? 'FastAgent 可用工具 · ' +
+              media.managed.tools.map((t) => mediaTools[t.replace('_', '.')] || t).join('、')
+            : note)}
+      </p>
       {media.catalog.map((m) => (
         <div key={m.engine} className="fh-detail">
           <b>{m.name}</b>
@@ -374,7 +382,7 @@ function MediaCatalog({ media }: { media: NonNullable<AgentState['fastplugin']> 
           </span>
         </div>
       ))}
-      <small>以上为兼容清单。媒体服务独立部署，实际可用工具受节点授权和路由限制。</small>
+      <small>以上为兼容清单。媒体服务独立部署，实际可用工具受授权和路由限制。</small>
     </details>
   )
 }
@@ -422,7 +430,7 @@ export function UpdateCenter({ info }: { info: StudioState }) {
               a.current &&
               (node.state?.browser_installed
                 ? ' · 已安装浏览器'
-                : ' · 可在节点执行 fastllm-hub agent browser install')}
+                : ' · 可执行 fastllm-hub agent browser install')}
             {a.current === a.versions[0]?.version ? ' · 当前推荐版本' : ' · 推荐 v' + a.versions[0]?.version}
           </span>
         </div>
@@ -461,9 +469,9 @@ export function AgentHome() {
       </div>
       {problem(
         node.offline
-          ? '暂时无法连接推理节点，正在重试。'
+          ? '暂时无法读取 Agent 状态，正在重试。'
           : state && !state.enabled
-            ? '当前节点尚未配置 Agent，请连接已启用 Agent 的 Linux 节点。'
+            ? '尚未配置 Agent。请在运行 Hub 的 Linux 系统上配置 Agent 运行目录。'
             : '',
       )}
       <div className="ag-cards">
@@ -498,10 +506,10 @@ export function AgentHome() {
       </div>
       <h2>
         <History />
-        节点近期任务
+        近期任务
       </h2>
       <Recent node={node} open={view} />
-      <small>各客户端共享最近 16 条任务。FastAgent、Harness 会话和 Codex 线程保存在推理节点。</small>
+      <small>各客户端共享最近 16 条任务。FastAgent、Harness 会话和 Codex 线程由 Hub 保存。</small>
       {versions && <Versions node={node} close={() => show(false)} />}
       {job && <JobView job={job} node={node} close={() => view(undefined)} />}
     </div>
@@ -648,23 +656,25 @@ function AgentStudio({ id, info, go, classic }: Props & { classic: () => void })
   const web = other ? null : state?.web
   const src = web ? harnessSource(state) : ''
   const [versions, show] = useState(false)
+  const [modelsOpen, showModels] = useState(false)
   const [error, fail] = useState('')
   const [pending, lock] = useState(false)
   const attempted = useRef('')
   const { id: model, context, protocols, status } = info.engine
   const selection = state?.agents.find((a) => a.id === type)
   const version = selection?.current
-  const key = JSON.stringify([model, version])
+  const withMedia = type === 'fastagent' && !!state?.fastplugin?.managed?.active
+  const key = JSON.stringify([model, version, withMedia])
   const reason = offline
     ? '无法连接 Agent 服务'
     : !state
-      ? '正在连接推理节点…'
+      ? '正在读取 Agent 状态…'
       : !state.enabled
-        ? '请连接已启用 Agent 的 Linux 节点。'
+        ? '请在运行 Hub 的 Linux 系统上配置 Agent 运行目录。'
         : !version
           ? '请先安装 ' + names[type] + '。'
           : selection?.enabled === false
-            ? '请在节点配置 Node.js 与 npm。'
+            ? '缺少 Harness 运行组件，请检查安装包。'
             : other
               ? '当前正在使用 ' + names[other.agent ?? 'dsh'] + '。切换前请先关闭该工作区。'
               : !model || status !== 'ready'
@@ -690,7 +700,7 @@ function AgentStudio({ id, info, go, classic }: Props & { classic: () => void })
     }
   }
   useEffect(() => {
-    if (web) attempted.current = JSON.stringify([web.model, web.version])
+    if (web) attempted.current = JSON.stringify([web.model, web.version, withMedia])
     else if (!pending && !reason && attempted.current !== key) void toggle()
   })
   return (
@@ -700,8 +710,21 @@ function AgentStudio({ id, info, go, classic }: Props & { classic: () => void })
           <ArrowLeft /> FastLLM Hub
         </button>
         <strong>{names[type]}</strong>
-        <button className="harness-model" onClick={() => go('runtime')}>
-          {modelLabel(info.models.find((m) => m.id === model)) ?? '选择模型'}
+        {type === 'fastagent' &&
+          state?.fastplugin?.managed?.status === 'configured' &&
+          !!state.fastplugin.managed.tools.length && (
+            <span className="md-agent-tools" title="在审阅或自动模式下描述需要生成的内容">
+              {[
+                state.fastplugin.managed.tools.includes('image_generate') && '图片',
+                state.fastplugin.managed.tools.includes('video_generate') && '视频',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              工具已接入
+            </span>
+          )}
+        <button className="harness-model" aria-label="选择模型" onClick={() => showModels(true)}>
+          {status === 'ready' ? info.models.find((m) => m.id === model)?.name : '选择模型'}
         </button>
         {type === 'dsh' && (
           <button onClick={classic}>
@@ -763,6 +786,11 @@ function AgentStudio({ id, info, go, classic }: Props & { classic: () => void })
               )
             ))}
         </div>
+      )}
+      {modelsOpen && (
+        <Modal title="选择模型" close={() => showModels(false)}>
+          <RunningModels info={info} close={() => showModels(false)} library={() => go('library')} />
+        </Modal>
       )}
       {versions && <Versions node={node} only={type} close={() => show(false)} />}
     </div>
@@ -872,9 +900,9 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
     : !state
       ? '正在连接…'
       : !state.enabled
-        ? '请连接已配置 Agent 的 Linux 节点。'
+        ? '请在运行 Hub 的 Linux 系统上配置 Agent 运行目录。'
         : agent?.enabled === false
-          ? '请在节点配置 Node.js 与 npm。'
+          ? '缺少 Agent 运行组件，请检查安装包。'
           : !ready
             ? '请先启动模型'
             : info.engine.protocols && !info.engine.protocols.includes(route)
@@ -963,7 +991,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
             tools: r?.tools,
             tokens: r?.tokens ?? 0,
             elapsed: r?.elapsed ?? 0,
-            error: r ? r.error : '节点已重启或任务记录已过期，请重试。',
+            error: r ? r.error : 'Hub 已重启或任务记录已过期，请重试。',
           }
           return { ...t, steps: [...t.steps.slice(0, -1), next] }
         }),
@@ -1473,8 +1501,8 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
               </button>
             )}
             <button
-              title="节点近期任务"
-              aria-label="节点近期任务"
+              title="近期任务"
+              aria-label="近期任务"
               className="fh-icon"
               onClick={() => change('recent')}
             >
@@ -1518,7 +1546,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
                 {workspaces
                   ? workspace
                     ? '/workspace/' + workspace
-                    : '打开节点工作区'
+                    : '打开工作区'
                   : id === 'codex'
                     ? project || '选择项目'
                     : project
@@ -1727,11 +1755,10 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
           )}
           {id === 'codex' ? (
             <p>
-              此客户端保存会话与附件。Codex
-              在推理节点保存已发送的内容和回复，用于恢复会话。创建分支会另开线程。
+              此客户端保存会话与附件。Codex Hub 保存已发送的内容和回复，用于恢复会话。创建分支会另开线程。
             </p>
           ) : (
-            <p>会话与所选附件保存在此客户端。发送时会将任务和最近的上下文交给推理节点。</p>
+            <p>会话与所选附件保存在此客户端。发送时会将任务和最近的上下文交给 Hub 处理。</p>
           )}
         </div>
       )}
@@ -1763,7 +1790,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
           {workspaces && (
             <button className="ag-option" onClick={() => change('access')}>
               <FolderOpen />
-              打开节点工作区
+              打开工作区
             </button>
           )}
           <p>
@@ -1798,7 +1825,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
           {workspaces && (
             <button className="ag-option" onClick={() => change('access')}>
               <FolderOpen />
-              打开节点工作区
+              打开工作区
             </button>
           )}
           {groups.map((g) => (
@@ -1844,22 +1871,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
       )}
       {panel === 'model' && (
         <Modal title="选择模型" close={() => change()}>
-          <p>当前节点共用一个推理进程。切换模型后，已有会话仍可继续。</p>
-          {info.models.map((m) => (
-            <button
-              className="ag-option"
-              key={m.id}
-              onClick={() => (m === active ? change() : go('library'))}
-            >
-              <Cpu />
-              {m.name}
-              {m === active ? <Check /> : <ChevronRight />}
-            </button>
-          ))}
-          <button className="fh-text" onClick={() => go('runtime')}>
-            运行管理
-            <ChevronRight />
-          </button>
+          <RunningModels info={info} close={() => change()} library={() => go('library')} />
         </Modal>
       )}
       {panel === 'access' && (
@@ -1867,7 +1879,8 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
           {workspaces && (
             <>
               <p>
-                项目保存在推理节点的 /workspace 下，多个 Agent 共用。选中后可直接读写文件，无法执行终端命令。
+                项目保存在运行 Hub 的机器上的 /workspace 下，多个 Agent
+                共用。选中后可直接读写文件，无法执行终端命令。
                 {thread && '切换工作区将新建会话。'}
               </p>
               <form
@@ -1907,7 +1920,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
         </Modal>
       )}
       {panel === 'recent' && (
-        <Modal title="节点近期任务" close={() => change()}>
+        <Modal title="近期任务" close={() => change()}>
           <Recent
             node={node}
             only={id}
@@ -2020,7 +2033,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
         <Modal title="删除会话" close={() => change()}>
           <p>
             将从本机移除「{target.title}」和会话内的附件，无法撤销。
-            {id === 'codex' && '节点上的 Codex 记录会保留。'}
+            {id === 'codex' && 'Hub 保存的 Codex 记录会保留。'}
           </p>
           <button
             className="fh-btn danger"

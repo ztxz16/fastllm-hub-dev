@@ -13,8 +13,8 @@ const catalog = readCatalog(index, false)
 
 function availability(info: StudioState, advice: Advice | undefined, e: Entry) {
   const { s, m, installed, draft, needsDraft, issues, ready } = checkShared(e.s, info, advice)
-  if (!m || !s) return { issue: '节点没有匹配的模型或量化格式' }
-  if (!ready) return { issue: issues[0] ?? '等待节点预检' }
+  if (!m || !s) return { issue: '未找到匹配的模型或量化格式' }
+  if (!ready) return { issue: issues[0] ?? '等待环境检查' }
   if (insufficientSpace(info, m) || (needsDraft && draft && insufficientSpace(info, draft)))
     return { issue: '存储空间不足，请检查下载位置' }
   const bytes = (installed ? 0 : left(m)) + (needsDraft && draft ? left(draft) : 0)

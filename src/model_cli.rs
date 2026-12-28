@@ -1,10 +1,9 @@
 //! End user commands use the same Studio protocol as the desktop and Web UI.
-use crate::server;
+use crate::{server, service_client::ServiceClient};
 use fastllm_hub::{
     bench,
     catalog::Result,
     control::{Request, MAX_REQUEST},
-    relay::Relay,
     studio::{launch, Studio},
     PROTOCOL,
 };
@@ -24,10 +23,11 @@ pub const HELP: &str = r#"
   pull MODEL                        download or resume a catalog model
   model verify MODEL                verify downloaded file hashes
   model repair MODEL                verify and replace damaged managed files
+  storage library DIR | import DIR | detach MODEL
   storage list | add DIR | default ID | remove ID
-  storage scan ID | import ID KEY | detach MODEL
+  storage scan ID | import ID KEY
   downloads list                    show download and verification tasks
-  downloads add MODEL [--storage ID] [--with-draft]
+  downloads add MODEL [--with-draft]
   downloads add|pause|resume|next|cancel MODEL
                                     manage the running Hub node queue
   model remove MODEL confirm        remove a Hub-managed download
@@ -45,7 +45,7 @@ pub const HELP: &str = r#"
   preset save NAME [MODEL] [OPTIONS] [--replace]
   preset delete NAME [MODEL]
 
-  --connect PORT                   manage a loopback node (default 17861)
+  --connect PORT                   use the local Hub service (default 17861)
   --dry-run                        plan without changing the current engine
   --json                           machine-readable output
   --candidate 0|1|2                select a plan (default 0)
@@ -74,7 +74,6 @@ const DEFAULT: u16 = 17861;
 #[derive(Default)]
 struct Args {
     model: Option<String>,
-    storage: Option<String>,
     draft: bool,
     connect: Option<u16>,
     port: Option<u16>,
@@ -132,7 +131,6 @@ impl Args {
                 .ok_or_else(|| format!("{flag} 缺少参数"))?;
             match flag {
                 "--model" => a.model = Some(launch::model_id(value)),
-                "--storage" => a.storage = Some(value.into()),
                 "--connect" => {
                     a.connect = Some(
                         value
@@ -167,16 +165,14 @@ impl Args {
             }
         }
         let verb = a.words.first().map(String::as_str).ok_or("缺少命令")?;
-        if (a.draft || a.storage.is_some())
-            && !(verb == "downloads" && a.words.get(1).is_some_and(|s| s == "add"))
-        {
-            return Err("仅 downloads add 支持 --storage 和 --with-draft".into());
+        if a.draft && !(verb == "downloads" && a.words.get(1).is_some_and(|s| s == "add")) {
+            return Err("仅 downloads add 支持 --with-draft".into());
         }
         let starting = matches!(verb, "run" | "serve");
         let save = verb == "preset" && a.words.get(1).is_some_and(|s| s == "save");
         if (a.port.is_some() && (!starting || a.connect.is_some()))
             || (a.model.is_some() && verb != "doctor")
-            || (a.connect.is_some() && verb == "serve" && !a.dry)
+            || (a.connect.is_some() && verb == "serve")
             || (a.replace && !save)
             || (a.prompt.is_some() && (verb != "run" || a.dry || a.port.is_some()))
             || (a.max_tokens.is_some() && a.prompt.is_none())
@@ -193,11 +189,11 @@ impl Args {
 }
 enum Node {
     Local(Box<Studio>),
-    Remote(Relay),
+    Service(ServiceClient),
 }
 enum Target<'a> {
     Local(&'a mut Studio),
-    Remote(&'a Relay),
+    Service(&'a ServiceClient),
 }
 fn rpc(target: Target<'_>, method: &str, params: Value) -> Result<Value> {
     let req = Request {
@@ -212,7 +208,7 @@ fn rpc(target: Target<'_>, method: &str, params: Value) -> Result<Value> {
     }
     let mut r = match target {
         Target::Local(studio) => studio.reply(req),
-        Target::Remote(relay) => relay.reply(&req, &msg, false)?,
+        Target::Service(client) => client.reply(&req, &msg)?,
     };
     if let Some(e) = r["error"].as_str() {
         return Err(e.into());
@@ -224,7 +220,7 @@ fn rpc(target: Target<'_>, method: &str, params: Value) -> Result<Value> {
 impl Node {
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         match self {
-            Self::Remote(r) => rpc(Target::Remote(r), method, params),
+            Self::Service(r) => rpc(Target::Service(r), method, params),
             Self::Local(s) => rpc(Target::Local(s), method, params),
         }
     }
@@ -472,7 +468,7 @@ fn presets(node: &mut Node, args: &Args, words: &[&str]) -> Result<()> {
     Ok(())
 }
 fn inventory(state: &Value) -> impl Iterator<Item = &Value> {
-    ["models", "drafts"]
+    ["models", "assets", "drafts"]
         .into_iter()
         .filter_map(|k| state[k].as_array())
         .flatten()
@@ -495,11 +491,20 @@ fn storage(node: &mut Node, words: &[&str], as_json: bool) -> Result<()> {
     };
     let result = match words {
         ["list"] => node.state()?["locations"].clone(),
-        ["add", path] => {
+        [op @ ("add" | "library" | "import"), path] => {
             let Node::Local(s) = node else {
-                return Err("请在推理节点本机登记目录".into());
+                return Err("请在运行 Hub 的机器上选择文件夹。".into());
             };
-            json!({"id":s.register_storage(Path::new(path))?,"path":path})
+            let dir = Path::new(path);
+            match *op {
+                "library" => json!({"directory":s.set_library(dir)?["directory"]}),
+                "import" => {
+                    let item = s.inspect_import(dir)?;
+                    node.call("storage.import", json!({"id":item["key"]}))?;
+                    json!({"imported":item["id"],"path":item["path"]})
+                }
+                _ => json!({"id":s.register_storage(dir)?,"path":path}),
+            }
         }
         ["scan", id] => scan(node, id)?,
         ["import", id, key] => {
@@ -625,14 +630,16 @@ fn is_directory(model: &str) -> bool {
         return true;
     }
     let id = launch::model_id(model);
-    launch::alias(&id) == id && Path::new(model).is_dir()
+    launch::alias(&id) == id && (Path::new(model).is_dir() || model.ends_with(".gguf"))
 }
 fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
     let path = Path::new(model);
     let id = if is_directory(model) {
         match &mut node {
             Node::Local(s) => s.mount(path)?,
-            Node::Remote(_) => return Err("远程节点只接受模型 ID，请在节点本机指定模型目录".into()),
+            Node::Service(_) => {
+                return Err("管理运行中的服务时只接受模型 ID，请在启动时指定模型目录".into())
+            }
         }
     } else {
         launch::model_id(model)
@@ -667,6 +674,7 @@ fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
             a.json,
         );
     }
+    let exact_preset = a.options == json!({}) && a.candidate.unwrap_or(0) == 0;
     if let Some(name) = &a.preset {
         let saved = node.call("preset.list", json!({"id":id}))?;
         let mut o = saved["presets"]
@@ -705,7 +713,10 @@ fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
             text(&plan["speculative"])
         )
     }
-    let req = json!({"id":id,"plan_id":p["plan_id"],"candidate":index});
+    let mut req = json!({"id":id,"plan_id":p["plan_id"],"candidate":index});
+    if exact_preset && a.preset.is_some() {
+        req["preset"] = json!(a.preset);
+    }
     if let Node::Local(s) = node {
         if a.prompt.is_none() {
             return server::managed(
@@ -747,8 +758,8 @@ fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
 }
 
 fn agent(node: &mut Node, words: &[&str], port: u16) -> Result<()> {
-    if !matches!(node, Node::Remote(_)) {
-        return Err("请先启动 Hub 服务或用 --connect 指定节点".into());
+    if !matches!(node, Node::Service(_)) {
+        return Err("请先启动 Hub 服务或用 --connect 指定本机端口".into());
     }
     let state = node.call("agent.state", json!({}))?;
     match words {
@@ -885,9 +896,12 @@ pub fn run(input: &[&str]) -> Result<()> {
     let words = std::mem::take(&mut a.words);
     let refs = words.iter().map(String::as_str).collect::<Vec<_>>();
     let v = refs[0];
-    let adding = matches!(refs.as_slice(), ["storage", "add", _]);
+    let adding = matches!(
+        refs.as_slice(),
+        ["storage", "add" | "library" | "import", _]
+    );
     if adding && a.connect.is_some() {
-        return Err("目录只能由节点本机登记".into());
+        return Err("请在本机直接登记目录，无需指定端口".into());
     }
     let local_only = adding
         || v == "serve"
@@ -903,12 +917,12 @@ pub fn run(input: &[&str]) -> Result<()> {
             .is_ok());
     let mut node = if use_service {
         // Identify the control service before sending prompts or changing state.
-        let mut remote = Node::Remote(Relay::new(port));
-        let hello = remote.call("hello", json!({}))?;
+        let mut service = Node::Service(ServiceClient::new(port));
+        let hello = service.call("hello", json!({}))?;
         if hello["mode"] != "studio" || hello["inference"] != true {
             return Err(format!("端口 {port} 未提供 FastLLM Hub 推理服务"));
         }
-        remote
+        service
     } else {
         Node::Local(Box::new(Studio::new()?))
     };
@@ -1040,7 +1054,7 @@ pub fn run(input: &[&str]) -> Result<()> {
             }
         }
         ["downloads", action @ ("add" | "pause" | "resume" | "next" | "cancel"), model] => {
-            if !matches!(node, Node::Remote(_)) {
+            if !matches!(node, Node::Service(_)) {
                 return Err(
                     "后台队列需要运行中的 Hub 服务，可用 --connect 指定端口。前台下载用 pull"
                         .into(),
@@ -1054,11 +1068,11 @@ pub fn run(input: &[&str]) -> Result<()> {
                 "next" => "model.prioritize",
                 _ => "model.cancel",
             };
-            let state = if *action == "add" && (a.draft || a.storage.is_some()) {
+            let state = if *action == "add" && a.draft {
                 let state = node.state()?;
                 let m = find_item(&state, &id)?;
                 let mut data = json!({"id":id,"revision":m["revision"]});
-                if a.draft && m["status"] == "installed" {
+                if m["status"] == "installed" {
                     let draft = find_item(&state, m["draft_id"].as_str().ok_or("不支持外置草稿")?)?;
                     if draft["status"] == "installed" {
                         if a.json {
@@ -1071,10 +1085,7 @@ pub fn run(input: &[&str]) -> Result<()> {
                     id = text(&draft["id"]).to_string();
                     data = json!({"id":id,"revision":draft["revision"]});
                 }
-                if let Some(storage) = a.storage {
-                    data["storage"] = json!(storage);
-                }
-                if a.draft && m["status"] != "installed" {
+                if m["status"] != "installed" {
                     let draft = find_item(&state, m["draft_id"].as_str().ok_or("不支持外置草稿")?)?;
                     if draft["status"] != "installed" {
                         data["draft_revision"] = draft["revision"].clone();
@@ -1308,6 +1319,8 @@ mod tests {
             &["run", "nano", "--context", "64K", "--context", "4K"],
             &["serve", "nano", "--prompt", "test"],
             &["run", "nano", "--connect", "0"],
+            &["serve", "17861", "--connect", "17862"],
+            &["serve", "nano", "--connect", "17862", "--dry-run"],
         ] {
             assert!(Args::parse(params).is_err(), "{params:?}");
         }

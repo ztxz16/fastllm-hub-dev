@@ -2,7 +2,6 @@
 use fastllm_hub::{
     catalog::Result,
     control::{Request, MAX_REQUEST},
-    relay::Relay,
     studio::Studio,
 };
 use std::io::Read;
@@ -34,6 +33,10 @@ fn asset(url: &str) -> Option<(Vec<u8>, &'static str)> {
             "text/css"
         } else if file.ends_with(".svg") {
             "image/svg+xml"
+        } else if file.ends_with(".webp") {
+            "image/webp"
+        } else if file.ends_with(".mesh") {
+            "application/octet-stream"
         } else {
             "text/html; charset=utf-8"
         };
@@ -86,10 +89,10 @@ pub fn attach(port: u16, upstream: u16) -> Result<()> {
         "api.configure",
         serde_json::json!({"enabled":true}),
     )?;
-    listen(port, None, Some(studio), None)
+    listen(port, studio, None)
 }
-pub fn serve(port: u16, peer: Option<u16>) -> Result<()> {
-    listen(port, peer, None, None)
+pub fn serve(port: u16) -> Result<()> {
+    listen(port, Studio::new()?, None)
 }
 pub fn managed(
     port: u16,
@@ -98,24 +101,14 @@ pub fn managed(
     api: bool,
     json: bool,
 ) -> Result<()> {
-    listen(port, None, Some(studio), Some((request, api, json)))
+    listen(port, studio, Some((request, api, json)))
 }
 fn listen(
     port: u16,
-    peer: Option<u16>,
-    local: Option<Studio>,
+    mut studio: Studio,
     launch: Option<(serde_json::Value, bool, bool)>,
 ) -> Result<()> {
-    let relay = peer.map(Relay::new);
-    let mut svc = if relay.is_none() {
-        Some(match local {
-            Some(s) => s,
-            None => Studio::new()?,
-        })
-    } else {
-        None
-    };
-    let multiplex = peer.is_some() || svc.as_ref().is_some_and(Studio::has_agents);
+    let multiplex = studio.has_agents();
     let server =
         Server::http(("127.0.0.1", if multiplex { 0 } else { port })).map_err(|e| e.to_string())?;
     let inner = server.server_addr().to_ip().ok_or("no TCP port")?.port();
@@ -123,8 +116,7 @@ fn listen(
         Some(fastllm_hub::studio::surface::Surface::listen(
             port,
             Some(inner),
-            peer,
-            svc.as_ref().map(Studio::surface_route).unwrap_or_default(),
+            studio.surface_route(),
         )?)
     } else {
         None
@@ -132,10 +124,8 @@ fn listen(
     let port = surface.as_ref().map_or(inner, |s| s.port);
     let host = format!("127.0.0.1:{port}");
     let localhost = format!("localhost:{port}");
-    if let Some(studio) = svc.as_mut() {
-        studio.listen(port);
-        studio.enable_downloads();
-    }
+    studio.listen(port);
+    studio.enable_downloads();
     if !launch.as_ref().is_some_and(|l| l.2) {
         println!("FastLLM Hub {MODE} http://{host}/ (loopback only)");
     }
@@ -143,13 +133,13 @@ fn listen(
     let mut starting = None;
     let mut last_progress = None;
     let mut machine = false;
-    if let (Some(studio), Some((request, enable_api, json))) = (svc.as_mut(), launch) {
+    if let Some((request, enable_api, json)) = launch {
         machine = json;
         let id = request["id"].clone();
-        crate::model_cli::call_local(studio, "engine.start", request)?;
+        crate::model_cli::call_local(&mut studio, "engine.start", request)?;
         if enable_api {
             crate::model_cli::call_local(
-                studio,
+                &mut studio,
                 "api.configure",
                 serde_json::json!({"enabled":true}),
             )?;
@@ -161,12 +151,10 @@ fn listen(
         if STOPPING.load(Ordering::Relaxed) {
             return Ok(());
         }
-        if let Some(studio) = svc.as_mut() {
-            studio.tick();
-        }
-        if let (Some((id, enabled)), Some(studio)) = (&starting, svc.as_mut()) {
+        studio.tick();
+        if let Some((id, enabled)) = &starting {
             let state =
-                crate::model_cli::call_local(studio, "studio.state", serde_json::json!({}))?;
+                crate::model_cli::call_local(&mut studio, "studio.state", serde_json::json!({}))?;
             if let Some(e) = state["error"].as_str() {
                 return Err(e.into());
             }
@@ -207,11 +195,7 @@ fn listen(
                 && header("Origin").is_none_or(|v| v.strip_prefix("http://") == Some(name))
         });
         if ok && (req.url().starts_with("/v1/") || req.url() == "/health") {
-            if let Some(peer) = peer {
-                fastllm_hub::studio::gateway::relay(req, peer)
-            } else {
-                svc.as_mut().unwrap().handle_http(req)
-            }
+            studio.handle_http(req);
             continue;
         }
         let plain = |text: &str, status: u16| Response::from_string(text).with_status_code(status);
@@ -225,8 +209,6 @@ fn listen(
             }
         } else if req.url() != "/api/v1" || req.method() != &Method::Post {
             plain("Not found", 404)
-        } else if relay.is_some() && header("X-FastLLM-Hub-Relay").is_some() {
-            plain("Only one relay is supported", 400)
         } else if header("X-FastLLM-Hub") != Some("1")
             || header("Content-Type") != Some("application/json")
         {
@@ -244,16 +226,7 @@ fn listen(
                 .and_then(|_| serde_json::from_slice::<Request>(&body).ok());
             match parsed {
                 Some(msg) => {
-                    let reply = match &relay {
-                        Some(client) => match client.reply(&msg, &body, true) {
-                            Ok(value) => value,
-                            Err(_) => {
-                                let _ = req.respond(plain("Inference node unavailable", 502));
-                                continue;
-                            }
-                        },
-                        None => svc.as_mut().unwrap().reply(msg),
-                    };
+                    let reply = studio.reply(msg);
                     Response::from_string(reply.to_string()).with_header(
                         Header::from_bytes("Content-Type", "application/json").unwrap(),
                     )

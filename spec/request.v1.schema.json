@@ -3,6 +3,81 @@
   "title": "FastLLM Hub control request v1",
   "oneOf": [
     {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"enum":["storage.browse","storage.choose","storage.library"]},
+        "params":{
+          "type":"object","additionalProperties":false,"required":["id","parts"],
+          "properties":{
+            "create":{"const":true},
+            "id":{"$ref":"#/definitions/id"},
+            "parts":{"type":"array","maxItems":32,"items":{
+              "type":"string","minLength":1,"maxLength":1024,
+              "pattern":"^(?!\\.)(?!.*(?:\\.part|[. ])$)[^\\\\/:\\u0000-\\u001F\\u007F]+$"
+            }}
+          }
+        }
+      },
+      "if":{"properties":{"params":{"type":"object","required":["create"]}}},
+      "then":{"properties":{"method":{"const":"storage.library"}}}
+    },
+    {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"enum":["media.sources","storage.places"]},
+        "params":{"type":"object","additionalProperties":false}
+      }
+    },
+    {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"const":"media.plan"},
+        "params":{"$ref":"#/definitions/mediaEntry"}
+      }
+    },
+    {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"const":"media.save"},
+        "params":{"$ref":"#/definitions/mediaEntry"}
+      }
+    },
+    {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"const":"media.start"},
+        "params":{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"$ref":"#/definitions/id"}}}
+      }
+    },
+    {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"const":"media.stop"},
+        "params":{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"$ref":"#/definitions/id"}}}
+      }
+    },
+    {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"const":"media.remove"},
+        "params":{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"$ref":"#/definitions/id"}}}
+      }
+    },
+    {
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "request_id", "method", "params"],
@@ -360,6 +435,7 @@
         "method": {
           "enum": [
             "studio.state",
+            "model.catalog",
             "model.advice",
             "model.recheck",
             "metrics.recent",
@@ -502,6 +578,7 @@
             "plan_id": {
               "$ref": "#/definitions/id"
             },
+            "preset": {"$ref":"#/definitions/entryName"},
             "candidate": {
               "type": "integer",
               "minimum": 0,
@@ -955,6 +1032,7 @@
             "options": {
               "$ref": "#/definitions/launchOptions"
             },
+            "previous": {"$ref":"#/definitions/entryName"},
             "replace": {
               "type": "boolean"
             }
@@ -1256,6 +1334,29 @@
     }
   ],
   "definitions": {
+    "entryName": {
+      "type":"string", "minLength":1, "maxLength":64,
+      "pattern":"^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "mediaEntry": {
+      "type":"object", "additionalProperties":false, "required":["id","options"],
+      "properties":{
+        "id":{"$ref":"#/definitions/id"},
+        "title":{"$ref":"#/definitions/entryName"},
+        "create":{"type":"boolean"},
+        "options":{
+          "type":"object", "additionalProperties":false,
+          "properties":{
+            "devices":{"$ref":"#/definitions/launchOptions/properties/devices"},
+            "gpu_mib":{"$ref":"#/definitions/launchOptions/properties/gpu_mib"},
+            "host_mib":{"type":"integer","minimum":0,"maximum":1048576},
+            "generate_only":{"type":"boolean"},
+            "parallel":{"enum":[null,"tp","sp"]},
+            "vae_precision":{"enum":[null,"bf16","fp16","fp32"]}
+          }
+        }
+      }
+    },
     "id": {
       "type": "string",
       "maxLength": 96,

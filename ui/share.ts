@@ -42,7 +42,7 @@ export function withNodeEstimate(s: SharedLaunch, fit?: Fit): SharedLaunch {
 
 export function assess(s: SharedLaunch, check: Preflight) {
   if (check.warning) return [check.warning]
-  if (!check.gpus?.length || check.host_mib == null) return ['缺少节点容量信息，请在启动预览中确认。']
+  if (!check.gpus?.length || check.host_mib == null) return ['缺少设备容量信息，请在启动预览中确认。']
   const issues: string[] = []
   const o = s.options
   for (const k of ['context', 'concurrency', 'chunk', 'threads', 'draft_tokens'] as const) {

@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+pub(super) const MEDIA_ENGINES: [&str; 4] = ["fastqwenimage", "fasth3image", "fasth3", "fastnomas"];
 pub(super) const ENGINES: [&str; 5] = [
     "fastq4",
     "fastnano",
@@ -37,6 +38,8 @@ pub struct Model {
     pub intro: String,
     pub files: Vec<Part>,
     #[serde(skip)]
+    pub(super) bundle: Bundle,
+    #[serde(skip)]
     pub(super) local: Option<PathBuf>,
     #[serde(skip)]
     pub(super) root: Option<PathBuf>,
@@ -45,12 +48,41 @@ pub struct Model {
     #[serde(skip)]
     pub(super) imported: bool,
 }
+// Supplemental layouts are compiled in. An online text index cannot assign
+// additional repositories, rewrite local paths or register launch methods.
+#[derive(Clone, Default, Deserialize, PartialEq, Eq)]
+pub(super) struct Bundle {
+    pub series: String,
+    #[serde(default)]
+    pub download_only: bool,
+    #[serde(default)]
+    pub module: Option<String>,
+    #[serde(default)]
+    sources: BTreeMap<String, Source>,
+}
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+struct Source {
+    repo: String,
+    revision: String,
+    path: String,
+}
+#[derive(Deserialize)]
+struct Extra {
+    #[serde(flatten)]
+    model: Model,
+    #[serde(flatten)]
+    bundle: Bundle,
+}
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 pub struct Part {
     name: String,
     sha256: String,
     size: u64,
 }
+#[path = "bundles.rs"]
+mod bundles;
+#[path = "gguf.rs"]
+mod gguf;
 #[path = "reuse.rs"]
 mod reuse;
 pub(super) use reuse::Reuse;
@@ -96,12 +128,39 @@ impl Model {
         self.root.as_deref().unwrap_or(dir)
     }
     pub(super) fn is_draft(&self) -> bool {
-        matches!(self.id.as_str(), "fastq4-dflash2" | "fastmuse-dflash2")
+        self.bundle.module.is_some()
+            || matches!(
+                self.id.as_str(),
+                "fastq4-dflash2" | "fastmuse-dflash2" | "muse-1.5-dflash2"
+            )
+    }
+    pub(super) fn category(&self) -> &'static str {
+        match self.family.as_str() {
+            "qwen_image" | "h3_image" => "image",
+            "h3_video" | "pika_flex" | "hy_nomas" => "video",
+            _ => "text",
+        }
+    }
+    pub(super) fn is_text_target(&self) -> bool {
+        !self.is_draft() && self.category() == "text" && !self.bundle.download_only
     }
     pub(super) fn draft_id(&self) -> Option<&'static str> {
         match self.id.as_str() {
             "fastq4" | "fastq4-fp8" => Some("fastq4-dflash2"),
             "fastmuse" => Some("fastmuse-dflash2"),
+            "muse-1.5-fp8" => Some("muse-1.5-dflash2"),
+            "muse-1.5-int4" => Some("muse-1.5-int4-assistant"),
+            "muse-1.5-nvfp4" => Some("muse-1.5-nvfp4-assistant"),
+            "muse-1.5-gguf-q4_k_m" => Some("muse-1.5-dflash-q4_0"),
+            "muse-30b-gguf-q4_k_m" => Some("muse-30b-dflash-q4_0"),
+            id if id.starts_with("muse-30b-gguf-") => Some("muse-30b-dflash-q8_0"),
+            id if id.starts_with("muse-1.5-gguf-") => Some("muse-1.5-dflash-q8_0"),
+            id if id.starts_with("muse-1.5-ista-") => Some("muse-1.5-draft-ista-q4_k"),
+            id if id.starts_with("muse-1.5-xylolabs-") => Some("muse-1.5-draft-xylolabs-q4_k_m"),
+            id if id.starts_with("deepseek-1214-ud-") => Some("deepseek-1214-dspark-q8"),
+            id if id.starts_with("qwen4-") && self.format() == Some("gguf") => {
+                Some("fastq4-dflash2")
+            }
             _ => None,
         }
     }
@@ -109,6 +168,7 @@ impl Model {
         match kind {
             "fastq4" => Some("FASTLLM_HUB_FASTQ4_DFLASH_DIR"),
             "fastmuse" => Some("FASTLLM_HUB_FASTMUSE_DFLASH_DIR"),
+            "fastdsv41" => Some("FASTLLM_HUB_FASTDSV41_DSPARK_FILE"),
             _ => None,
         }
     }
@@ -129,6 +189,7 @@ impl Model {
             && self.revision == other.revision
             && self.quant == other.quant
             && self.files == other.files
+            && self.bundle == other.bundle
             && self.local == other.local
             && self.root == other.root
     }
@@ -140,6 +201,10 @@ impl Model {
             "hy_v4_flash" => "fasthy4flash",
             "muse_glimmer" => "fastmuse",
             "qwen4" => "fastq4",
+            "qwen_image" => "fastqwenimage",
+            "h3_image" => "fasth3image",
+            "h3_video" | "pika_flex" => "fasth3",
+            "hy_nomas" => "fastnomas",
             _ => "unsupported",
         }
     }
@@ -154,6 +219,15 @@ impl Model {
     }
     fn recognize(dir: &Path, scan: bool) -> Result<Self> {
         let path = super::storage::canonical(dir)?;
+        if path.is_file()
+            || (!path.join("model.safetensors.index.json").exists()
+                && !path.join("consolidated.safetensors.index.json").exists()
+                && !path.join("model.safetensors").exists())
+        {
+            if let Some(m) = Self::gguf_snapshot(&path)? {
+                return Ok(m);
+            }
+        }
         let invalid = "模型规格与当前支持的变体不符";
         let (id, family, quant, index, required) = if path.join("params.json").is_file()
             && path.join("consolidated.safetensors.index.json").is_file()
@@ -179,7 +253,7 @@ impl Model {
         } else {
             let config = path.join("config.json");
             if !(1..=64 * 1024 * 1024).contains(&bytes(&config)) {
-                return Err("请提供含模型配置和分片索引的目录".into());
+                return Err("请选择模型所在的文件夹，当前文件夹里没有模型配置。".into());
             }
             let c: serde_json::Value =
                 serde_json::from_reader(File::open(config).map_err(err)?).map_err(err)?;
@@ -239,7 +313,12 @@ impl Model {
                     } else {
                         &["config.json", "tokenizer.json"][..]
                     };
-                    ("fasthy4flash", "hy_v4_flash", quant, index, required)
+                    let id = match quant {
+                        "BF16" => "hy4.1-flash-bf16",
+                        "NVFP4" => "hy4.1-flash-nvfp4",
+                        _ => "fasthy4flash",
+                    };
+                    (id, "hy_v4_flash", quant, index, required)
                 }
                 Some("qwen4_moe") => {
                     let packed = c["quantization_config"]["quant_method"] == "modelopt";
@@ -251,13 +330,32 @@ impl Model {
                         &["config.json", "tiktoken.model", "tokenizer_config.json"][..],
                     )
                 }
-                Some("muse_glimmer") => (
-                    "fastmuse",
-                    "muse_glimmer",
-                    "FP8 Block",
-                    index,
-                    &["config.json", "tokenizer.json"][..],
-                ),
+                Some("muse_glimmer") => {
+                    let long = c["text_config"]["max_position_embeddings"] == 1048576;
+                    let q = &c["quantization_config"];
+                    let (id, quant) = match q["quant_method"].as_str() {
+                        Some("fractional_q4")
+                            if long && q["bits"] == 4 && q["group_size"] == 256 =>
+                        {
+                            ("muse-1.5-int4", "INT4")
+                        }
+                        Some("modelopt") if long && q["quant_algo"] == "MIXED_PRECISION" => {
+                            ("muse-1.5-nvfp4", "NVFP4")
+                        }
+                        _ if !long && q["format"] == "int-quantized" => ("muse-30b-w8a8", "W8A8"),
+                        _ if Self::muse_format_supported(&c) => {
+                            (if long { "muse-1.5-fp8" } else { "fastmuse" }, "FP8 Block")
+                        }
+                        _ => return Err(invalid.into()),
+                    };
+                    (
+                        id,
+                        "muse_glimmer",
+                        quant,
+                        index,
+                        &["config.json", "tokenizer.json"][..],
+                    )
+                }
                 Some("deepseek_v41") => (
                     "fastdsv41",
                     "deepseek_v41",
@@ -286,15 +384,16 @@ impl Model {
             repo: String::new(),
             revision: String::new(),
             quant: quant.into(),
-            intro: "节点已有权重，仅读取文件，不会修改原目录。".into(),
+            intro: "使用本地权重，Hub 不会修改原目录。".into(),
             files,
             local: Some(path),
             root: None,
             draft: None,
             imported: false,
+            bundle: Bundle::default(),
         })
     }
-    pub fn catalog(_home: &Path) -> Result<Vec<Model>> {
+    pub(super) fn published(_home: &Path) -> Result<Vec<Model>> {
         #[cfg(feature = "release-tools")]
         let custom = super::updates::active_binary(_home, "models")
             .map(fs::read)
@@ -302,64 +401,115 @@ impl Model {
             .map_err(err)?;
         #[cfg(not(feature = "release-tools"))]
         let custom: Option<Vec<u8>> = None;
-        let mut models =
-            Self::parse_index(custom.as_deref().unwrap_or(include_bytes!("models.json")))?;
-        for model in &mut models {
-            let var = match model.id.as_str() {
+        let models = Self::parse_index(custom.as_deref().unwrap_or(include_bytes!("models.json")))?;
+        Self::with_bundles(models)
+    }
+    fn muse_format_supported(config: &serde_json::Value) -> bool {
+        let quant = &config["quantization_config"];
+        !matches!(
+            quant["quant_method"].as_str(),
+            Some("fractional_q4" | "modelopt")
+        ) && quant["format"] != "int-quantized"
+    }
+    pub(super) fn with_bundles(mut models: Vec<Self>) -> Result<Vec<Self>> {
+        // Catalog updates cannot inject drafts.
+        let drafts: Vec<Self> =
+            serde_json::from_slice(include_bytes!("drafts.json")).map_err(err)?;
+        let extras: Vec<Extra> =
+            serde_json::from_slice(include_bytes!("bundles.json")).map_err(err)?;
+        for item in drafts.into_iter().chain(extras.into_iter().map(|mut x| {
+            x.model.bundle = x.bundle;
+            x.model
+        })) {
+            item.validate_bundle()?;
+            if models
+                .iter()
+                .any(|m| m.id == item.id || m.file.eq_ignore_ascii_case(&item.file))
+            {
+                return Err("模型与内置权重目录冲突".into());
+            }
+            models.push(item);
+        }
+        Ok(models)
+    }
+    pub fn catalog(home: &Path) -> Result<Vec<Model>> {
+        let mut models = Self::published(home)?;
+        let mounts: Vec<_> = models
+            .iter()
+            .filter(|m| m.is_text_target() && m.bundle.series.is_empty())
+            .map(|m| (m.id.clone(), m.kind()))
+            .collect();
+        for (id, kind) in mounts {
+            let var = match id.as_str() {
                 "fastq4" => "FASTLLM_HUB_QWEN4_DIR".into(),
                 "fastq4-fp8" => "FASTLLM_HUB_QWEN4_FP8_DIR".into(),
                 id => format!("FASTLLM_HUB_{}_DIR", id.to_ascii_uppercase()),
             };
             if let Some(dir) = env::var_os(var).map(PathBuf::from) {
-                model.files = if dir.is_absolute() {
-                    Self::from_directory(&dir)
-                        .ok()
-                        .filter(|m| m.id == model.id)
-                        .map(|m| {
-                            if model.kind() == "fasthy4flash" {
-                                model.quant = m.quant;
-                                model.name = format!("Tencent Hy4.1 Flash {}", model.quant);
-                            }
-                            m.files
-                        })
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
+                let found = dir
+                    .is_absolute()
+                    .then(|| Self::from_directory(&dir).ok())
+                    .flatten()
+                    .filter(|m| {
+                        m.id == id
+                            || (m.kind() == kind && matches!(kind, "fasthy4flash" | "fastmuse"))
+                    });
+                let target = found.as_ref().map_or(id.as_str(), |m| m.id.as_str());
+                let Some(model) = models.iter_mut().find(|m| m.id == target) else {
+                    continue;
                 };
+                model.files = found
+                    .map(|m| {
+                        if kind == "fasthy4flash" {
+                            model.quant = m.quant;
+                            model.name = format!("Tencent Hy4.1 Flash {}", model.quant);
+                        }
+                        m.files
+                    })
+                    .unwrap_or_default();
                 model.local = Some(dir);
                 model.revision.clear();
                 model.repo.clear();
-                model.intro = "节点管理员提供的本地权重，Hub 不会修改原目录。".into();
+                model.intro = "使用本地权重，Hub 不会修改原目录。".into();
             }
         }
-        // Separate, embedded allowlist. A model catalog update cannot inject a draft.
-        let drafts: Vec<Self> =
-            serde_json::from_slice(include_bytes!("drafts.json")).map_err(err)?;
-        for mut d in drafts {
-            if models
-                .iter()
-                .any(|m| m.id == d.id || m.file.eq_ignore_ascii_case(&d.file))
-            {
-                return Err("模型与内置草稿目录冲突".into());
-            }
-            if let Some(path) = Self::draft_key(d.kind())
+        for (kind, default) in [
+            ("fastq4", "fastq4-dflash2"),
+            ("fastmuse", "fastmuse-dflash2"),
+            ("fastdsv41", "deepseek-1214-dspark-q8"),
+        ] {
+            if let Some(path) = Self::draft_key(kind)
                 .and_then(env::var_os)
                 .map(PathBuf::from)
             {
-                d.files = if path.is_absolute() {
-                    Self::external_draft(&path, d.kind()).unwrap_or_default()
-                } else {
-                    vec![]
+                let (id, files) = path
+                    .is_absolute()
+                    .then(|| Self::external_draft(&path, kind))
+                    .flatten()
+                    .unwrap_or((default.to_string(), vec![]));
+                let Some(d) = models.iter_mut().find(|m| m.id == id) else {
+                    continue;
                 };
-                d.local = Some(path);
+                d.files = files;
+                d.local = Some(if path.is_file() {
+                    path.parent().unwrap().to_owned()
+                } else {
+                    path
+                });
                 d.repo.clear();
                 d.revision.clear();
             }
-            models.push(d);
         }
         Ok(models)
     }
-    pub(super) fn external_draft(path: &Path, kind: &str) -> Option<Vec<Part>> {
+    pub(super) fn external_draft(path: &Path, kind: &str) -> Option<(String, Vec<Part>)> {
+        if let Some(m) = Self::gguf_snapshot(path)
+            .ok()
+            .flatten()
+            .filter(|m| m.is_draft() && m.kind() == kind)
+        {
+            return Some((m.id, m.files));
+        }
         let cfg = path.join("config.json");
         if !(1..=1024 * 1024).contains(&bytes(&cfg)) {
             return None;
@@ -378,7 +528,19 @@ impl Model {
         {
             return None;
         }
-        ["config.json", "model.safetensors"]
+        let id = match kind {
+            "fastq4" => "fastq4-dflash2",
+            "fastmuse" if v["quantization_config"]["quant_method"] == "fractional_q4" => {
+                "muse-1.5-int4-assistant"
+            }
+            "fastmuse" if v["quantization_config"]["quant_method"] == "modelopt" => {
+                "muse-1.5-nvfp4-assistant"
+            }
+            "fastmuse" if !Self::muse_format_supported(&v) => return None,
+            "fastmuse" if v["max_position_embeddings"] == 1048576 => "muse-1.5-dflash2",
+            _ => "fastmuse-dflash2",
+        };
+        let files = ["config.json", "model.safetensors"]
             .into_iter()
             .map(|name| {
                 let size = bytes(&path.join(name));
@@ -388,7 +550,8 @@ impl Model {
                     sha256: String::new(),
                 })
             })
-            .collect()
+            .collect::<Option<Vec<_>>>()?;
+        Some((id.into(), files))
     }
     pub(super) fn parse_index(bytes: &[u8]) -> Result<Vec<Model>> {
         if bytes.len() > 4 * 1024 * 1024 {
@@ -416,7 +579,7 @@ impl Model {
         }
         for m in &models {
             if !crate::catalog::token(&m.id)
-                || m.kind() == "unsupported"
+                || !ENGINES.contains(&m.kind())
                 || m.is_draft()
                 || ["Qwen4-35B-A3B-Dflash2", "Muse-Glimmer-30B-DFlash2"]
                     .iter()
@@ -486,6 +649,9 @@ impl Model {
     pub fn size(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
+    pub(super) fn has_part(&self, name: &str) -> bool {
+        self.files.iter().any(|part| part.name == name)
+    }
     pub fn staged(&self, dir: &Path) -> PathBuf {
         self.base(dir).join(format!("{}.part", self.file))
     }
@@ -516,6 +682,7 @@ impl Model {
     pub fn complete(&self, path: &Path) -> bool {
         !self.files.is_empty()
             && path.is_dir()
+            && (self.local() || self.prepare_tree(path, false).is_ok())
             && self.files.iter().all(|f| {
                 let p = path.join(&f.name);
                 (self.local() || !p.is_symlink()) && bytes(&p) == f.size
@@ -737,8 +904,10 @@ impl Model {
             return Err("只能修复 Hub 管理的模型".into());
         }
         let stage = self.staged(dir);
+        self.prepare_tree(&folder, repair)?;
         if repair && stage.is_dir() && !stage.is_symlink() {
-            reuse::clear_scratch(&stage)?;
+            self.prepare_tree(&stage, false)?;
+            self.clear_stage(&stage)?;
         }
         let guard = folder.join(".invalid");
         if managed && !guard.try_exists().map_err(err)? {
@@ -763,12 +932,14 @@ impl Model {
                 return Err("临时目录不能是符号链接".into());
             }
             fs::create_dir_all(&stage).map_err(err)?;
+            self.prepare_tree(&stage, true)?;
             let temp = stage.join(&p.name);
             if temp.is_symlink() {
                 return Err("临时文件不能是符号链接".into());
             }
             if progress.reuse.restore(p, &temp, cancel, progress)? {
                 fs::rename(&temp, &file).map_err(err)?;
+                let _ = self.remove_empty_dirs(&stage);
                 let _ = fs::remove_dir(&stage);
                 continue;
             }
@@ -787,6 +958,7 @@ impl Model {
             }
             p.confirm(&temp, cancel, progress)?;
             fs::rename(&temp, &file).map_err(err)?;
+            let _ = self.remove_empty_dirs(&stage);
             let _ = fs::remove_dir(&stage);
         }
         if managed {
@@ -810,24 +982,11 @@ impl Model {
         if path.is_symlink() {
             return Err("目录为外部链接".into());
         }
-        if partial {
-            reuse::clear_scratch(&path)?;
-        }
-        for entry in fs::read_dir(&path).map_err(err)? {
-            let e = entry.map_err(err)?;
-            let name = e.file_name();
-            if !e.file_type().map_err(err)?.is_file()
-                || !(name == ".invalid"
-                    || name == ".fastllm-hub"
-                    || self.files.iter().any(|f| name == f.name.as_str()))
-            {
-                return Err("目录含其他文件，已保留全部内容".into());
-            }
-        }
+        self.check_tree(&path, partial)?;
         if path.join(".invalid").is_file() {
             fs::remove_file(path.join(".invalid")).map_err(err)?;
         }
-        // The check above rejects directories and unknown names. Never recursively
+        // The check above rejects unknown files and directories. Never recursively
         // delete an operator-owned folder, even if a file was added concurrently.
         for p in &self.files {
             let file = path.join(&p.name);
@@ -835,6 +994,7 @@ impl Model {
                 fs::remove_file(file).map_err(err)?
             }
         }
+        self.remove_empty_dirs(&path)?;
         let marker = path.join(".fastllm-hub");
         if marker.exists() {
             fs::remove_file(marker).map_err(err)?
@@ -903,6 +1063,15 @@ pub fn data_home() -> Result<PathBuf> {
         .map(|p| PathBuf::from(p).join(".local/share/fastllm-hub"))
         .ok_or("未找到用户数据目录".into())
 }
+pub(super) fn portable_root() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let root = if exe.with_file_name(".hub-verified").is_file() {
+        PathBuf::from(env::var_os("FASTLLM_HUB_PORTABLE_ROOT")?)
+    } else {
+        exe.parent()?.to_owned()
+    };
+    (root.is_absolute() && root.join("engines/.portable").is_file()).then_some(root)
+}
 pub fn program(home: &Path, kind: &str) -> Option<PathBuf> {
     if let Some(p) = env::var_os(format!("FASTLLM_HUB_{}", kind.to_ascii_uppercase())) {
         return Some(PathBuf::from(p)).filter(|p| p.is_absolute() && p.is_file());
@@ -913,6 +1082,9 @@ pub fn program(home: &Path, kind: &str) -> Option<PathBuf> {
     }
     let name = format!("{}{}", kind, env::consts::EXE_SUFFIX);
     let mut candidates = vec![home.join("engines").join(kind).join(&name)];
+    if let Some(root) = portable_root() {
+        candidates.push(root.join("engines").join(kind).join(&name));
+    }
     if let Ok(p) = env::current_exe() {
         if let Some(d) = p.parent() {
             candidates.push(d.join("engines").join(kind).join(&name));
@@ -923,7 +1095,14 @@ pub fn program(home: &Path, kind: &str) -> Option<PathBuf> {
 /// Isolate the loader search path to the selected engine process and its Launch probes.
 pub(super) fn engine_command(path: &Path) -> Result<Command> {
     let mut cmd = Command::new(path);
-    if let Some(parent) = path.parent().filter(|d| d.join(".hub-verified").is_file()) {
+    let Some(parent) = path.parent() else {
+        return Ok(cmd);
+    };
+    let shared = parent
+        .parent()
+        .filter(|d| d.join(".portable").is_file())
+        .map(|d| d.join("lib"));
+    if shared.is_some() || parent.join(".hub-verified").is_file() {
         let key = if cfg!(windows) {
             "PATH"
         } else {
@@ -931,6 +1110,7 @@ pub(super) fn engine_command(path: &Path) -> Result<Command> {
         };
         let existing = env::var_os(key).unwrap_or_default();
         let paths = std::iter::once(parent.to_path_buf())
+            .chain(shared)
             .chain(env::split_paths(&existing).filter(|d| d.is_absolute()));
         cmd.env(key, env::join_paths(paths).map_err(err)?);
     }
@@ -961,6 +1141,17 @@ impl Model {
         self.size().saturating_sub(self.progress(dir))
     }
     pub(super) fn fingerprint(&self) -> String {
+        let mut h = self.weight_hash();
+        // A recovered task must never be redirected when its storage record disappears.
+        if let Some(root) = &self.root {
+            h.update(root.as_os_str().as_encoded_bytes());
+        }
+        format!("{:x}", h.finalize())
+    }
+    pub(super) fn weight_fingerprint(&self) -> String {
+        format!("{:x}", self.weight_hash().finalize())
+    }
+    fn weight_hash(&self) -> Sha256 {
         let mut h = Sha256::new();
         for s in [
             &self.id,
@@ -978,16 +1169,24 @@ impl Model {
         }
         for p in &self.files {
             h.update(p.name.as_bytes());
+            if let Some(s) = self.bundle.sources.get(&p.name) {
+                for field in [&s.repo, &s.revision, &s.path] {
+                    h.update([0]);
+                    h.update(field.as_bytes());
+                }
+            }
             h.update(p.size.to_le_bytes());
             h.update(p.sha256.as_bytes());
         }
-        // A recovered task must never be redirected when its storage record disappears.
-        if let Some(root) = &self.root {
-            h.update(root.as_os_str().as_encoded_bytes());
-        }
-        format!("{:x}", h.finalize())
+        h
     }
     fn source(&self, p: &Part) -> String {
+        if let Some(s) = self.bundle.sources.get(&p.name) {
+            return format!(
+                "https://www.modelscope.cn/models/{}/resolve/{}/{}",
+                s.repo, s.revision, s.path
+            );
+        }
         format!(
             "https://www.modelscope.cn/models/{}/resolve/{}/{}",
             self.repo, self.revision, p.name
@@ -1021,7 +1220,8 @@ impl Model {
             return Err("临时目录不能是符号链接".into());
         }
         fs::create_dir_all(&stage).map_err(err)?;
-        reuse::clear_scratch(&stage)?;
+        self.prepare_tree(&stage, true)?;
+        self.clear_stage(&stage)?;
         // Verify reused files once, before the space check and any remote I/O.
         let mut restored = BTreeSet::new();
         for part in &self.files {
@@ -1098,6 +1298,7 @@ impl Model {
         if progress.files.load(Ordering::Relaxed) != self.files.len() {
             return Err("分片未全部通过校验".into());
         }
+        self.check_tree(&stage, false)?;
         let marker = stage.join(".fastllm-hub");
         if marker.exists() {
             fs::remove_file(&marker).map_err(err)?
@@ -1210,7 +1411,9 @@ mod tests {
             serde_json::json!({"quant_method":"modelopt","quant_algo":"NVFP4","group_size":16});
         assert!(detect(nv.clone()).is_err());
         fs::write(dir.join("hf_quant_config.json"), "{}").unwrap();
-        assert_eq!(detect(nv).unwrap().quant, "NVFP4");
+        let nv = detect(nv).unwrap();
+        assert_eq!(nv.quant, "NVFP4");
+        assert_eq!(nv.id, "hy4.1-flash-nvfp4");
         fs::remove_file(index).unwrap();
         fs::write(dir.join("model.gguf"), b"GGUF").unwrap();
         assert!(detect(serde_json::Value::Null).is_err());
@@ -1292,6 +1495,15 @@ mod tests {
         assert_eq!(m.kind(), "fastmuse");
         assert_eq!(m.id, "fastmuse");
         assert!(m.installed(&dir));
+        let config = dir.join("config.json");
+        fs::write(
+            &config,
+            r#"{"model_type":"muse_glimmer","text_config":{"max_position_embeddings":1048576}}"#,
+        )
+        .unwrap();
+        assert_eq!(Model::from_directory(&dir).unwrap().id, "muse-1.5-fp8");
+        fs::write(&config,r#"{"model_type":"muse_glimmer","quantization_config":{"quant_method":"fractional_q4"}}"#).unwrap();
+        assert!(Model::from_directory(&dir).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

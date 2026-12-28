@@ -10,10 +10,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    sync::Arc,
+    sync::{Arc, Mutex, Weak},
     thread,
 };
-use tiny_http::{Header, Method, Request, Response};
+use tiny_http::{Header, Method, Request, Response, Server};
 
 const LIMIT: usize = 8 * 1024 * 1024;
 // Managed engine profile. Only advertise implemented routes of the active adapter.
@@ -79,9 +79,92 @@ fn shared_capacity_and_retirement() {
 #[derive(Default)]
 pub(super) struct Gateway {
     pub port: Option<u16>,
+    desktop: Option<Weak<Mutex<Studio>>>,
+    listener: Option<DesktopApi>,
     key: Option<String>,
     pub(super) slot: Slot,
     rejected: u64,
+}
+// Desktop exposes inference only. The control plane stays on Tauri IPC.
+struct DesktopApi(Arc<Server>);
+impl Drop for DesktopApi {
+    fn drop(&mut self) {
+        self.0.unblock();
+    }
+}
+impl DesktopApi {
+    fn open(owner: Weak<Mutex<Studio>>) -> Result<(Self, u16)> {
+        let server = Server::http(("127.0.0.1", 17862))
+            .or_else(|_| Server::http(("127.0.0.1", 0)))
+            .map_err(|e| e.to_string())?;
+        let port = server.server_addr().to_ip().ok_or("no TCP port")?.port();
+        let host = format!("127.0.0.1:{port}");
+        let localhost = format!("localhost:{port}");
+        let server = Arc::new(server);
+        let api = Self(server.clone());
+        thread::Builder::new()
+            .name("desktop-api".into())
+            .spawn(move || {
+                for req in server.incoming_requests() {
+                    let Some(studio) = owner.upgrade() else { break };
+                    let Ok(mut studio) = studio.lock() else { break };
+                    if !studio
+                        .gateway
+                        .listener
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(&active.0, &server))
+                    {
+                        break;
+                    }
+                    let mut hosts = req.headers().iter().filter(|h| h.field.equiv("Host"));
+                    let valid = hosts
+                        .next()
+                        .is_some_and(|h| h.value.as_str() == host || h.value.as_str() == localhost)
+                        && hosts.next().is_none()
+                        && !req.headers().iter().any(|h| h.field.equiv("Origin"));
+                    if !valid || !(req.url().starts_with("/v1/") || req.url() == "/health") {
+                        reject(req, 403, "Local inference API only");
+                        continue;
+                    }
+                    studio.handle_http(req);
+                }
+            })
+            .map_err(err)?;
+        Ok((api, port))
+    }
+}
+#[test]
+fn desktop_api_is_local_authenticated_and_opt_in() {
+    let studio = Studio::new().unwrap().desktop();
+    let call = |method: &str, params| studio.lock().unwrap().call(method, params).unwrap();
+    let status = call("api.state", json!({}));
+    assert!(status["port"].is_null());
+    let api = call("api.configure", json!({"enabled":true}));
+    let port = api["port"].as_u64().unwrap();
+    let key = call("api.key", json!({}));
+    let check = |path: &str, auth: bool, origin: bool| {
+        let mut req = client(3)
+            .get(format!("http://127.0.0.1:{port}/{path}"))
+            .config()
+            .http_status_as_error(false)
+            .build();
+        if auth {
+            req = req.header("x-api-key", key["key"].as_str().unwrap());
+        }
+        if origin {
+            req = req.header("Origin", "https://example.org");
+        }
+        req.call().unwrap().status().as_u16()
+    };
+    assert_eq!(check("api/v1", true, false), 403);
+    assert_eq!(check("v1/models", true, true), 403);
+    assert_eq!(check("v1/models", false, false), 401);
+    assert_eq!(check("v1/models", true, false), 200);
+    call("api.rotate", json!({}));
+    assert_eq!(check("v1/models", true, false), 401);
+    let off = call("api.configure", json!({"enabled":false}));
+    assert!(off["port"].is_null());
+    assert_eq!(off["enabled"], false);
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,10 +198,16 @@ impl Gateway {
             "api.configure" => {
                 let enable = super::parse::<Switch>(p)?.enabled;
                 if enable && self.port.is_none() {
-                    return Err("请使用 fastllm-hub serve 启动本地服务并连接该节点".into());
+                    let owner = self.desktop.clone().ok_or("本机 API 监听端口不可用")?;
+                    let (api, port) = DesktopApi::open(owner)?;
+                    self.listener = Some(api);
+                    self.port = Some(port);
                 }
                 if !enable {
-                    self.key = None
+                    self.key = None;
+                    if self.listener.take().is_some() {
+                        self.port = None;
+                    }
                 } else if self.key.is_none() {
                     self.key = Some(rotate())
                 }
@@ -195,6 +284,14 @@ impl Studio {
                 "kv_capacity":self.engine.as_ref().is_some_and(|e|e.kv.is_some()) || native.is_some_and(|s|s.supports("kv","capacity_tokens")),
                 "kv_live":native.is_some_and(|s|s.supports("kv","active_tokens")),
                 "speculative_acceptance":native.is_some_and(|s|s.supports("speculative","proposed"))}
+        })
+    }
+    /// Allow an embedded desktop session to open the inference API on demand.
+    pub fn desktop(self) -> Arc<Mutex<Self>> {
+        Arc::new_cyclic(|owner| {
+            let mut studio = self;
+            studio.gateway.desktop = Some(owner.clone());
+            Mutex::new(studio)
         })
     }
     pub fn listen(&mut self, port: u16) {
@@ -375,66 +472,6 @@ pub(super) fn forward(
     deliver(req, response, Some((meter, slot)), hide_usage, &mut preview)
 }
 
-// A relay forwards the raw body and records nothing. The node owns all timing.
-pub fn relay(mut req: Request, port: u16) {
-    let path = req.url().split('?').next().unwrap_or_default().to_owned();
-    if req
-        .headers()
-        .iter()
-        .any(|h| h.field.equiv("X-FastLLM-Hub-Relay"))
-    {
-        return reject(req, 400, "Only one relay is supported");
-    }
-    if !matches!(
-        path.as_str(),
-        "/health" | "/v1/models" | "/v1/metrics" | "/v1/capabilities"
-    ) && !path
-        .strip_prefix("/v1/")
-        .is_some_and(crate::protocol::known)
-    {
-        return reject(req, 404, "Unknown route");
-    }
-    if req.method() != &Method::Get
-        && (req.method() != &Method::Post || req.body_length().is_none_or(|n| n > LIMIT))
-    {
-        return reject(req, 413, "Invalid method or length");
-    }
-    let key = credential(&req).unwrap_or_default().to_owned();
-    thread::spawn(move || {
-        let url = format!("http://127.0.0.1:{port}{path}");
-        let agent = client(610);
-        let response = if req.method() == &Method::Get {
-            agent
-                .get(url)
-                .config()
-                .http_status_as_error(false)
-                .build()
-                .header("X-FastLLM-Hub-Relay", "1")
-                .header("x-api-key", key)
-                .call()
-        } else {
-            let mut bytes = Vec::new();
-            if req
-                .as_reader()
-                .take(LIMIT as u64 + 1)
-                .read_to_end(&mut bytes)
-                .is_err()
-            {
-                return reject(req, 400, "Invalid request");
-            }
-            agent
-                .post(url)
-                .config()
-                .http_status_as_error(false)
-                .build()
-                .header("X-FastLLM-Hub-Relay", "1")
-                .header("x-api-key", key)
-                .header("Content-Type", "application/json")
-                .send(bytes.as_slice())
-        };
-        let _ = deliver(req, response, None, false, &mut |_| true);
-    });
-}
 fn deliver(
     req: Request,
     response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
@@ -443,8 +480,8 @@ fn deliver(
     preview: &mut impl FnMut(&Value) -> bool,
 ) -> Result<()> {
     let Ok(mut resp) = response else {
-        reject(req, 502, "Inference node unavailable");
-        return Err("推理节点连接失败".into());
+        reject(req, 502, "Inference engine unavailable");
+        return Err("推理引擎连接失败".into());
     };
     let status = resp.status().as_u16();
     let sse = resp
@@ -534,7 +571,7 @@ fn deliver(
 }
 
 // Only synthesized routes use this path. Native routes remain byte-for-byte
-// streams and the relay never translates twice.
+// streams.
 fn projected(
     req: Request,
     mut response: ureq::http::Response<ureq::Body>,

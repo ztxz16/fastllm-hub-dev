@@ -90,7 +90,7 @@ impl Studio {
             .map(|key| {
                 self.models
                     .iter()
-                    .find(|m| m.id == *key && !m.is_draft())
+                    .find(|m| m.id == *key && m.is_text_target())
                     .ok_or("请指定模型库中的主模型")
             })
             .transpose()?;
@@ -100,14 +100,17 @@ impl Studio {
         let location = model.map_or(self.storage.default_id(), |m| {
             self.storage.location(m, &self.dir)
         });
-        let target = locations.iter().find(|d| d["id"] == location);
+        let target = locations
+            .iter()
+            .find(|d| d["id"] == location)
+            .filter(|_| !model.is_some_and(|m| m.local()));
         if let Some(disk) = target {
             let reserved = disk["reserved"].as_u64().unwrap_or_default();
             let free = disk["free_bytes"].as_u64();
             let title = if model.is_some() {
                 "模型存储"
             } else {
-                "默认存储"
+                "模型库文件夹"
             };
             if disk["online"] != true {
                 report.add("error", title, "目录离线，请连接存储设备或更换目录。");
@@ -194,7 +197,7 @@ impl Studio {
             let Some(m) = self
                 .models
                 .iter()
-                .find(|m| !m.is_draft() && m.kind() == kind)
+                .find(|m| m.is_text_target() && m.kind() == kind)
             else {
                 continue;
             };

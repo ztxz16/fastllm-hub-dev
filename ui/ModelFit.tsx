@@ -1,14 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Gauge } from 'lucide-react'
-import {
-  call,
-  pollVisible,
-  type StudioState,
-  type Metrics,
-  type Fit,
-  type Advice,
-  type LocalModel,
-} from './api'
+import { call, pollVisible, type StudioState, type Metrics, type Fit, type Advice } from './api'
 import { modelLabel } from './metrics'
 import { insufficientSpace } from './Downloads'
 
@@ -41,12 +33,6 @@ export function useAdvice(info: StudioState | undefined, enabled: boolean) {
     )
   }, [key, refresh])
   return { advice: key ? advice : undefined, refreshAdvice: () => update((n) => n + 1) }
-}
-export function priority(info: StudioState, m: LocalModel, advice?: Advice) {
-  if (m.status === 'invalid' || insufficientSpace(info, m)) return 6
-  const fit = advice?.models?.[m.id]
-  if (!fit) return 4
-  return { gpu: 0, hybrid: 1, review: 2, blocked: 5 }[fit.level]
 }
 export const gib = (n: number) => (n / 1024).toFixed(1) + ' GiB'
 export function explanation(fit: Fit) {
@@ -140,7 +126,7 @@ export function ModelFit({
             <label>
               单卡可用显存　
               <select value={budget} onChange={(e) => choose(+e.target.value)}>
-                <option value={0}>自动 · 当前节点</option>
+                <option value={0}>自动 · 当前设备</option>
                 {Object.keys(Object.values(advice?.simulations ?? {})[0] ?? {}).map((g) => (
                   <option key={g} value={g}>
                     {g} GiB
@@ -165,7 +151,7 @@ export function ModelFit({
             <small>
               {budget
                 ? '仅模拟单卡显存预算，假设主存充足，不代表当前系统或驱动支持。'
-                : '自动检查使用当前节点和可用发布包。'}
+                : '自动检查使用当前设备和可用发布包。'}
               按标准权重布局估算，映射表可按需读取。上下文、草稿、实际分片和工作区以启动规划为准。
             </small>
             <button className="fh-text" onClick={() => select('')}>

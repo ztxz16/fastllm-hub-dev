@@ -1,258 +1,230 @@
 import { useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { HardDrive, Plus, ScanSearch, Check, Unlink, FolderOpen } from 'lucide-react'
-import { call, pollVisible, type StudioState, type ScanItem } from './api'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { FolderOpen, FolderPlus, Check, FileBox, ChevronRight, ArrowLeft } from 'lucide-react'
+import { call, type StudioState, type ModelSelection, type ModelImport, type MediaModel } from './api'
 import { fmt } from './Downloads'
 
-type Operation = 'storage.default' | 'storage.import' | 'storage.remove' | 'storage.detach'
-
-export default function Storage({
-  info,
-  refresh,
-  importing,
-  openInstalled,
-}: {
+type Props = {
   info: StudioState
   refresh: (s: StudioState) => void
   importing: boolean
-  openInstalled: () => void
-}) {
-  const [path, setPath] = useState('')
+  openImported: (next: StudioState, id: string) => void
+  openMedia: (model: MediaModel) => void
+}
+type Mode = 'library' | 'folder' | 'gguf'
+type Place = { id: string; path: string; registered: boolean }
+const message = (e: unknown) => String(e).replace(/^Error: /, '')
+export default function Storage({ info, refresh, importing, openMedia, openImported }: Props) {
+  const [error, fail] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [scanning, scan] = useState('')
-  const [results, show] = useState<ScanItem[]>()
-  const [notice, notify] = useState('')
-  const [selected, select] = useState('')
-  const [confirm, ask] = useState<{ op: Operation; id: string; name: string }>()
-  const locked = busy || !!scanning
-  const items = [...info.models, ...(info.drafts ?? [])]
-  const imports = items.filter((m) => m.imported)
-  async function run(op: Operation | 'scan' | 'add' | 'choose', id: string) {
-    setBusy(true)
-    setError('')
-    notify('')
-    ask(undefined)
-    try {
-      if (op === 'add' || op === 'choose') {
-        const folder = op === 'choose' ? await invoke<string | null>('choose_folder') : path.trim()
-        if (!folder) return
-        const existing = info.locations?.find((l) => l.path === folder)
-        id = existing?.id ?? (await invoke<string>('add_storage', { path: folder }))
-        refresh(await call('studio.state', null))
-        setPath('')
-        if (!importing) {
-          notify(existing ? '此位置已登记。' : '位置已添加，可以扫描已有模型。')
-          return
-        }
-        op = 'scan'
-      }
-      if (op === 'scan') {
-        show(undefined)
-        await call('storage.scan', { id })
-        select(id)
-        scan(id)
+  const [mode, choose] = useState<Mode>()
+  const [location, browse] = useState<ModelSelection>()
+  const [roots, setRoots] = useState<Place[]>()
+  const [contents, list] = useState<{ folders: string[]; files: string[] }>()
+  const root = roots?.find((l) => l.id === location?.id)
+  const current = info.locations?.find((l) => l.default)
+  const [changed, setChanged] = useState(false)
+  useEffect(() => {
+    if (!mode) return
+    const ac = new AbortController()
+    async function read() {
+      if (location) {
+        const v = await call('storage.browse', location, ac.signal)
+        if (!ac.signal.aborted) list(v)
       } else {
-        const state = await call(op, { id })
-        refresh(state)
-        if (op === 'storage.import') {
-          const found = results?.find((r) => r.key === id)
-          show(results?.filter((r) => r.id !== found?.id))
-          notify('已只读导入，可在「已安装」中使用。')
-        } else {
-          if (op !== 'storage.default') show(undefined)
-          notify(
-            op === 'storage.default'
-              ? '新下载将优先使用该目录。'
-              : op === 'storage.detach'
-                ? '已取消关联，原文件保留。'
-                : '位置已移除，磁盘文件保留。',
-          )
-        }
+        const v = await call('storage.places', null, ac.signal)
+        if (!ac.signal.aborted) setRoots(v.roots)
+      }
+    }
+    read().catch((e) => {
+      if (!ac.signal.aborted) fail(message(e))
+    })
+    return () => ac.abort()
+  }, [mode, location])
+  function navigate(to?: ModelSelection) {
+    fail('')
+    list(undefined)
+    browse(to)
+  }
+  function back() {
+    if (location)
+      navigate(location.parts.length ? { ...location, parts: location.parts.slice(0, -1) } : undefined)
+    else {
+      fail('')
+      choose(undefined)
+    }
+  }
+  async function select(kind: Mode, target?: ModelSelection, create = false) {
+    fail('')
+    setChanged(false)
+    if (!target && !isTauri()) {
+      setRoots(undefined)
+      choose(kind)
+      return
+    }
+    setBusy(true)
+    try {
+      let path: string | null = null
+      if (!target) {
+        path = await invoke<string | null>('choose_model_path', { gguf: kind === 'gguf' })
+        if (!path) return
+      }
+      if (kind === 'library') {
+        const next = target
+          ? target.id === 'default'
+            ? await call('storage.default', { id: 'default' })
+            : await call('storage.library', create ? { ...target, create: true } : target)
+          : await invoke<StudioState>('model_folder', { path, importing: false })
+        refresh(next)
+        navigate()
+        choose(undefined)
+        setChanged(true)
+        return
+      }
+      const result = target
+        ? await call('storage.choose', target)
+        : await invoke<ModelImport>('model_folder', { path, importing: true })
+      if ('media' in result) openMedia(result.media)
+      else {
+        refresh(result.state)
+        openImported(result.state, result.id)
       }
     } catch (e) {
-      setError(String(e).replace(/^Error: /, ''))
+      fail(message(e))
     } finally {
       setBusy(false)
     }
   }
-  useEffect(() => {
-    if (!scanning) return
-    return pollVisible(
-      (signal) => call('storage.results', { id: scanning }, signal),
-      (result) => {
-        if (result.scanning) return 350
-        scan('')
-        show(result.items)
-        if (!result.items.length) notify('没有找到新的完整模型。请检查模型配置、分片及分词器。')
-      },
-      (e) => {
-        scan('')
-        setError(String(e))
-        return false
-      },
-    )
-  }, [scanning])
+  const files = mode === 'gguf' ? contents?.files : undefined
   return (
-    <div className="dl-locations">
-      <small>
-        {importing
-          ? '在推理节点选择模型目录或上级目录。扫描后可只读关联，不复制或移动原文件。'
-          : '下载到推理节点。切换默认位置只影响新任务，已安装和未完成的文件留在原目录。'}
-      </small>
-      {info.local_storage && (
-        <button className="fh-btn primary" disabled={locked} onClick={() => void run('choose', '')}>
-          <FolderOpen />
-          {importing ? '选择目录并扫描' : '选择目录'}
-        </button>
-      )}
-      {importing && !!imports.length && (
-        <button className="fh-text" onClick={openInstalled}>
-          查看已安装模型 →
-        </button>
-      )}
-      {info.locations?.map((loc) => (
-        <section key={loc.id}>
-          <div className="dl-line">
-            <HardDrive size={17} />
-            <strong>{loc.path}</strong>
-            {loc.default && <span className="dl-status done">默认</span>}
-          </div>
-          <small>
-            {loc.online ? (
-              <>
-                受管文件 {fmt(loc.used)} · 同盘预留 {fmt(loc.reserved)}
-                {loc.free_bytes != null && ' · 可用 ' + fmt(loc.free_bytes)}
-              </>
-            ) : (
-              '目录离线，请检查挂载'
-            )}
-          </small>
-          <div className="fh-controls">
-            {!importing && !loc.default && loc.id !== 'default' && (
-              <button
-                className="fh-text"
-                disabled={locked}
-                onClick={() => ask({ id: loc.id, op: 'storage.remove', name: loc.path })}
-              >
-                移除位置
+    <div className="dl-locations dl-import">
+      {!mode ? (
+        importing ? (
+          <>
+            <div className="dl-pick-options">
+              <button disabled={busy} onClick={() => select('folder')}>
+                <FolderOpen />
+                <strong>选择模型文件夹</strong>
               </button>
-            )}
-            {!importing && !loc.default && (
-              <button
-                className="fh-btn"
-                disabled={!loc.online || locked}
-                onClick={() => run('storage.default', loc.id)}
-              >
-                设为默认
+              <button disabled={busy} onClick={() => select('gguf')}>
+                <FileBox />
+                <strong>选择 GGUF 文件</strong>
               </button>
-            )}
-            <button className="fh-btn" disabled={!loc.online || locked} onClick={() => run('scan', loc.id)}>
-              <ScanSearch />
-              {scanning === loc.id ? '正在扫描…' : '扫描模型'}
-            </button>
-          </div>
-        </section>
-      ))}
-      {info.local_storage ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void run('add', '')
-          }}
-        >
-          <input
-            aria-label="模型目录"
-            placeholder="节点上已有目录的绝对路径"
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-          />
-          <button className="fh-btn" disabled={locked || !path.trim()}>
-            <Plus />
-            {importing ? '添加并扫描' : '添加位置'}
-          </button>
-        </form>
-      ) : (
-        <small>
-          浏览器和远程客户端只能扫描已授权目录。添加位置请在推理节点执行{' '}
-          <code>fastllm-hub storage add "目录绝对路径"</code>，本页会自动刷新。
-        </small>
-      )}
-      {error && (
-        <div className="fh-error" role="alert">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="dl-feedback" role="status">
-          <Check size={16} />
-          {notice}
-        </div>
-      )}
-      {confirm && (
-        <section>
-          <strong>
-            {confirm.op === 'storage.remove' ? '移除存储位置' : '取消只读关联'} · {confirm.name}
-          </strong>
-          <small>此操作不会删除磁盘上的文件。</small>
-          <div className="fh-controls">
-            <button className="fh-btn" onClick={() => ask(undefined)}>
-              取消
-            </button>
-            <button className="fh-btn primary" disabled={locked} onClick={() => run(confirm.op, confirm.id)}>
-              确认
-            </button>
-          </div>
-        </section>
-      )}
-      {!!results?.length && (
-        <>
-          <h3>扫描结果 · {results.length}</h3>
-          <small>检查目录及下两级子目录。按配置和文件索引识别，导入不复制或校验整套权重。</small>
-          {results.map((r) => (
-            <section key={r.key}>
+            </div>
+            <small>{!isTauri() && '选择服务器上的模型。'}原文件保留在原处，不会复制。</small>
+          </>
+        ) : (
+          <>
+            <section>
               <div className="dl-line">
-                <FolderOpen size={16} />
-                <strong>{r.name}</strong>
+                <FolderOpen />
+                <strong>{info.directory}</strong>
               </div>
-              <small>{r.path}</small>
-              <div className="dl-line">
-                <small>
-                  {r.engine} · {r.quant} · {fmt(r.size)}
-                </small>
-                <button
-                  className="fh-btn primary"
-                  disabled={
-                    locked || r.conflict || !info.locations?.some((l) => l.id === selected && l.online)
-                  }
-                  onClick={() => run('storage.import', r.key)}
-                >
-                  {r.conflict ? '已有同款模型或任务' : '只读导入'}
-                </button>
-              </div>
+              <small>
+                {current?.online === false
+                  ? '文件夹不可用'
+                  : info.free_bytes != null
+                    ? '可用空间 ' + fmt(info.free_bytes)
+                    : '当前模型库'}
+              </small>
             </section>
-          ))}
-        </>
-      )}
-      {!importing && !!imports.length && (
-        <>
-          <h3>只读关联 · {imports.length}</h3>
-          {imports.map((m) => (
-            <section key={m.id}>
-              <div className="dl-line">
-                <strong>{m.name}</strong>
+            <small>仅更改新下载的位置，已有模型留在原处。</small>
+            <div className="dl-line">
+              <button className="fh-btn primary" disabled={busy} onClick={() => select('library')}>
+                更改文件夹
+              </button>
+              {current && current.id !== 'default' && (
                 <button
                   className="fh-text"
-                  disabled={locked || m.in_use}
-                  onClick={() => ask({ op: 'storage.detach', id: m.id, name: m.name })}
+                  disabled={busy}
+                  onClick={() => select('library', { id: 'default', parts: [] })}
                 >
-                  <Unlink size={13} /> 取消关联
+                  恢复默认
                 </button>
+              )}
+            </div>
+            {changed && <small role="status">已更新模型库文件夹。</small>}
+          </>
+        )
+      ) : (
+        <>
+          <div className="dl-current">
+            <button className="fh-icon" aria-label="返回上一级" disabled={busy} onClick={back}>
+              <ArrowLeft />
+            </button>
+            <strong>
+              {root && location
+                ? [root.path, ...location.parts].join(root.path.includes('\\') ? '\\' : '/')
+                : '服务器文件夹'}
+            </strong>
+          </div>
+          <div className="dl-entries" key={JSON.stringify(location)}>
+            {!location
+              ? roots?.map((r) => (
+                  <button key={r.id} disabled={busy} onClick={() => navigate({ id: r.id, parts: [] })}>
+                    <FolderOpen />
+                    <span>{r.path}</span>
+                    <ChevronRight />
+                  </button>
+                ))
+              : contents && (
+                  <>
+                    {contents.folders.map((name) => (
+                      <button
+                        key={name}
+                        disabled={busy}
+                        onClick={() => navigate({ ...location, parts: [...location.parts, name] })}
+                      >
+                        <FolderOpen />
+                        <span>{name}</span>
+                        <ChevronRight />
+                      </button>
+                    ))}
+                    {files?.map((name) => (
+                      <button
+                        key={name}
+                        disabled={busy}
+                        onClick={() => select(mode, { ...location, parts: [...location.parts, name] })}
+                      >
+                        <FileBox />
+                        <span>{name}</span>
+                      </button>
+                    ))}
+                    {!contents.folders.length && !files?.length && (
+                      <small>{mode === 'gguf' ? '此处没有 GGUF 文件' : '没有子文件夹'}</small>
+                    )}
+                  </>
+                )}
+          </div>
+          {!error && (!roots || (location && !contents)) && <small>正在打开文件夹…</small>}
+          {!roots?.length && roots && <small>没有可用的服务器文件夹。</small>}
+          {location &&
+            contents &&
+            (mode === 'gguf' ? (
+              <small>选择 GGUF 文件，分片模型只需选择其中一片。</small>
+            ) : (
+              <div className="dl-line">
+                {(mode !== 'library' || root?.registered || location.parts.length > 0) && (
+                  <button className="fh-btn primary" disabled={busy} onClick={() => select(mode, location)}>
+                    <Check />
+                    选择此文件夹
+                  </button>
+                )}
+                {mode === 'library' && (
+                  <button className="fh-btn" disabled={busy} onClick={() => select(mode, location, true)}>
+                    <FolderPlus />
+                    新建并使用 FastLLM-Models
+                  </button>
+                )}
               </div>
-              <small>{m.file}</small>
-            </section>
-          ))}
+            ))}
         </>
+      )}
+      {busy && <small role="status">正在打开…</small>}
+      {error && (
+        <p className="fh-error" role="alert">
+          {error}
+        </p>
       )}
     </div>
   )

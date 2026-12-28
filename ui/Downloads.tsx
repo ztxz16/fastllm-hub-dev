@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowUp, CheckCheck, Download, HardDrive, Pause, Play, RotateCcw } from 'lucide-react'
+import { ArrowUp, CheckCheck, Download, Pause, Play, RotateCcw } from 'lucide-react'
 import {
   call,
   pollVisible,
@@ -43,14 +43,16 @@ export const activeDownload = (m: LocalModel) =>
   ['downloading', 'verifying', 'pausing', 'queued'].includes(m.status)
 export const hasTask = (m: LocalModel) =>
   !!m.task || activeDownload(m) || m.status === 'paused' || m.status === 'failed'
+function libraryFor(info: StudioState, model: LocalModel) {
+  return info.locations?.find((l) => (model.fixed && model.storage ? l.id === model.storage : l.default))
+}
 export function insufficientSpace(info: StudioState, m: LocalModel) {
   if (m.status === 'installed' || activeDownload(m)) return false
-  if (!info.locations?.length) return info.free_bytes != null && diskLeft(m, m.storage) > info.free_bytes
-  return info.locations.every(
-    (l) =>
-      (m.fixed && l.id !== m.storage) ||
-      !l.online ||
-      (l.free_bytes != null && diskLeft(m, l.id) > l.free_bytes - l.reserved),
+  const folder = libraryFor(info, m)
+  if (!folder) return !!info.locations?.length || (info.free_bytes != null && diskLeft(m) > info.free_bytes)
+  return (
+    !folder.online ||
+    (folder.free_bytes != null && diskLeft(m, folder.id) > folder.free_bytes - folder.reserved)
   )
 }
 const taskState = (m: LocalModel) =>
@@ -113,7 +115,6 @@ export function InstallPlan({
   runtime,
   advice,
   start,
-  nodes,
 }: {
   model: LocalModel
   includeDraft?: boolean
@@ -125,30 +126,23 @@ export function InstallPlan({
   confirm?: (op: FileCommand, m: LocalModel, options?: InstallOptions) => void
   runtime: () => void
   advice?: Advice
-  nodes: () => void
   start: (m: LocalModel, ticket: string, options: SetupOptions) => void
 }) {
   const installed = model.status === 'installed' && !repair
   const draft = info.drafts?.find((x) => x.id === model.draft_id)
-  const dest = installed && includeDraft && draft ? draft : model
-  const [storage, choose] = useState(() => {
-    const space = info.locations?.filter(
-      (l) => l.online && (l.free_bytes == null || l.free_bytes - l.reserved >= diskLeft(dest, l.id)),
-    )
-    return !dest.fixed && space?.length && !space.some((l) => l.id === dest.storage)
-      ? space[0].id
-      : dest.storage
-  })
+  const draftName = model.engine === 'fastdsv41' ? 'DSpark' : 'DFlash2'
+  const media = !!model.category && model.category !== 'text'
+  const fileOnly = media || model.download_only || model.draft
   const guided =
     info.guided &&
-    !model.draft &&
+    !fileOnly &&
     !repair &&
     info.engine.status === 'idle' &&
     (!info.setup || info.setup.stage === 'failed')
   const [withDraft, toggle] = useState(!!includeDraft)
   const [check, set] = useState<{ warning?: string | null }>()
   useEffect(() => {
-    if (repair || guided) return
+    if (repair || guided || fileOnly) return
     return pollVisible(
       (signal) => call('model.preflight', { id: model.id }, signal),
       (v) => {
@@ -160,10 +154,9 @@ export function InstallPlan({
         return false
       },
     )
-  }, [model.id, repair, guided])
-  const m = [...info.models, ...(info.drafts ?? [])].find(
-    (x) => x.id === model.id && x.revision === model.revision,
-  )
+  }, [model.id, repair, guided, fileOnly])
+  const inventory = [...info.models, ...(info.assets ?? []), ...(info.drafts ?? [])]
+  const m = inventory.find((x) => x.id === model.id && x.revision === model.revision)
   if (
     !m ||
     (m.local && !installed) ||
@@ -177,8 +170,8 @@ export function InstallPlan({
     !draft.local &&
     ['available', 'paused', 'failed'].includes(draft.status)
   const bundle = optional && withDraft ? draft : undefined
-  const location = info.locations?.find((l) => l.id === (dest.fixed ? dest.storage : storage))
-  const other = bundle?.fixed ? info.locations?.find((l) => l.id === bundle.storage) : location
+  const location = libraryFor(info, installed && bundle ? bundle : m)
+  const other = bundle ? libraryFor(info, bundle) : location
   const reserved = location?.reserved ?? info.downloads?.reserved ?? 0
   const free = location ? location.free_bytes : info.free_bytes
   const extra = bundle ? left(bundle) : 0
@@ -192,11 +185,14 @@ export function InstallPlan({
     ((free != null && mainDisk + (split ? 0 : extraDisk) > free - reserved) ||
       (split && other?.free_bytes != null && extraDisk > other.free_bytes - other.reserved))
   const offline =
-    transfer && (location?.online === false || other?.online === false || (!!storage && !location))
+    transfer &&
+    (location?.online === false ||
+      other?.online === false ||
+      (!!info.locations?.length && (!location || !other)))
   const fit = guided ? advice?.models?.[m.id] : undefined
   const pkg = fit?.level === 'blocked' ? undefined : fit?.package
   const warning = guided ? advice?.error || (fit?.level === 'blocked' ? fit.reason : '') : check?.warning
-  const waiting = [...info.models, ...(info.drafts ?? [])].some(activeDownload)
+  const waiting = inventory.some(activeDownload)
   const canSetup = guided && advice?.ticket && fit && fit.level !== 'blocked' && (m.supported || !!pkg)
   const options = { storage: transfer ? location?.id : undefined, draft_revision: bundle?.revision }
   return (
@@ -206,11 +202,14 @@ export function InstallPlan({
         <small>{m.local ? '只读导入 · 保留原目录' : m.repo + ' · ' + m.revision?.slice(0, 8)}</small>
       </div>
       <dl>
-        <dt>推理节点</dt>
-        <dd>
-          {info.os} · {m.engine}{' '}
-          {m.supported ? '已安装' : pkg ? 'v' + pkg.version + ' · SM' + pkg.sm : '待安装'}
-        </dd>
+        {!fileOnly && (
+          <>
+            <dt>运行环境</dt>
+            <dd>
+              {info.os} · {m.supported ? '已安装' : pkg ? 'v' + pkg.version + ' · SM' + pkg.sm : '待安装'}
+            </dd>
+          </>
+        )}
         {pkg && (
           <>
             <dt>引擎及依赖</dt>
@@ -226,23 +225,8 @@ export function InstallPlan({
             )}
           </>
         )}
-        <dt>{installed ? (bundle ? '草稿目录' : '本地权重') : '节点目录'}</dt>
-        <dd>
-          {!transfer ? (
-            m.file
-          ) : !repair && !dest.fixed && (info.locations?.length ?? 0) > 1 ? (
-            <select value={storage} aria-label="下载位置" onChange={(e) => choose(e.target.value)}>
-              {info.locations?.map((l) => (
-                <option key={l.id} disabled={!l.online} value={l.id}>
-                  {l.path}
-                  {l.default ? ' · 默认' : ''}
-                </option>
-              ))}
-            </select>
-          ) : (
-            (location?.path ?? info.directory)
-          )}
-        </dd>
+        <dt>{transfer ? (location?.default === false ? '原下载目录' : '模型库文件夹') : '本地权重'}</dt>
+        <dd>{transfer ? (location?.path ?? info.directory) : m.file}</dd>
         <dt>完整权重</dt>
         <dd>
           {fmt(m.size)} · {m.file_count} 个文件
@@ -276,21 +260,21 @@ export function InstallPlan({
             <dd>{fmt(reserved)}</dd>
           </>
         )}
-        {draft && !repair && (shared ? shared.options.speculative === 'dflash2' : !installed) && (
+        {draft && !repair && (shared ? shared.options.speculative === draftName.toLowerCase() : !installed) && (
           <>
             <dt>推测解码</dt>
             <dd>
               {shared && bundle ? (
-                'DFlash2 · 需补齐 ' + fmt(extra)
+                draftName + ' · 需补齐 ' + fmt(extra)
               ) : optional ? (
                 <label className="dl-draft">
                   <input type="checkbox" checked={withDraft} onChange={(e) => toggle(e.target.checked)} />
-                  同时下载 DFlash2 · {fmt(left(draft))}
+                  同时下载 {draftName} · {fmt(left(draft))}
                 </label>
               ) : draft.status === 'installed' ? (
-                'DFlash2 已就绪，可复用'
+                draftName + ' 已就绪，可复用'
               ) : activeDownload(draft) ? (
-                'DFlash2 已在队列'
+                draftName + ' 已在队列'
               ) : (
                 '草稿不可用，请检查文件'
               )}
@@ -317,6 +301,14 @@ export function InstallPlan({
       </dl>
       {repair ? (
         <p>逐文件校验，发现损坏时从 ModelScope 补齐。修复完成前无法启动，可能需要额外的单个分片空间。</p>
+      ) : fileOnly ? (
+        <p>
+          {m.download_only
+            ? '仅下载权重，当前版本的 Hub 不支持直接启动此格式。'
+            : media
+              ? '下载完成后，可在「新增启动项」中选择此模型。'
+              : '配套模块，随对应的主模型使用。'}
+        </p>
       ) : (
         <>
           {!shared && (
@@ -326,21 +318,21 @@ export function InstallPlan({
                   ? fit.reason +
                     (fit.host_mib ? ' · 建议可用主存约 ' + (fit.host_mib / 1024).toFixed(1) + ' GiB' : '')
                   : (guided ? !advice : !check)
-                    ? '正在检查节点引擎与显卡…'
-                    : '节点环境初筛通过，启动时会重新规划显存与并发。')}
+                    ? '正在检查引擎与显卡…'
+                    : '环境初筛通过，启动时会重新规划显存与并发。')}
             </p>
           )}
           {canSetup ? (
             <small>
               {pkg ? '先安装已签名清单中的引擎和运行库。' : ''}
               {installed ? '直接复用已有主模型。' : '优先校验本地文件，缺失或损坏时从 ModelScope 下载。'}
-              {shared ? '仅在本机方案与分享参数一致时启动。' : '节点将自动规划并启动，无合适方案时保留文件。'}
-              {bundle ? '将启用 DFlash2。' : ''}
+              {shared ? '仅在启动方案与分享参数一致时启动。' : 'Hub 将自动规划并启动，无合适方案时保留文件。'}
+              {bundle ? '将启用 ' + draftName + '。' : ''}
             </small>
           ) : (
             <small>
               {installed
-                ? '可在运行管理检查更新，或连接有兼容引擎的节点。'
+                ? '请在「运行管理」中检查并安装兼容引擎。'
                 : '仅从 ModelScope 下载权重，不会自动切换模型。'}
             </small>
           )}
@@ -348,17 +340,12 @@ export function InstallPlan({
           {installed && !guided && <small>请先结束当前模型或准备任务，再安装另一个引擎。</small>}
         </>
       )}
-      {offline && <p className="fh-error">目录不可用，请检查存储位置。</p>}
+      {offline && <p className="fh-error">文件夹不可用，请检查模型库路径或磁盘挂载。</p>}
       {short && <p className="fh-error">扣除队列预留后空间不足，请释放磁盘空间或暂停其他任务。</p>}
       <div className="fh-controls">
         <button className="fh-btn" onClick={close}>
           取消
         </button>
-        {warning && (
-          <button className="fh-btn" onClick={nodes}>
-            连接节点
-          </button>
-        )}
         {!m.supported && (warning || installed) && (
           <button className="fh-btn" onClick={runtime}>
             运行管理
@@ -367,7 +354,7 @@ export function InstallPlan({
         {!installed && confirm && (
           <button
             className={guided || warning ? 'fh-btn' : 'fh-btn primary'}
-            disabled={disabled || short || offline || (!repair && !guided && !check)}
+            disabled={disabled || short || offline || (!repair && !guided && !fileOnly && !check)}
             onClick={() =>
               confirm(repair ? 'model.repair' : info.downloads ? 'model.install' : 'model.download', m, {
                 storage: location?.id,
@@ -427,24 +414,8 @@ export function Downloads({
   remove: (m: LocalModel) => void
   launch: (m: LocalModel) => void
 }) {
-  const count = items.filter(activeDownload).length
   return (
     <div className="dl-list">
-      <div className="dl-storage">
-        <HardDrive />
-        <div>
-          <b>
-            {info.os} 节点 ·{' '}
-            {(info.locations?.length ?? 0) > 1 ? info.locations?.length + ' 个存储位置' : info.directory}
-          </b>
-          <small>
-            {count} 个任务进行中或排队 · 预计还需写入 {fmt(info.downloads?.reserved ?? 0)}
-            {(info.locations?.length ?? 0) < 2 &&
-              info.free_bytes != null &&
-              ' · 磁盘可用 ' + fmt(info.free_bytes)}
-          </small>
-        </div>
-      </div>
       {[...items]
         .sort((a, b) => rank(a) - rank(b))
         .map((m) => {
@@ -457,16 +428,18 @@ export function Downloads({
                 <div>
                   <h2>{m.name}</h2>
                   <small>
-                    {m.engine} · {label[op]} · {m.revision?.slice(0, 8)}
+                    {label[op]} · {fmt(m.size)}
                   </small>
                 </div>
-                <span className={'dl-status ' + s}>
-                  {s === 'done' && <CheckCheck />}
-                  {states[s]}
-                </span>
+                {(s === 'done' || s === 'failed') && (
+                  <span className={'dl-status ' + s}>
+                    {s === 'done' && <CheckCheck />}
+                    {states[s]}
+                  </span>
+                )}
               </div>
-              {(info.locations?.length ?? 0) > 1 && (
-                <small>{info.locations?.find((l) => l.id === m.storage)?.path}</small>
+              {libraryFor(info, m)?.default === false && (
+                <small>原下载目录 · {libraryFor(info, m)?.path}</small>
               )}
               {s !== 'done' && <TransferProgress m={m} />}
               {m.error && <div className="fh-error">{m.error}</div>}
@@ -517,12 +490,14 @@ export function Downloads({
                 )}
                 {s === 'done' &&
                   !m.draft &&
+                  !m.download_only &&
+                  (!m.category || m.category === 'text') &&
                   m.status === 'installed' &&
                   !info.engine.id &&
                   info.engine.status === 'idle' && (
                     <button className="fh-btn primary" disabled={busy} onClick={() => launch(m)}>
                       <Play />
-                      {m.supported ? '启动配置' : '安装引擎'}
+                      {m.supported ? '启动' : '安装引擎'}
                     </button>
                   )}
               </div>

@@ -3,27 +3,25 @@ import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
   ArrowUp,
+  ArrowLeft,
   Server,
   Check,
   ChevronDown,
   CircleAlert,
   Copy,
   Cpu,
-  Download,
   ExternalLink,
-  FolderOpen,
   Gauge,
-  Library,
   ChartNoAxesCombined,
   HardDrive,
   LoaderCircle,
   MessageSquare,
   MessageSquarePlus,
   PanelLeft,
-  Pause,
-  Play,
+  PanelsTopLeft,
+  Maximize2,
+  Minimize2,
   RefreshCcw,
-  Search,
   Settings2,
   Stethoscope,
   Square,
@@ -34,11 +32,8 @@ import {
   PenLine,
   Monitor,
   Box,
-  ListFilter,
   Blocks,
   ArrowRight,
-  FileDown,
-  CheckCheck,
   RotateCw,
 } from 'lucide-react'
 import {
@@ -51,27 +46,27 @@ import {
   type InstallOptions,
   type SetupOptions,
   type PlanChoice,
+  type LaunchPreset,
+  type MediaEdit,
+  type MediaModel,
 } from './api'
 import { agentRoute } from './agentThreads'
-import { matchesModel, modelLabel } from './metrics'
-import { ModelFit, nodeLabel, priority, useAdvice, explanation } from './ModelFit'
-import {
-  activeDownload,
-  Downloads,
-  hasTask,
-  InstallPlan,
-  fmt,
-  left,
-  TransferProgress,
-  type FileCommand,
-} from './Downloads'
+import { modelLabel } from './metrics'
+import { useAdvice } from './ModelFit'
+import { LibraryHome, RunningModels, useLaunchPresets, type LaunchEntry } from './Library'
+import { activeDownload, InstallPlan, type FileCommand } from './Downloads'
 import type { SharedLaunch } from './share'
+import { isResourceError, nextTitle } from './launchResources'
 import type { Entry } from '../vendor/fastllm-bench/core/catalog.js'
 import { useReplay } from './useReplay'
 import './studio.css'
 import './guide.css'
+import type { ModelPage } from './ModelManager'
+const ModelManager = lazy(() => import('./ModelManager'))
+const EntryPicker = lazy(() => import('./EntryPicker'))
+const MediaEditor = lazy(async () => ({ default: (await import('./Media')).MediaEditor }))
+const MediaLibrary = lazy(() => import('./Media'))
 const Storage = lazy(() => import('./Storage'))
-const Nodes = lazy(() => import('./Nodes'))
 const Doctor = lazy(() => import('./Doctor'))
 
 const LaunchPanel = lazy(async () => ({ default: (await import('./Launch')).LaunchPanel }))
@@ -82,7 +77,26 @@ const Agents = lazy(async () => ({ default: (await import('./Agents')).Agents })
 const AgentHome = lazy(async () => ({ default: (await import('./Agents')).AgentHome }))
 const UpdateCenter = lazy(async () => ({ default: (await import('./Agents')).UpdateCenter }))
 const ApiService = lazy(async () => ({ default: (await import('./ApiService')).ApiService }))
-type Page = 'chat' | 'library' | 'runtime' | 'dashboard' | 'agents' | 'api'
+type Page = 'chat' | 'library' | 'manage' | 'runtime' | 'dashboard' | 'agents' | 'api'
+function currentPage(): Page {
+  if (agentRoute()) return 'agents'
+  switch (location.hash) {
+    case '#chat':
+      return 'chat'
+    case '#agents':
+      return 'agents'
+    case '#api':
+      return 'api'
+    case '#dashboard':
+      return 'dashboard'
+    case '#manage':
+      return 'manage'
+    case '#runtime':
+      return 'runtime'
+    default:
+      return 'library'
+  }
+}
 type Turn = ChatMessage & { model?: string; output?: Answer }
 type Conversation = { id: string; title: string; turns: Turn[]; updated: number }
 const format = (n: number) =>
@@ -339,23 +353,34 @@ function ChatTurn({ turn, inflight, retry }: { turn: Turn; inflight: boolean; re
   )
 }
 export function Studio({ blocked }: { blocked: boolean }) {
-  const [page, setPage] = useState<Page>(
-    agentRoute() || location.hash === '#agents'
-      ? 'agents'
-      : location.hash === '#api'
-        ? 'api'
-        : location.hash === '#dashboard'
-          ? 'dashboard'
-          : 'chat',
-  )
+  const [page, setPage] = useState<Page>(currentPage)
   const [info, setInfo] = useState<StudioState>()
   const [connected, setOnline] = useState(true)
   const online = connected && !blocked
-  const [chosen, choose] = useState('')
   const [drawer, showDrawer] = useState(false)
   const [collapse, setCollapse] = useState(false)
+  const [racing, setRacing] = useState(() => read<string>('dashboard.skin', 'race') === 'race')
+  const [focus, setFocus] = useState(false)
+  useEffect(() => {
+    if (!focus) return
+    if (page !== 'dashboard' || !racing) {
+      setFocus(false)
+      return
+    }
+    const exit = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFocus(false)
+    }
+    window.addEventListener('keydown', exit)
+    return () => window.removeEventListener('keydown', exit)
+  }, [focus, page, racing])
   const [panel, setPanel] = useState<
     | 'models'
+    | 'external'
+    | 'confirmLaunch'
+    | 'deletePreset'
+    | 'addEntry'
+    | 'textEdit'
+    | 'mediaEdit'
     | 'options'
     | 'delete'
     | 'switch'
@@ -363,8 +388,6 @@ export function Studio({ blocked }: { blocked: boolean }) {
     | 'community'
     | 'reproduce'
     | 'storage'
-    | 'local'
-    | 'nodes'
     | 'doctor'
     | null
   >(null)
@@ -375,9 +398,16 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const reproducing = panel === 'reproduce'
   const [shared, setShared] = useState<SharedLaunch>()
   const [target, setTarget] = useState<LocalModel>()
+  const [editing, setEditing] = useState<LaunchPreset>()
+  const [openResources, setOpenResources] = useState(false)
+  const [suggestedTitle, setSuggestedTitle] = useState<string>()
+  const [mediaEdit, setMediaEdit] = useState<MediaEdit>()
+  const [toRemove, setToRemove] = useState<LaunchPreset | MediaModel>()
+  const [replacement, setReplacement] = useState<LaunchEntry>()
+  const [planning, setPlanning] = useState<LaunchEntry>()
+  const saved = useLaunchPresets(page === 'library' || page === 'manage', online && !!info)
   const [deleteId, setDeleteId] = useState('')
-  const [query, search] = useState('')
-  const [filter, restrict] = useState<'all' | 'local' | 'download'>('all')
+  const [filter, restrict] = useState<ModelPage>('managed')
   const [pending, lock] = useState(false)
   const [error, alert] = useState('')
   const [draft, write] = useState('')
@@ -386,15 +416,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
     const sync = () => {
       const agent = agentRoute()
       routeTo(agent)
-      setPage(
-        agent || location.hash === '#agents'
-          ? 'agents'
-          : location.hash === '#api'
-            ? 'api'
-            : location.hash === '#dashboard'
-              ? 'dashboard'
-              : 'chat',
-      )
+      setPage(currentPage())
       showDrawer(false)
       setPanel(null)
     }
@@ -415,8 +437,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const list = info?.models ?? [],
     engine = info?.engine
   const active = list.find((m) => m.id === engine?.id)
+  const model = active
   const installed = list.filter((m) => m.status === 'installed')
-  const inventory = [...list, ...(info?.drafts ?? [])]
+  const unavailable = saved.presets.filter((p) => !installed.some((m) => m.id === p.id))
+  const inventory = [...list, ...(info?.assets ?? []), ...(info?.drafts ?? [])]
   const download = inventory.find(activeDownload)
   const setup = info?.setup
   const preparing = !!setup && setup.stage !== 'failed'
@@ -428,55 +452,72 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const { advice, refreshAdvice } = useAdvice(
     info,
     online &&
-      (page === 'library' ||
-        page === 'chat' ||
+      ((page === 'manage' && filter === 'all') ||
         !!downloadCheck ||
-        panel === 'nodes' ||
         panel === 'import' ||
         panel === 'community' ||
         reproducing),
   )
-  const ranked =
-    info && advice?.models
-      ? [...list].sort((a, b) => priority(info, a, advice) - priority(info, b, advice))
-      : list
-  const recommended = info && ranked.find((m) => priority(info, m, advice) < 2 && m.status === 'available')
-  const first = !!info?.guided && !installed.length && !active && !download && !preparing
-  const noEngine =
-    first && !!advice && (advice.error || ranked.every((m) => advice.models?.[m.id]?.level === 'blocked'))
-  const resume = first && inventory.find((m) => m.status === 'paused' || m.status === 'failed')
-  const model =
-    (preparing ? list.find((m) => m.id === setup.id) : undefined) ??
-    list.find((m) => m.id === chosen) ??
-    active ??
-    ranked.find((m) => m.status === 'installed' && m.supported) ??
-    installed[0] ??
-    (download?.draft ? undefined : download) ??
-    recommended ??
-    list[0]
   const ready = engine?.status === 'ready',
     loading = engine?.status === 'loading' || engine?.status === 'stopping'
   const canChat =
-    online &&
-    ready &&
-    !replay.pending &&
-    active?.id === model?.id &&
-    (engine?.protocols?.includes('chat/completions') ?? true)
+    online && ready && !replay.pending && !!model && (engine?.protocols?.includes('chat/completions') ?? true)
   const chat = conversations.find((c) => c.id === current)
   const turns = chat?.turns ?? []
-  const filtered = (filter === 'download' ? inventory : ranked).filter(
-    (m) =>
-      (filter === 'all' || (filter === 'local' ? m.status === 'installed' : hasTask(m))) &&
-      matchesModel(m, query),
-  )
+  function updateMedia(next: StudioState) {
+    ++seq.current
+    setInfo(next)
+    refreshAdvice()
+  }
+  function openMedia(item: MediaEdit) {
+    setMediaEdit(item)
+    setPanel('mediaEdit')
+  }
+  function pickModel() {
+    if (!info) return null
+    return (
+      <Suspense fallback={<p>正在读取可用模型…</p>}>
+        <EntryPicker
+          info={info}
+          text={(m) => newEntry(m)}
+          media={(m) => openMedia({ model: m, create: true })}
+          download={() => manage('all')}
+          local={() => setPanel('external')}
+          share={() => setPanel('import')}
+          community={() => setPanel('community')}
+        />
+      </Suspense>
+    )
+  }
+  function mediaLibrary() {
+    if (!info?.media || (!info.media.models.length && !info.media.error)) return null
+    return (
+      <Suspense fallback={<p>正在读取媒体模型…</p>}>
+        <MediaLibrary
+          data={info.media}
+          textReady={ready}
+          disabled={!online || pending || loading || preparing}
+          refresh={updateMedia}
+          open={openMedia}
+          remove={(m) => {
+            setToRemove(m)
+            setPanel('deletePreset')
+          }}
+        />
+      </Suspense>
+    )
+  }
+  function manage(tab: typeof filter) {
+    restrict(tab)
+    go('manage')
+  }
   function go(p: Page) {
     setPage(p)
-    if (route || location.protocol.startsWith('http')) {
-      const hash = p === 'agents' ? '#agents' : p === 'dashboard' ? '#dashboard' : p === 'api' ? '#api' : ''
-      if (location.hash !== hash) {
-        if (route) history.pushState(null, '', hash || location.pathname + location.search)
-        else history.replaceState(null, '', hash || location.pathname + location.search)
-      }
+    const hash = p === 'library' ? '' : '#' + p
+    if (location.hash !== hash) {
+      const url = hash || location.pathname + location.search
+      if (route || (page === 'library' && p === 'manage')) history.pushState(null, '', url)
+      else history.replaceState(null, '', url)
     }
     routeTo(null)
     showDrawer(false)
@@ -491,18 +532,53 @@ export function Studio({ blocked }: { blocked: boolean }) {
     go('chat')
     setTimeout(() => input.current?.focus(), 50)
   }
-  function configureLaunch(m: LocalModel, preset?: SharedLaunch) {
+  function configureLaunch(m: LocalModel, preset?: SharedLaunch, editing?: LaunchPreset, resources = false) {
+    setOpenResources(resources)
     setShared(preset)
+    setEditing(editing)
     setTarget(m)
     setPanel('switch')
   }
-  function openModel(m: LocalModel) {
-    if (active && active.id !== m.id) {
-      configureLaunch(m)
-      return
+  function newEntry(model: LocalModel, copy?: LaunchPreset) {
+    const name = nextTitle(
+      copy ? copy.name + ' 副本' : '日常对话',
+      saved.presets.filter((p) => p.id === model.id).map((p) => p.name),
+    )
+    showLaunch({ model, preset: { id: model.id, name: '', options: copy?.options ?? {} } }, false, name)
+  }
+  function showLaunch({ model, preset }: LaunchEntry, resources = false, title?: string) {
+    setSuggestedTitle(title)
+    setEditing(preset)
+    setOpenResources(resources)
+    setShared(undefined)
+    setTarget(model)
+    setPanel('textEdit')
+  }
+  function confirmDeleteConfig(p: LaunchPreset) {
+    setToRemove(p)
+    setPanel('deletePreset')
+  }
+  async function deleteConfig(p: LaunchPreset | MediaModel) {
+    if (pending) return
+    lock(true)
+    setPanel(null)
+    try {
+      if ('group' in p) updateMedia(await call('media.remove', { id: p.id }))
+      else {
+        await call('preset.delete', { id: p.id, name: p.name })
+        saved.reload()
+      }
+    } catch (e) {
+      alert(String(e))
+    } finally {
+      lock(false)
     }
-    choose(m.id)
-    go('chat')
+  }
+  function startEntry(item: LaunchEntry) {
+    if (active) {
+      setReplacement(item)
+      setPanel('confirmLaunch')
+    } else void control('engine.start', item.model, { quick: item })
   }
   useEffect(() => {
     let id: number
@@ -517,7 +593,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
         setOnline(true)
         return (s.setup && s.setup.stage !== 'failed') ||
           s.models.some(activeDownload) ||
+          s.assets?.some(activeDownload) ||
           s.drafts?.some(activeDownload) ||
+          s.media?.models.some((m) => m.status === 'loading' || m.status === 'stopping') ||
+          s.media?.agent.status === 'checking' ||
           s.engine.status === 'loading'
           ? 450
           : 2000
@@ -556,15 +635,42 @@ export function Studio({ blocked }: { blocked: boolean }) {
   async function control(
     method: 'engine.start' | 'engine.stop' | FileCommand | 'switch',
     m: LocalModel,
-    selection?: PlanChoice,
-    options?: InstallOptions,
+    config: { selection?: PlanChoice; options?: InstallOptions; quick?: LaunchEntry } = {},
   ) {
     if (pending) return
+    const { quick, options } = config
+    let selection = config.selection
     lock(true)
     alert('')
     setPanel(null)
     ++seq.current
     try {
+      if (quick) {
+        setPlanning(quick)
+        const { plan_id } = await call('engine.plan', { id: m.id, options: quick.preset?.options ?? {} })
+        let preview = await call('engine.plan.read', { id: plan_id })
+        const deadline = Date.now() + 120000
+        while (preview.status === 'planning') {
+          if (Date.now() > deadline) throw Error('检查启动配置超时，请稍后重试。')
+          await delay(200)
+          preview = await call('engine.plan.read', { id: plan_id })
+        }
+        if (!preview.plans.length) {
+          showLaunch(quick)
+          return
+        }
+        // Do not interrupt a model started by another client while we were planning.
+        const latest = await call('studio.state', null)
+        if (
+          latest.engine.status !== (engine?.status ?? 'idle') ||
+          latest.engine.instance !== engine?.instance ||
+          latest.engine.id !== engine?.id
+        ) {
+          setInfo(latest)
+          throw Error('运行中的模型已变化，请重新选择。')
+        }
+        selection = { plan_id, candidate: 0 }
+      }
       if (method === 'switch') {
         if (!active || busy || !ready) return
         const stopped = await call('engine.stop', { id: active.id })
@@ -573,7 +679,12 @@ export function Studio({ blocked }: { blocked: boolean }) {
       }
       const s =
         method === 'engine.start'
-          ? await call(method, selection ? { id: m.id, ...selection } : { id: m.id, context: 16384 })
+          ? await call(
+              method,
+              selection
+                ? { id: m.id, ...selection, preset: quick?.preset?.name || undefined }
+                : { id: m.id, context: 16384 },
+            )
           : method === 'model.install'
             ? await call(method, { id: m.id, revision: m.revision!, ...options })
             : method === 'model.repair'
@@ -582,13 +693,14 @@ export function Studio({ blocked }: { blocked: boolean }) {
       ++seq.current
       setInfo(s)
       setOnline(true)
-      if (method === 'engine.start') {
-        choose(m.id)
-        if (!active) go('chat')
-      }
+      if (method === 'engine.start' && page === 'manage') go('library')
     } catch (e) {
-      alert(String(e).replace(/^Error: /, ''))
+      const message = String(e).replace(/^Error: /, '')
+      if (quick && !selection && isResourceError(message)) showLaunch(quick, true)
+      else if (quick && message.includes('兼容启动')) showLaunch(quick)
+      else alert(message)
     } finally {
+      setPlanning(undefined)
       lock(false)
     }
   }
@@ -611,7 +723,6 @@ export function Studio({ blocked }: { blocked: boolean }) {
       ++seq.current
       setInfo(state)
       if (m) {
-        choose(m.id)
         if (reproducing && options?.shared && reference && autoMeasure && state.setup?.token) {
           replay.schedule(reference, state.setup.token)
           go('dashboard')
@@ -631,19 +742,15 @@ export function Studio({ blocked }: { blocked: boolean }) {
     return m.status === 'paused' || m.status === 'failed' || (m.status === 'available' && m.bytes > 0)
   }
   function viewQueue() {
-    search('')
-    restrict('download')
-    go('library')
+    manage('download')
   }
   async function removeWeight(m: LocalModel) {
-    if (pending || !m.revision) return
+    if (pending || (!m.imported && !m.revision)) return
     lock(true)
     try {
-      const state = await call('model.remove', {
-        id: m.id,
-        revision: m.revision,
-        partial: clearPartial(m),
-      })
+      const state = m.imported
+        ? await call('storage.detach', { id: m.id })
+        : await call('model.remove', { id: m.id, revision: m.revision!, partial: clearPartial(m) })
       ++seq.current
       setInfo(state)
       alert('')
@@ -653,117 +760,6 @@ export function Studio({ blocked }: { blocked: boolean }) {
       askRemove(undefined)
       lock(false)
     }
-  }
-  function draftActions(m: LocalModel) {
-    const d = info?.drafts?.find((d) => d.id === m.draft_id)
-    if (!d) return null
-    const installed = d.status === 'installed'
-    return (
-      <div className="fh-weight-meta dl-component">
-        <span>
-          DFlash2 ·{' '}
-          {installed
-            ? d.local
-              ? '本地只读'
-              : '已安装'
-            : activeDownload(d)
-              ? '任务进行中'
-              : d.status === 'invalid'
-                ? '不可用'
-                : format(d.size)}
-        </span>
-        {activeDownload(d) ? (
-          <button onClick={viewQueue}>查看任务</button>
-        ) : d.local ? (
-          <button onClick={() => setPanel('storage')}>存储管理</button>
-        ) : (
-          <>
-            {installed && (
-              <button disabled={pending || d.in_use} onClick={() => control('model.verify', d)}>
-                校验草稿
-              </button>
-            )}
-            {!installed && (d.status !== 'invalid' || d.managed) && (
-              <button
-                disabled={pending || (!!d.in_use && d.status === 'invalid')}
-                onClick={() => checkDownload({ model: d, repair: d.status === 'invalid' })}
-              >
-                {d.status === 'invalid' ? '修复草稿' : d.bytes ? '继续下载草稿' : '下载草稿'}
-              </button>
-            )}
-            {(d.managed || (clearPartial(d) && d.bytes > 0)) && (
-              <button disabled={pending || d.in_use} onClick={() => askRemove(d)}>
-                {d.managed ? '移除草稿' : '清除草稿缓存'}
-              </button>
-            )}
-          </>
-        )}
-      </div>
-    )
-  }
-  function modelAction(m: LocalModel) {
-    if (m.id === engine?.id)
-      return (
-        <button
-          disabled={pending || busy || engine.status === 'stopping'}
-          className="fh-btn"
-          onClick={() => control('engine.stop', m)}
-        >
-          {loading ? <LoaderCircle className="fh-spin" /> : <Square />}
-          {loading ? '取消启动' : engine.attached ? '断开连接' : '停止模型'}
-        </button>
-      )
-    if (m.status === 'installed')
-      return (
-        <button
-          disabled={pending || preparing || loading || busy || !online}
-          title={!m.supported ? '检查可用引擎与运行库' : ''}
-          className="fh-btn primary"
-          onClick={() => (m.supported ? configureLaunch(m) : checkDownload({ model: m }))}
-        >
-          <Play />
-          {!m.supported ? '安装引擎' : active ? '切换模型' : '启动模型'}
-        </button>
-      )
-    if (activeDownload(m))
-      return (
-        <button
-          disabled={m.status === 'pausing' || pending}
-          className="fh-btn"
-          onClick={() => control('model.pause', m)}
-        >
-          <Pause />
-          {m.status === 'pausing' ? '暂停中' : m.status === 'queued' ? '暂停排队' : '暂停任务'}
-        </button>
-      )
-    if (m.status === 'invalid')
-      return m.managed ? (
-        <button
-          className="fh-btn primary"
-          disabled={pending || !online}
-          onClick={() => checkDownload({ model: m, repair: true })}
-        >
-          检查并修复
-        </button>
-      ) : (
-        <span className="fh-error">请检查模型目录</span>
-      )
-    return (
-      <button
-        className="fh-btn primary"
-        disabled={pending || !online}
-        onClick={() => checkDownload({ model: m })}
-      >
-        <Download />
-        {m.status === 'failed'
-          ? '重试下载'
-          : m.status === 'paused' || m.bytes > 0
-            ? '继续下载'
-            : download
-              ? '加入队列'
-              : '下载模型'}
-      </button>
-    )
   }
   async function send(retry = false) {
     if (!canChat || !model || busy) return
@@ -853,9 +849,9 @@ export function Studio({ blocked }: { blocked: boolean }) {
     </span>
   )
   const modelMenu = (
-    <button disabled={busy} className="fh-select" onClick={() => setPanel('models')}>
+    <button disabled={busy} aria-label="选择模型" className="fh-select" onClick={() => setPanel('models')}>
       <ModelMark />
-      {first ? '选择模型' : (model?.name ?? '选择模型')}
+      {ready ? model?.name : '选择模型'}
       <ChevronDown />
     </button>
   )
@@ -908,13 +904,9 @@ export function Studio({ blocked }: { blocked: boolean }) {
       <div className="fh-note">
         {canChat
           ? model.engine + ' 推理 · 对话保存在此客户端'
-          : preparing
-            ? '节点正在准备模型，完成后即可对话'
-            : model?.status === 'installed' && !model.supported
-              ? '安装兼容引擎后即可启动已有模型'
-              : model?.status === 'installed'
-                ? '选择上方的启动模型，即可开始对话'
-                : '从模型库下载一个模型，或继续未完成的下载'}
+          : preparing || loading
+            ? '模型就绪后即可发送消息'
+            : '请在模型库启动支持对话的模型'}
       </div>
     </div>
   )
@@ -929,7 +921,14 @@ export function Studio({ blocked }: { blocked: boolean }) {
     )
   }
   return (
-    <div className={'fh ' + (drawer ? 'drawer ' : '') + (collapse ? 'collapsed' : '')}>
+    <div
+      className={
+        'fh ' +
+        (drawer ? 'drawer ' : '') +
+        (collapse ? 'collapsed ' : '') +
+        (page === 'dashboard' && racing ? 'fh-race' + (focus ? ' race-focus' : '') : '')
+      }
+    >
       {drawer && <button aria-label="关闭侧栏" className="fh-scrim" onClick={() => showDrawer(false)} />}
       <div className="fh-side">
         <div className="fh-side-top">
@@ -946,29 +945,30 @@ export function Studio({ blocked }: { blocked: boolean }) {
             <PanelLeft />
           </button>
         </div>
-        <button className="fh-new" disabled={busy} onClick={newChat}>
-          <MessageSquarePlus />
-          新建对话
-        </button>
         <div className="fh-nav">
           {(
             [
+              ['library', '模型库', Box],
               ['chat', '对话', MessageSquare],
               ['agents', 'Agent', Blocks],
               ['dashboard', '仪表盘', ChartNoAxesCombined],
               ['api', 'API 服务', Server],
-              ['library', '模型库', Box],
             ] as const
           ).map(([k, title, Icon]) => (
-            <button key={k} className={page === k ? 'selected' : ''} onClick={() => go(k)}>
+            <button
+              key={k}
+              className={page === k || (k === 'library' && page === 'manage') ? 'selected' : ''}
+              onClick={() => go(k)}
+            >
               <Icon />
               {title}
-              {k === 'library' && (
-                <span>{download ? <LoaderCircle className="fh-spin" /> : installed.length}</span>
-              )}
             </button>
           ))}
         </div>
+        <button className="fh-new" disabled={busy} onClick={newChat}>
+          <MessageSquarePlus />
+          新建对话
+        </button>
         <div className="fh-history">
           <div className="fh-section-name">最近对话</div>
           {conversations.length ? (
@@ -1018,10 +1018,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
                   : info?.os === 'linux'
                     ? 'Linux'
                     : (info?.os ?? 'FastLLM Hub')}{' '}
-                · {active?.engine ?? (info?.node_port ? '节点 ' + info.node_port : 'FastLLM Hub')}
+                · {page === 'library' || page === 'manage' ? 'FastLLM Hub' : active?.engine ?? 'FastLLM Hub'}
               </strong>
               <small>
-                {online && info ? (ready ? '模型就绪' : '节点已连接') : online ? '连接中' : '连接中断'} · v
+                {online && info ? (ready ? '模型就绪' : '服务就绪') : online ? '连接中' : '连接中断'} · v
                 {info?.version ?? '—'}
               </small>
             </div>
@@ -1044,6 +1044,11 @@ export function Studio({ blocked }: { blocked: boolean }) {
             </button>
             {page === 'chat' ? (
               modelMenu
+            ) : page === 'manage' ? (
+              <button className="lib-back" onClick={() => go('library')}>
+                <ArrowLeft />
+                返回启动项
+              </button>
             ) : (
               <strong>
                 {page === 'agents'
@@ -1057,25 +1062,64 @@ export function Studio({ blocked }: { blocked: boolean }) {
                         : '运行管理'}
               </strong>
             )}
-            {page === 'chat' && model?.id === active?.id && status}
+            {page === 'chat' && active && status}
           </div>
           <div className="fh-controls">
-            {page === 'chat' && !canChat && !turns.length ? null : page === 'chat' &&
-              model &&
-              (!active || model.id === active.id) ? (
-              modelAction(model)
-            ) : page === 'chat' && active ? (
-              <button className="fh-btn" onClick={() => openModel(active)}>
-                切回 {active.name}
-              </button>
-            ) : null}
-            {page === 'agents' ? (
-              <button className="fh-btn" onClick={() => go('runtime')}>
+            {page === 'dashboard' && (
+              <>
+                <div className="db-skins" role="group" aria-label="仪表盘皮肤">
+                  {(['classic', 'race'] as const).map((skin) => (
+                    <button
+                      key={skin}
+                      aria-pressed={racing === (skin === 'race')}
+                      onClick={() => {
+                        setRacing(skin === 'race')
+                        try {
+                          localStorage.setItem('fastllm-hub.dashboard.skin', JSON.stringify(skin))
+                        } catch {
+                          /* Storage may be disabled in a private web view. */
+                        }
+                      }}
+                    >
+                      {skin === 'race' ? (
+                        <>
+                          <Gauge />
+                          赛道
+                        </>
+                      ) : (
+                        <>
+                          <PanelsTopLeft />
+                          经典
+                        </>
+                      )}
+                    </button>
+                  ))}
+                </div>
+                {racing && (
+                  <button
+                    className="fh-icon race-zoom"
+                    aria-label={focus ? '退出专注模式' : '专注模式'}
+                    title={focus ? '退出专注模式 (Esc)' : '专注模式'}
+                    aria-pressed={focus}
+                    onClick={() => setFocus(!focus)}
+                  >
+                    {focus ? <Minimize2 /> : <Maximize2 />}
+                  </button>
+                )}
+              </>
+            )}
+            {page === 'agents' && (
+              <button
+                className="fh-btn lib-top-model"
+                aria-label="选择模型"
+                onClick={() => setPanel('models')}
+              >
                 <Cpu />
-                {modelLabel(active) ?? '运行管理'}
-                {ready ? ' · 运行中' : ''}
+                <span>{ready ? active?.name : '选择模型'}</span>
+                <ChevronDown />
               </button>
-            ) : (
+            )}
+            {page === 'chat' && (
               <button className="fh-icon" aria-label="参数设置" onClick={() => setPanel('options')}>
                 <Settings2 />
               </button>
@@ -1194,125 +1238,22 @@ export function Studio({ blocked }: { blocked: boolean }) {
               <div className="fh-center">
                 <div className="fh-hero">
                   <Wave />
-                  <h1>
-                    {canChat
-                      ? '今天想聊些什么？'
-                      : preparing
-                        ? '正在准备模型'
-                        : loading
-                          ? '正在启动模型'
-                          : first
-                            ? '欢迎使用 FastLLM Hub'
-                            : '从本地模型开始'}
-                  </h1>
+                  <h1>{canChat ? '今天想聊些什么？' : preparing || loading ? '正在准备模型' : '开始对话'}</h1>
                   <div className="fh-sub">
                     {canChat
-                      ? model.name + ' 已就绪，消息由当前推理服务处理。'
-                      : preparing
-                        ? '保持推理节点运行，准备完成后即可在这里对话。'
-                        : first
-                          ? advice?.error
-                            ? '当前节点还不能直接运行模型。可以连接其他节点，或在模型库检查兼容性。'
-                            : nodeLabel(advice)
-                          : loading
-                            ? (active?.name ?? '模型') + ' 就绪后即可对话。'
-                            : download
-                              ? '可在下载任务中查看进度。'
-                              : !model?.supported
-                                ? '已有权重可直接复用，先检查并安装匹配的引擎。'
-                                : model?.status === 'installed'
-                                  ? model.name + ' 已安装，启动后即可对话。'
-                                  : '选择并下载模型，即可开始对话。'}
+                      ? model.name + ' 已就绪'
+                      : preparing || loading
+                        ? '模型就绪后即可发送消息。'
+                        : ready
+                          ? '当前模型暂不支持对话，请切换模型。'
+                          : '先在模型库启动一个模型，再回来对话。'}
                   </div>
-                  {first && advice && !recommended && !advice.error && (
-                    <p className="guide-empty">
-                      {noEngine
-                        ? '当前节点没有可直接运行的兼容方案。可连接其他节点，或在模型库查看原因。'
-                        : '暂无可直接推荐的模型。请在模型库检查可用内存、磁盘和启动要求。'}
-                    </p>
-                  )}
-                  {resume && (
-                    <button className="fh-text" onClick={viewQueue}>
-                      继续未完成的下载 · {resume.name}
-                    </button>
-                  )}
-                  {first && recommended && (
-                    <div className="guide-pick">
-                      <div>
-                        <small>推荐模型 · {format(recommended.size)}</small>
-                        <strong>{recommended.name}</strong>
-                        <small>{explanation(advice!.models![recommended.id])}</small>
-                      </div>
-                      <button
-                        className="fh-btn primary"
-                        disabled={pending || !online}
-                        onClick={() => checkDownload({ model: recommended })}
-                      >
-                        查看安装方案
-                        <ArrowRight />
-                      </button>
-                    </div>
-                  )}
-                  {preparing && download ? (
-                    <TransferProgress m={download} />
-                  ) : (
-                    model && hasTask(model) && model.task?.status !== 'done' && <TransferProgress m={model} />
-                  )}
-                  {!canChat && (
+                  {!canChat && !preparing && !loading && (
                     <div className="fh-controls fh-center-actions">
-                      {preparing || first ? null : download && !active && !installed.length ? (
-                        <button className="fh-btn primary" onClick={viewQueue}>
-                          查看下载任务
-                        </button>
-                      ) : model && (!active || active.id === model.id) ? (
-                        modelAction(model)
-                      ) : active ? (
-                        <button className="fh-btn primary" onClick={() => openModel(active)}>
-                          切回 {active.name}
-                        </button>
-                      ) : (
-                        <button className="fh-btn" onClick={() => go('runtime')}>
-                          查看运行管理
-                        </button>
-                      )}
-                      <button
-                        className={'fh-btn' + (first && !recommended && !noEngine ? ' primary' : '')}
-                        onClick={() => {
-                          restrict('all')
-                          search('')
-                          go('library')
-                        }}
-                      >
-                        浏览模型库
+                      <button className="fh-btn primary" onClick={() => go('library')}>
+                        前往模型库
                         <ArrowRight />
                       </button>
-                      {first && info.locations && (
-                        <button className="fh-btn" onClick={() => setPanel('local')}>
-                          <FolderOpen />
-                          导入本地模型
-                        </button>
-                      )}
-                      {first && (
-                        <button className="fh-btn" onClick={() => setPanel('community')}>
-                          <Library />
-                          社区配置
-                        </button>
-                      )}
-                      {first && (
-                        <button className="fh-btn" onClick={() => setPanel('import')}>
-                          <FileDown />
-                          导入分享码
-                        </button>
-                      )}
-                      {!active && !preparing && (
-                        <button
-                          className={'fh-btn' + (noEngine ? ' primary' : '')}
-                          onClick={() => setPanel('nodes')}
-                        >
-                          <Server />
-                          连接节点
-                        </button>
-                      )}
                     </div>
                   )}
                   {canChat && (
@@ -1334,11 +1275,28 @@ export function Studio({ blocked }: { blocked: boolean }) {
                 </div>
               </div>
             )}
-            {!first && composer}
+            {canChat || busy || loading || preparing
+              ? composer
+              : !!turns.length && (
+                  <div className="fh-controls fh-center-actions">
+                    <button className="fh-btn primary" onClick={() => go('library')}>
+                      前往模型库启动模型
+                      <ArrowRight />
+                    </button>
+                  </div>
+                )}
           </>
         ) : (
           <div className="fh-scroll" key={page}>
             <div className="fh-container">
+              {(page === 'library' || page === 'manage') && saved.error && (
+                <div className="lib-warning" role="alert">
+                  无法读取启动配置 · {saved.error}
+                  <button className="fh-text" onClick={saved.reload}>
+                    重试
+                  </button>
+                </div>
+              )}
               {page === 'agents' ? (
                 <Suspense fallback={<p>正在加载 Agent 列表…</p>}>
                   <AgentHome />
@@ -1349,251 +1307,65 @@ export function Studio({ blocked }: { blocked: boolean }) {
                 </Suspense>
               ) : page === 'dashboard' ? (
                 <Suspense fallback={<p>正在加载仪表盘…</p>}>
-                  <Dashboard info={info} go={go} replay={replay.task} dismiss={replay.cancel} />
+                  <Dashboard
+                    info={info}
+                    go={go}
+                    replay={replay.task}
+                    dismiss={replay.cancel}
+                    racing={racing}
+                  />
                 </Suspense>
               ) : page === 'library' ? (
-                <>
-                  <div className="fh-heading guide-heading">
-                    <div>
-                      <h1>模型库</h1>
-                      <p>
-                        从 ModelScope 下载到推理节点
-                        {info?.free_bytes != null && ' · 默认盘可用 ' + format(info.free_bytes)}
-                      </p>
-                    </div>
-                    {info?.locations && (
-                      <button className="fh-btn" disabled={!online} onClick={() => setPanel('local')}>
-                        <FolderOpen />
-                        导入本地模型
-                      </button>
-                    )}
-                    {info?.locations && (
-                      <button className="fh-btn" disabled={!online} onClick={() => setPanel('storage')}>
-                        <HardDrive />
-                        存储管理
-                      </button>
-                    )}
-                    <button className="fh-btn" disabled={!info} onClick={() => setPanel('community')}>
-                      <Library />
-                      社区配置
-                    </button>
-                    <button className="fh-btn" disabled={!online || !info} onClick={() => setPanel('import')}>
-                      <FileDown />
-                      导入分享码
-                    </button>
-                    <label className="fh-search">
-                      <Search />
-                      <input
-                        type="search"
-                        value={query}
-                        onChange={(e) => search(e.target.value)}
-                        placeholder="搜索模型或量化格式"
-                      />
-                    </label>
-                  </div>
-                  {filter !== 'download' && (
-                    <Suspense fallback={null}>
-                      <ModelFit
-                        advice={advice}
-                        refresh={refreshAdvice}
-                        info={info}
-                        select={(q) => {
-                          restrict('all')
-                          search(q)
-                        }}
-                      />
-                    </Suspense>
-                  )}
-                  {info?.downloads?.error && <p className="fh-error">{info.downloads.error}</p>}
-                  <div className="fh-tabs">
-                    {(
-                      [
-                        ['all', '全部模型', list.length],
-                        ['local', '已安装', installed.length],
-                        ['download', '下载任务', inventory.filter(hasTask).length],
-                      ] as const
-                    ).map(([k, t, n]) => (
-                      <button
-                        className={filter === k ? 'selected' : ''}
-                        key={k}
-                        onClick={() => {
-                          restrict(k)
-                          search('')
-                        }}
-                      >
-                        {t}
-                        <small>{n}</small>
-                      </button>
-                    ))}
-                    {download && filter !== 'download' && (
-                      <button className="dl-shortcut" onClick={viewQueue}>
-                        <LoaderCircle className="fh-spin" />
-                        {inventory.filter(activeDownload).length} 项 ·{' '}
-                        {format(inventory.reduce((n, m) => n + (m.speed || 0), 0))}/s
-                      </button>
-                    )}
-                  </div>
-                  {filter === 'download' && info && filtered.length ? (
-                    <Downloads
-                      items={filtered}
-                      info={info}
-                      disabled={pending || !online}
-                      control={control}
-                      plan={(model, repair) => checkDownload({ model, repair })}
-                      remove={askRemove}
-                      launch={(m) => (m.supported ? configureLaunch(m) : checkDownload({ model: m }))}
-                    />
-                  ) : (
-                    <div className="fh-models">
-                      {filtered.map((m) => (
-                        <section key={m.id} className="fh-card">
-                          <div className="fh-row">
-                            <div className="fh-controls">
-                              <ModelMark />
-                              <div>
-                                <h2>{m.name}</h2>
-                                <small>
-                                  {m.engine} · {m.quant}
-                                  {m.size ? ' · ' + format(m.size) : ''}
-                                </small>
-                              </div>
-                            </div>
-                            {m.id === engine?.id ? (
-                              status
-                            ) : m.local ? (
-                              <small title={m.file}>本地权重</small>
-                            ) : m.status === 'installed' ? (
-                              <span className="fh-local">
-                                <CheckCheck />
-                                已安装
-                              </span>
-                            ) : null}
-                          </div>
-                          <p>{m.intro}</p>
-                          {advice?.models?.[m.id] && priority(info, m, advice) !== 6 && (
-                            <div className={'guide-fit ' + advice.models[m.id].level}>
-                              <b>
-                                {
-                                  {
-                                    gpu: '推荐运行',
-                                    hybrid: '可评估混推',
-                                    review: '需复核',
-                                    blocked: '暂不可用',
-                                  }[advice.models[m.id].level]
-                                }
-                              </b>
-                              {explanation(advice.models[m.id])}
-                            </div>
-                          )}
-                          {info && priority(info, m, advice) === 6 && m.status !== 'invalid' && (
-                            <small className="fh-error">可用存储空间不足或目录离线</small>
-                          )}
-                          {!m.local && m.revision && (
-                            <div className="fh-weight-meta">
-                              <a
-                                href={'https://www.modelscope.cn/models/' + m.repo}
-                                target="_blank"
-                                rel="noreferrer"
-                                title={m.repo + '@' + m.revision}
-                              >
-                                ModelScope · {m.revision.slice(0, 8)} <ExternalLink />
-                              </a>
-                              {m.verified && <span>SHA-256 通过</span>}
-                              {(m.status === 'installed' || (m.status === 'invalid' && m.managed)) &&
-                                !activeDownload(m) &&
-                                m.id !== engine?.id && (
-                                  <button onClick={() => control('model.verify', m)} disabled={pending}>
-                                    校验文件
-                                  </button>
-                                )}
-                              {m.id !== engine?.id &&
-                                !activeDownload(m) &&
-                                (m.managed || (clearPartial(m) && m.bytes > 0)) && (
-                                  <button disabled={pending} onClick={() => askRemove(m)}>
-                                    {clearPartial(m) ? '清除缓存' : '移除'}
-                                  </button>
-                                )}
-                            </div>
-                          )}
-                          {(m.status === 'installed' || m.imported) && (
-                            <div className="fh-weight-meta dl-path">
-                              <span title={m.file}>{m.file}</span>
-                              {m.imported && <button onClick={() => setPanel('storage')}>管理关联</button>}
-                            </div>
-                          )}
-                          {draftActions(m)}
-                          {hasTask(m) && m.task?.status !== 'done' && <TransferProgress m={m} />}
-                          {m.error && <div className="fh-error">{m.error}</div>}
-                          <div className="fh-row fh-card-foot">
-                            {m.id === engine?.id && ready ? (
-                              <button className="fh-text" onClick={() => openModel(m)}>
-                                <MessageSquare />
-                                开始对话
-                              </button>
-                            ) : m.status === 'installed' ? (
-                              <small title={m.file}>{m.supported ? '权重已就绪' : '待配置引擎'}</small>
-                            ) : m.local ? (
-                              <small title={m.file}>请检查节点目录</small>
-                            ) : (
-                              <small>
-                                {m.reuse
-                                  ? '可复用 ' + fmt(m.reuse.bytes) + ' · 还需下载 ' + fmt(left(m))
-                                  : m.bytes
-                                    ? '剩余 ' + format(m.size - m.bytes)
-                                    : '支持断点续传'}
-                              </small>
-                            )}
-                            {modelAction(m)}
-                          </div>
-                        </section>
-                      ))}
-                    </div>
-                  )}
-                  {!filtered.length && (
-                    <div className="fh-blank">
-                      <ListFilter />
-                      <h2>
-                        {query
-                          ? '没有符合条件的模型'
-                          : filter === 'download'
-                            ? '暂无下载任务'
-                            : '尚未下载模型'}
-                      </h2>
-                      <button
-                        className="fh-text"
-                        onClick={() => {
-                          restrict('all')
-                          search('')
-                        }}
-                      >
-                        查看全部模型
-                      </button>
-                    </div>
-                  )}
-                  {filter !== 'download' && (
-                    <div className="fh-storage">
-                      <FolderOpen />
-                      <div>
-                        下载目录<small>{info.directory}</small>
-                      </div>
-                      <CopyText text={info.directory} />
-                    </div>
-                  )}
-                </>
+                <LibraryHome
+                  info={info}
+                  presets={saved.presets}
+                  manage={manage}
+                  start={startEntry}
+                  configure={showLaunch}
+                  stop={(m) => control('engine.stop', m)}
+                  chat={() => go('chat')}
+                  agents={() => go('agents')}
+                  disabled={pending || busy || preparing || loading || !online}
+                  queue={download}
+                  planning={planning}
+                  install={(model) => checkDownload({ model })}
+                  online={online}
+                  loaded={saved.loaded}
+                  add={() => setPanel('addEntry')}
+                  copy={({ model, preset }) => newEntry(model, preset)}
+                  remove={confirmDeleteConfig}
+                  media={mediaLibrary()}
+                />
+              ) : page === 'manage' ? (
+                <Suspense fallback={null}>
+                  <ModelManager
+                    info={info}
+                    tab={filter}
+                    change={restrict}
+                    folder={() => setPanel('storage')}
+                    open={newEntry}
+                    media={(model) => openMedia({ model, create: true })}
+                    advice={advice}
+                    refresh={refreshAdvice}
+                    missing={unavailable}
+                    forget={confirmDeleteConfig}
+                    disabled={pending || !online}
+                    control={control}
+                    plan={(model, repair) => checkDownload({ model, repair })}
+                    remove={askRemove}
+                    launch={(m) => (m.supported ? startEntry({ model: m }) : checkDownload({ model: m }))}
+                  />
+                </Suspense>
               ) : (
                 <>
                   <div className="fh-heading fh-runtime-heading">
                     <div>
                       <h1>运行管理</h1>
-                      <p>管理推理节点、模型进程与资源</p>
+                      <p>管理模型进程、引擎和系统资源</p>
                     </div>
                     <button className="fh-btn" onClick={() => setPanel('doctor')}>
                       <Stethoscope />
                       环境诊断
-                    </button>
-                    <button className="fh-btn" onClick={() => setPanel('nodes')}>
-                      <Server />
-                      节点管理
                     </button>
                     <button className="fh-btn" onClick={() => setPanel('options')}>
                       <Settings2 />
@@ -1618,7 +1390,14 @@ export function Studio({ blocked }: { blocked: boolean }) {
                               {active.engine} · {active.quant}
                             </small>
                           </div>
-                          {modelAction(active)}
+                          <button
+                            disabled={pending || busy || engine?.status === 'stopping'}
+                            className="fh-btn"
+                            onClick={() => control('engine.stop', active)}
+                          >
+                            {loading ? <LoaderCircle className="fh-spin" /> : <Square />}
+                            {loading ? '取消启动' : engine?.attached ? '断开连接' : '停止模型'}
+                          </button>
                         </div>
                         <div className="fh-metrics">
                           {[
@@ -1656,7 +1435,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
                                 调整配置
                               </button>
                             )}
-                            <button className="fh-text" onClick={() => openModel(active)}>
+                            <button className="fh-text" onClick={() => go('chat')}>
                               进入对话
                               <ArrowRight />
                             </button>
@@ -1698,7 +1477,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
                       </div>
                     ))}
                     <div className="fh-detail">
-                      <b>下载目录</b>
+                      <b>模型库文件夹</b>
                       <span>{info.directory}</span>
                     </div>
                     <button
@@ -1731,10 +1510,6 @@ export function Studio({ blocked }: { blocked: boolean }) {
         >
           <InstallPlan
             advice={advice}
-            nodes={() => {
-              checkDownload(undefined)
-              setPanel('nodes')
-            }}
             start={guidedStart}
             key={downloadCheck.model.id}
             includeDraft={downloadCheck.includeDraft}
@@ -1750,14 +1525,20 @@ export function Studio({ blocked }: { blocked: boolean }) {
             confirm={(op, m, options) => {
               checkDownload(undefined)
               viewQueue()
-              void control(op, m, undefined, options)
+              void control(op, m, { options })
             }}
           />
         </Modal>
       )}
       {removeModel && (
         <Modal
-          title={clearPartial(removeModel) ? '清除未完成的下载' : '移除模型权重'}
+          title={
+            removeModel.imported
+              ? '取消本地模型关联'
+              : clearPartial(removeModel)
+                ? '清除未完成的下载'
+                : '移除模型权重'
+          }
           close={() => askRemove(undefined)}
         >
           <p>
@@ -1765,43 +1546,67 @@ export function Studio({ blocked }: { blocked: boolean }) {
             {removeModel.id === 'fastq4-dflash2' && <small> · Qwen4 NVFP4 和 FP8 共用这份草稿</small>}
           </p>
           <p>
-            将移除推理节点上的这份模型。其他模型仍在使用的共享文件会保留，实际释放空间可能较少。会话、启动预设与外部目录均保留。
+            {removeModel.imported
+              ? '仅从 Hub 取消关联，原文件和聊天记录都会保留。'
+              : '将移除这份模型。其他模型仍在使用的共享文件会保留，实际释放空间可能较少。会话、启动配置与外部目录均保留。'}
           </p>
           <div className="fh-controls">
             <button className="fh-btn" onClick={() => askRemove(undefined)}>
               取消
             </button>
             <button className="fh-btn primary" disabled={pending} onClick={() => removeWeight(removeModel)}>
-              确认删除
+              {removeModel.imported ? '确认取消关联' : '确认删除'}
             </button>
           </div>
         </Modal>
       )}
-      {panel === 'models' && (
+      {panel === 'models' && info && (
         <Modal title="选择模型" close={() => setPanel(null)}>
-          {installed.map((m) => (
-            <button
-              disabled={!!active && active.id !== m.id && (loading || !m.supported)}
-              className="fh-choice"
-              key={m.id}
-              onClick={() => openModel(m)}
-            >
-              <ModelMark />
-              {m.name}
-              {m.id === engine?.id && status}
-              {m.id === model?.id && <Check />}
+          <RunningModels info={info} close={() => setPanel(null)} library={() => go('library')} />
+        </Modal>
+      )}
+      {panel === 'deletePreset' && toRemove && (
+        <Modal title="移除启动项？" close={() => setPanel(null)}>
+          <p>
+            将移除「{'group' in toRemove ? toRemove.title : toRemove.name}」。模型文件和其他启动项都会保留。
+          </p>
+          <div className="fh-row">
+            <button className="fh-btn" onClick={() => setPanel(null)}>
+              取消
             </button>
-          ))}
-          <button className="fh-choice" onClick={() => go('library')}>
-            <FileDown />
-            浏览和下载模型
-            <ArrowRight />
-          </button>
+            <button
+              className="fh-btn primary"
+              disabled={pending || !online}
+              onClick={() => deleteConfig(toRemove)}
+            >
+              确认移除
+            </button>
+          </div>
+        </Modal>
+      )}
+      {panel === 'confirmLaunch' && replacement && (
+        <Modal title="切换启动项？" close={() => setPanel(null)}>
+          <p>
+            {active ? '将停止 ' + active.name + '，再' : '将'}使用「{replacement.preset?.name ?? '自动配置'}
+            」启动 {replacement.model.name}。对话和 Agent 将共用新模型。
+          </p>
+          <div className="fh-row">
+            <button className="fh-btn" onClick={() => setPanel(null)}>
+              取消
+            </button>
+            <button
+              className="fh-btn primary"
+              disabled={pending || busy || !online || loading || preparing}
+              onClick={() => control('engine.start', replacement.model, { quick: replacement })}
+            >
+              确认启动
+            </button>
+          </div>
         </Modal>
       )}
       {panel === 'doctor' && (
         <Modal title="环境诊断" close={() => setPanel(null)}>
-          <Suspense fallback="正在读取节点信息…">
+          <Suspense fallback="正在读取系统信息…">
             <Doctor
               models={list.filter((m) => !(engine?.attached && m.id === engine.id))}
               initial={setup?.stage === 'failed' ? setup.id : undefined}
@@ -1809,22 +1614,16 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </Suspense>
         </Modal>
       )}
-      {panel === 'nodes' && (
-        <Modal title="节点管理" close={() => setPanel(null)}>
-          <Suspense fallback="正在读取连接…">
-            <Nodes info={info} advice={advice} />
-          </Suspense>
-        </Modal>
-      )}
-      {(panel === 'storage' || panel === 'local') && info && (
-        <Modal title={panel === 'local' ? '导入本地模型' : '存储管理'} close={() => setPanel(null)}>
-          <Suspense fallback={<p>正在读取存储位置…</p>}>
+      {(panel === 'storage' || panel === 'external') && info && (
+        <Modal title={panel === 'storage' ? '模型库文件夹' : '导入本地模型'} close={() => setPanel(null)}>
+          <Suspense fallback={<p>正在读取文件夹…</p>}>
             <Storage
-              importing={panel === 'local'}
-              openInstalled={() => {
-                search('')
-                restrict('local')
-                go('library')
+              importing={panel !== 'storage'}
+              openMedia={(m) => openMedia({ model: m, create: true })}
+              openImported={(next, id) => {
+                const m = next.models.find((m) => m.id === id)
+                if (m) newEntry(m)
+                else manage('managed')
               }}
               info={info}
               refresh={(v) => {
@@ -1864,7 +1663,6 @@ export function Studio({ blocked }: { blocked: boolean }) {
               advice={advice}
               refresh={refreshAdvice}
               start={guidedStart}
-              nodes={() => setPanel('nodes')}
               close={() => setPanel(null)}
               info={info}
               busy={pending || busy || loading || !online}
@@ -1878,20 +1676,59 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </Suspense>
         </Modal>
       )}
-      {panel === 'switch' && target && (
-        <Modal title="启动配置" close={() => setPanel(null)}>
+      {panel === 'addEntry' && info && (
+        <Modal title="新增启动项" close={() => setPanel(null)}>
+          {pickModel()}
+        </Modal>
+      )}
+      {panel === 'mediaEdit' && mediaEdit && info?.media && (
+        <Modal title={mediaEdit.create ? '新增启动项' : '编辑启动项'} close={() => setPanel(null)}>
+          <Suspense fallback={<p>正在读取配置…</p>}>
+            <MediaEditor
+              item={mediaEdit}
+              models={info.media.models}
+              online={online}
+              refresh={updateMedia}
+              close={() => go('library')}
+            />
+          </Suspense>
+        </Modal>
+      )}
+      {(panel === 'textEdit' || panel === 'switch') && target && (
+        <Modal
+          title={panel === 'textEdit' ? (editing?.name ? '编辑启动项' : '新增启动项') : '启动设置'}
+          close={() => setPanel(null)}
+        >
           <Suspense fallback={<p>正在加载启动配置…</p>}>
             <LaunchPanel
-              key={target.id + ':' + (engine?.pid ?? 'idle')}
+              key={target.id}
               shared={shared}
+              openResources={openResources}
+              editing={editing}
+              entryMode={panel === 'textEdit'}
+              suggestedTitle={panel === 'textEdit' ? suggestedTitle : undefined}
+              online={online && !pending}
+              onSaved={(p) => {
+                saved.update(p, editing?.name)
+                if (panel === 'textEdit') {
+                  if (editing?.name && engine?.preset === editing.name && engine.id === p.id && info) {
+                    ++seq.current
+                    setInfo({ ...info, engine: { ...engine, preset: p.name } })
+                  }
+                  go('library')
+                } else setEditing(p)
+              }}
               initial={
+                editing?.options ??
                 shared?.options ??
                 (active?.id === target.id ? (engine?.options ?? { context: engine?.context }) : undefined)
               }
               model={target}
               active={active}
               disabled={busy || pending || preparing || loading || !online}
-              onStart={(choice) => control(choice || !active ? 'engine.start' : 'switch', target, choice)}
+              onStart={(choice) =>
+                control(choice || !active ? 'engine.start' : 'switch', target, { selection: choice })
+              }
             />
           </Suspense>
         </Modal>

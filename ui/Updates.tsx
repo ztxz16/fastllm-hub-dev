@@ -39,7 +39,7 @@ export function Updates({ idle }: { idle: boolean }) {
     <div className="fh-releases">
       {!s?.configured ? (
         <small>
-          {s ? '请在节点上用 fastllm-hub update init stable <公钥文件> 启用 GitHub 和 ModelScope 更新。' : '读取发布配置…'}
+          {s ? '请在运行 Hub 的机器上用 fastllm-hub update init stable <公钥文件> 启用 GitHub 和 ModelScope 更新。' : '读取发布配置…'}
         </small>
       ) : (
         <>
@@ -108,7 +108,7 @@ export function Updates({ idle }: { idle: boolean }) {
                   {p.name === 'models' ? '模型目录' : p.name}　v{p.version}
                   {p.sm ? ' · SM' + p.sm : ''} · {(p.bytes / 1048576).toFixed(2)} MiB
                   {!!p.runtime?.length && <small>随引擎安装　{p.runtime.join('、')}</small>}
-                  {!!p.libraries?.length && <small>节点需提供　{p.libraries.join('、')}</small>}
+                  {!!p.libraries?.length && <small>系统依赖　{p.libraries.join('、')}</small>}
                 </span>
                 <button
                   className="fh-btn"

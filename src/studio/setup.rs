@@ -32,14 +32,36 @@ fn estimate(m: &Model, cards: &[u32], host: u32, hybrid: bool, dual: bool) -> Va
         "fastq4" => (19 * mib, 18 * mib, 4 * mib, 3 * mib, 8 * mib),
         "fastq4-fp8" => (19 * mib, 31 * mib, 4 * mib, 3 * mib, 8 * mib),
         "fastnano" => (0, 52 * mib, 5 * mib, 3 * mib, 11 * mib),
-        "fastmuse" => (0, 0, 3 * mib, 1280, 1536),
+        "muse-30b-w8a8" => {
+            return json!({"level":"review","reason":"仅支持两张 SM75 显卡，需要双向 P2P 连接。"})
+        }
+        _ if m.kind() == "fastmuse" => (0, 0, 3 * mib, 1280, 1536),
+        _ if m.kind() == "fastq4" && m.format() == Some("gguf") => {
+            let table = if m.id.starts_with("qwen4-gsq-") {
+                20 * mib
+            } else {
+                10 * mib
+            };
+            (
+                table,
+                size.saturating_sub(table + 4 * mib),
+                5 * mib,
+                3 * mib,
+                8 * mib,
+            )
+        }
+        _ if m.kind() == "fastdsv41" && m.format() == Some("gguf") => {
+            return json!({"level":"review","reason":"大容量 GGUF 混推，需按分片检查主存、专家缓存和 Engram 磁盘空间。"})
+        }
         "fastdsv41" => (183 * mib, 265 * mib, 13 * mib, 13 * mib, 20 * mib),
         // Official INT4 has four mmap Engram shards and 41 routed layers.
         // Do not use these estimates for externally supplied checkpoints.
         "fasthy4flash" if !m.local() && m.quant == "INT4" => {
             (118 * mib, 71 * mib, 5 * mib, 6 * mib, 16 * mib)
         }
-        _ => return json!({"level":"review","reason":"该变体需要读取本地权重后再规划。"}),
+        _ => {
+            return json!({"level":"review","reason":"启动前会读取本地权重信息，自动匹配显卡和内存。"})
+        }
     };
     let full = size.saturating_sub(mapped).saturating_add(reserve);
     let gpu = cards[0];
@@ -91,6 +113,16 @@ fn estimate(m: &Model, cards: &[u32], host: u32, hybrid: bool, dual: bool) -> Va
 }
 
 fn assess(m: &Model, desc: &Value, devices: &[planner::Gpu], host: u32) -> Result<Value> {
+    m.check_format(desc)?;
+    if m.format() == Some("w8a8")
+        && devices
+            .iter()
+            .filter(|g| g.sm == 75 && planner::supports_sm(desc, 75))
+            .count()
+            < 2
+    {
+        return Err("此版本需要两张支持双向 P2P 的 SM75 显卡。".into());
+    }
     let (cards, capacity) = planner::capacity(desc, devices, host)?;
     // HY supports hybrid execution even though it has no manual per-expert controls.
     let hybrid = m.kind() == "fasthy4flash"
@@ -101,9 +133,14 @@ fn assess(m: &Model, desc: &Value, devices: &[planner::Gpu], host: u32) -> Resul
     Ok(row)
 }
 
-fn inspect(models: Vec<Model>, programs: BTreeMap<&'static str, PathBuf>, _home: PathBuf) -> Value {
+fn inspect(
+    models: Vec<Model>,
+    programs: BTreeMap<&'static str, PathBuf>,
+    _home: PathBuf,
+    reserved: planner::Reservations,
+) -> Value {
     let mut simulations = BTreeMap::new();
-    for m in models.iter().filter(|m| !m.is_draft()) {
+    for m in models.iter().filter(|m| m.is_text_target()) {
         let budgets = [8, 11, 12, 16, 20, 24, 32, 48, 64, 80, 96];
         let values: BTreeMap<_, _> = budgets
             .into_iter()
@@ -116,10 +153,10 @@ fn inspect(models: Vec<Model>, programs: BTreeMap<&'static str, PathBuf>, _home:
             .collect();
         simulations.insert(&m.id, values);
     }
-    let (devices, host) = match planner::resources(None) {
+    let (devices, host) = match reserved.resources(None) {
         Ok(v) => v,
         Err(e) => {
-            return json!({"simulations":simulations,"error":format!("未能读取可用 NVIDIA GPU 和主存。请检查驱动、设备权限或连接其他节点。{e}")})
+            return json!({"simulations":simulations,"error":format!("未能读取可用 NVIDIA GPU 和主存。请检查显卡驱动和设备权限。{e}")})
         }
     };
     let gpus = devices
@@ -130,9 +167,8 @@ fn inspect(models: Vec<Model>, programs: BTreeMap<&'static str, PathBuf>, _home:
     let mut descriptions = BTreeMap::new();
     #[cfg(feature = "release-tools")]
     let offers = std::sync::OnceLock::new();
-    #[cfg(feature = "release-tools")]
     let sms: Vec<_> = devices.iter().map(|g| g.sm).collect();
-    for m in models.iter().filter(|m| !m.is_draft()) {
+    for m in models.iter().filter(|m| m.is_text_target()) {
         let kind = m.kind();
         let mut check = || -> Result<Value> {
             let (desc, package) = if let Some(program) = programs.get(kind) {
@@ -166,7 +202,25 @@ fn inspect(models: Vec<Model>, programs: BTreeMap<&'static str, PathBuf>, _home:
         row["snapshot"] = json!(m.fingerprint());
         rows.insert(&m.id, row);
     }
-    json!({"simulations":simulations,"gpus":gpus,"host_mib":host,"models":rows,"ticket":uuid::Uuid::new_v4().to_string()})
+    let pins = super::support::snapshots();
+    let mut builds = BTreeMap::new();
+    let support: BTreeMap<_, _> = models
+        .iter()
+        .filter(|m| !m.local())
+        .map(|m| {
+            let kind = m.kind();
+            let desc = descriptions.get(kind).and_then(|r| r.as_ref().ok());
+            let build = pins.contains_key(&m.id)
+                && *builds.entry(kind).or_insert_with(|| {
+                    programs
+                        .get(kind)
+                        .is_some_and(|p| super::support::verified_build(kind, p))
+                });
+            let status = super::support::status(m, &sms, desc, build, &pins);
+            (&m.id, json!({"revision":m.revision,"status":status}))
+        })
+        .collect();
+    json!({"simulations":simulations,"gpus":gpus,"host_mib":host,"models":rows,"support":support,"ticket":uuid::Uuid::new_v4().to_string()})
 }
 
 #[derive(Deserialize)]
@@ -338,7 +392,10 @@ impl Studio {
             );
             a.key = key;
             a.result = None;
-            a.worker = Some(thread::spawn(move || inspect(models, programs, home)));
+            let reserved = self.media.reservations();
+            a.worker = Some(thread::spawn(move || {
+                inspect(models, programs, home, reserved)
+            }));
         }
         Ok(json!({"checking":true}))
     }
@@ -349,9 +406,10 @@ impl Studio {
             .ok_or("节点没有可用引擎")?
             .clone();
         let m = m.clone();
+        let reserved = self.media.reservations();
         Ok(Stage::Checking(thread::spawn(move || {
             let desc = planner::describe(&program, m.kind(), &m.family)?;
-            let (gpus, host) = planner::resources(None)?;
+            let (gpus, host) = reserved.resources(None)?;
             let row = assess(&m, &desc, &gpus, host)?;
             if row["level"] == "blocked" {
                 return Err(row["reason"].as_str().unwrap_or("当前节点资源不足").into());
@@ -386,7 +444,7 @@ impl Studio {
         let m = self
             .models
             .iter()
-            .find(|m| m.id == req.id && !m.is_draft() && row["snapshot"] == m.fingerprint())
+            .find(|m| m.id == req.id && m.is_text_target() && row["snapshot"] == m.fingerprint())
             .cloned()
             .ok_or("模型已变化，请重新检查")?;
         if row["level"] == "blocked"
@@ -402,12 +460,12 @@ impl Studio {
         if let Some(s) = &req.shared {
             s.validate(&m, !installed || m.managed(&self.dir))?;
             s.check(&row["capacity"])?;
-            let needs = s.options["speculative"] == "dflash2";
+            let needs = m.draft_id().is_some() && s.options["speculative"] == m.external_spec();
             if needs && self.with_draft(&m).draft.is_none() && req.draft_revision.is_none() {
-                return Err("缺少 DFlash2 草稿，请重新导入配置。".into());
+                return Err("缺少匹配的推测草稿，请重新导入配置。".into());
             }
             if !needs && req.draft_revision.is_some() {
-                return Err("分享配置未使用 DFlash2".into());
+                return Err("分享配置未使用外部草稿".into());
             }
         }
         let draft = if let Some(rev) = &req.draft_revision {
@@ -558,10 +616,10 @@ impl Studio {
                 }
                 let (model, program, path) = self.resolve(&req.id)?;
                 if (s.draft.is_some()
-                    || req
-                        .shared
-                        .as_ref()
-                        .is_some_and(|p| p.options["speculative"] == "dflash2"))
+                    || req.shared.as_ref().is_some_and(|p| {
+                        model.draft_id().is_some()
+                            && p.options["speculative"] == model.external_spec()
+                    }))
                     && model.draft.is_none()
                 {
                     return Err("草稿不可用，请检查文件".into());
@@ -570,13 +628,20 @@ impl Studio {
                     shared.validate(&model, model.managed(&self.dir))?;
                     shared.options.clone()
                 } else if s.draft.is_some() {
-                    json!({"speculative":"dflash2"})
+                    json!({"speculative":model.external_spec()})
                 } else {
                     json!({})
                 };
                 let mut intent: planner::Intent = parse(json!({"id":req.id,"options":options}))?;
                 intent.single = req.shared.as_ref().is_some_and(Shared::single);
-                let result = self.planner.begin(intent, model, program, path, None)?;
+                let result = self.planner.begin(
+                    intent,
+                    model,
+                    program,
+                    path,
+                    None,
+                    self.media.reservations(),
+                )?;
                 s.stage = Stage::Planning(parse(result["plan_id"].clone())?);
             }
             Stage::Planning(key) => {
@@ -614,6 +679,7 @@ impl Studio {
                         id: req.id.clone(),
                         plan_id: Some(key.clone()),
                         candidate: Some(candidate),
+                        preset: None,
                         context: None,
                     },
                     Some(s.token.clone()),

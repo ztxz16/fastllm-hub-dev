@@ -8,21 +8,21 @@ FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无
 
 ## 开始使用
 
-使用发行包时先看[便携包快速启动](spec/PORTABLE.md)。在「运行管理 → 更新中心」检查当前节点可安装的引擎，再下载模型。桌面端连接远程节点时，下载、安装与推理均在该节点执行。
+桌面端使用运行应用的电脑。Web 端使用启动 `fastllm-hub serve` 的服务器。模型、引擎、下载、推理和硬件监控都在运行 Hub 的机器上完成。使用发行包时先看[便携包快速启动](spec/PORTABLE.md)。
 
-Linux 节点的模型库提供 Qwen4 35B A3B NVFP4 和 FP8、[Muse Glimmer 30B FP8 Block](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview、DeepSeek V4.1 Flash 1214 和[腾讯混元 Hy4.1 Flash INT4](spec/FASTHY4FLASH.md)。选择模型后 Hub 会匹配独立引擎。
+Linux 节点的[模型库](spec/MODELS.md)支持 Qwen4 35B A3B、[Muse Glimmer 30B 和 1.5](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview、DeepSeek V4.1 Flash 1214 和[腾讯混元 Hy4.1 Flash](spec/FASTHY4FLASH.md)。选择模型后 Hub 会根据权重格式和显卡匹配独立引擎。
 
-1. 按[无桌面部署](spec/HEADLESS.md)启动服务并转发端口。浏览器或 Windows 桌面均能连接推理节点。使用 WebView2 的桌面端可执行 `& '.\FastLLM Hub.exe' --connect 17861`。SSH 隧道两端都使用节点的监听端口，默认为 17861。
-2. 在[模型库](spec/MODELS.md)查看安装方案，选择「安装并开始对话」。收到[分享码](spec/BENCH.md)时，可直接点「导入分享码」检查兼容性并按分享配置运行。已有模型可在[启动配置](spec/LAUNCH_V1.md)预览设备、上下文、并发和显存估算。温度、系统提示词和输出上限按请求调整。
+1. 在本机打开桌面应用，或按[无桌面部署](spec/HEADLESS.md)启动 Web 服务并用浏览器打开服务地址。首页为[模型库](spec/MODELS.md)。首次使用可以下载模型，也可以只读导入本地权重。
+2. 点击「新增启动项」，选择模型，按需设置[启动配置和资源限制](spec/LAUNCH_V1.md)，也可[导入分享码](spec/BENCH.md)。保存后从首页启动，就绪后选择「开始对话」或「Agent」。
 3. 进入「仪表盘」查看每轮吞吐、首字时间、输入输出及缓存命中。可按量化版本、15 分钟、1 小时、24 小时筛选。浏览器可直接打开 [默认服务的仪表盘](http://127.0.0.1:17861/#dashboard)。
 4. 在 [Agent 工作台](http://127.0.0.1:17861/#agents) 打开 [FastAgent](http://127.0.0.1:17861/#agents/fastagent)、[Codex](http://127.0.0.1:17861/#agents/codex)、[DeepSeek Harness](http://127.0.0.1:17861/#agents/dsh) 或 [OpenCode](http://127.0.0.1:17861/#agents/opencode)。在工作台或各自侧栏可安装、切换或切回已保留的版本。首次使用见[节点配置](spec/HEADLESS.md#启用-agent)。
-5. 点击侧栏底部的节点进入「运行管理」，核对启动时间、进程、设备和权重目录。每个后台同时支持一个推理进程和一个模型下载任务。Agent、对话和 API 共享引擎报告的并发容量。调整运行配置需要重启模型，切换前会检查在途请求。
+5. 点击侧栏底部的运行状态进入「运行管理」，核对启动时间、进程、设备和权重目录。每个后台可同时运行一个文本服务、一个图片服务、一个视频服务和一个模型下载任务。Agent、对话和 API 共享引擎报告的并发容量。调整运行配置需要重启模型，切换前会检查在途请求。
 
-如果远程节点和 SSH 隧道两端都使用 17862，可以运行 `fastllm-hub.exe serve 17861 --connect 17862`，在 17861 使用本地页面并让推理节点处理全部工作台请求。两个入口共享运行状态和仪表盘。对话记录保留在各自的客户端和浏览器来源中，最多携带最近 40 条非空历史消息。
+同一 Web 服务下的浏览器共享运行状态和仪表盘。对话记录保留在各自的客户端和浏览器来源中，最多携带最近 40 条非空历史消息。
 
 ## 统一命令行
 
-[FastLLM Hub CLI v1](spec/CLI_V1.md) 支持模型别名、本机目录、节点预设和预览。图形界面可直接复制选中方案的启动命令。五个独立引擎也可使用相同的启动参数。
+[FastLLM Hub CLI v1](spec/CLI_V1.md) 支持模型别名、本机目录、启动预设和预览。图形界面可直接复制选中方案的启动命令。五个独立引擎也可使用相同的启动参数。
 
 ```sh
 fastllm-hub list
@@ -37,13 +37,13 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 
 ## Agent 子页面
 
-在「运行管理 → 更新中心 → FastPlugin」查看[媒体引擎与部署要求](spec/FASTPLUGIN.md)。FastAgent 0.1.2 可通过 FastPlugin 调用节点已授权的图片、视频和交互世界工具。已安装 0.1.1 的用户需在版本管理中安装并切换到 0.1.2。
+「模型管理 → 图片与视频」可以添加已部署的 Qwen-Image-2.1、MiniMax-H3-Image、MiniMax-H3 和 Pika-H3-Flex。启动文本模型和相应的媒体模型后，FastAgent 0.1.2 自动获得可用的图片或视频工具。环境要求和交互世界的外部路由见[媒体引擎部署](spec/FASTPLUGIN.md)。
 
 - FastAgent 使用原生 Studio。项目、会话、文件审阅和撤销记录保存在节点，模型和上下文由 Hub 管理。支持在隔离环境中执行命令，默认审阅后写入。[安装与使用](spec/HEADLESS.md#fastagent)
 - DeepSeek Harness 默认打开随所选版本发布的官方 Web 工作区。顶部可返回 FastLLM Hub、切换版本、停止工作区或访问旧版会话。官方会话保存在推理节点。[启用节点工作区](spec/HEADLESS.md#节点工作区)后，可从原生目录选择器打开项目、浏览文件和保存修改。
 - Codex 使用官方 app-server 创建和恢复线程。FastLLM Hub 提供任务侧栏、输入框和补丁审阅界面。节点保存已发送的内容和回复，本机删除会话只清理客户端记录。
 - Codex、OpenCode 和 Harness 旧版会话独立管理项目、置顶、搜索、分支、归档与导出。Ctrl+K 搜索会话，Ctrl+Shift+O 新建会话，Enter 发送，Shift+Enter 换行。生成时可停止，重新打开会话时会查询尚未完成的任务。
-- Codex 和 OpenCode 从「打开节点工作区」选择或创建项目，保存的文件与 Harness 的 `/workspace` 子目录共享。切换工作区新建会话。
+- Codex 和 OpenCode 从「打开工作区」选择或创建项目，保存的文件与 Harness 的 `/workspace` 子目录共享。切换工作区新建会话。
 - 选择本机项目文件夹后，在输入框键入 @ 引用文件，或直接拖放多个 UTF-8 文本。模型只接收选中的内容和最近的会话上下文。会话与已发附件保存在当前客户端的本地存储中。刷新后需重新选择文件夹以引用其他文件。请勿发送密钥或敏感内容。
 - 支持代码块复制和标准 unified diff 补丁的分文件预览与下载。只读模式仅提供建议。Codex 和 OpenCode 选定项目后可写入文件，终端命令仍关闭。Agent 进程由 Linux 节点运行，通过当前模型声明的兼容协议推理。Codex 使用官方 CLI 和本地模型，不接入 ChatGPT 账号或同步云端会话。
 
@@ -62,15 +62,16 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 | FASTLLM_HUB_QWEN4_FP8_DIR | 已有 FP8 权重目录的绝对路径 |
 | FASTLLM_HUB_FASTQ4_DFLASH_DIR | Qwen4 专用 DFlash2 草稿目录 |
 | FASTLLM_HUB_FASTMUSE / FASTLLM_HUB_FASTMUSE_DIR | fastmuse 程序与可选的 Muse Glimmer 30B FP8 Block 本地权重目录的绝对路径。省略权重目录时可用 `fastllm-hub pull muse` |
-| FASTLLM_HUB_FASTMUSE_DFLASH_DIR | 可选的 Muse DFlash2 草稿目录，优先于模型库草稿 |
+| FASTLLM_HUB_FASTMUSE_DFLASH_DIR | 本地 Muse DFlash2 草稿目录或 GGUF 草稿文件，需与主模型版本及格式匹配 |
 | FASTLLM_HUB_FASTNANO / FASTLLM_HUB_FASTNANO_DIR | fastnano 程序与 NemoChonk Nano 95B A7B Preview 原始四分片权重目录的绝对路径 |
 | FASTLLM_HUB_FASTDSV41 / FASTLLM_HUB_FASTDSV41_DIR | fastdsv41 程序与 DeepSeek V4.1 Flash Safetensors 权重目录的绝对路径 |
+| FASTLLM_HUB_FASTDSV41_DSPARK_FILE | 可选的 1214 GGUF 模型配套 DSpark 草稿文件的绝对路径 |
 | FASTLLM_HUB_FASTHY4FLASH / FASTLLM_HUB_FASTHY4FLASH_DIR | fasthy4flash 程序与腾讯混元 Hy4.1 Flash 权重目录的绝对路径 |
 | FASTLLM_HUB_AGENT_HOME | 可选的 Linux x86_64 节点专用目录，存放 FastAgent 数据、可选的 Node.js、缓存、临时任务、各 Agent 版本、Harness 工作区与 Codex 线程 |
 
 程序也可放在数据目录或 Hub 旁的 `engines/<引擎名>/<引擎名>`。显式配置的程序优先，再查已验签安装版本，最后查目录。手动挂载的本地权重只读，启动前复核索引和文件大小。
 
-在[模型库](spec/MODELS.md)的「存储管理」中添加位置、扫描并只读导入已有模型。无桌面节点使用 `fastllm-hub storage add /data/models` 登记已有目录。新下载可选择存储位置，Qwen4 和 Muse 可同时下载匹配的 DFlash2 草稿。Hub 通过系统 curl 从 ModelScope 下载[固定快照](src/studio/models.json)，支持排队、暂停续传、空间检查和损坏分片修复。下载在目标盘暂存，通过 SHA-256 校验后才启用。程序包不包含模型权重。
+在「模型库 → 模型管理 → 模型库文件夹」中更改下载位置。新模型和草稿都放在这里，已有文件和续传任务留在原处。自己下载的权重通过「导入本地模型」逐个关联，在「本地模型」中单独管理，取消关联会保留原文件。Qwen4 和 Muse 可同时下载匹配的 DFlash2 草稿。Hub 通过系统 curl 从 ModelScope 下载[固定快照](src/studio/models.json)，支持排队、暂停续传、空间检查和损坏分片修复。下载在目标盘暂存，通过 SHA-256 校验后才启用。程序包不包含模型权重。
 
 ## API 服务
 

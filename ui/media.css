@@ -1,0 +1,105 @@
+.fh-modal:has(.md-editor) {
+  width: min(620px, 100%);
+}
+.md-select,
+.md-editor .lp-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.md-editor {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  font-size: 13px;
+}
+.md-editor .lp-heading small {
+  color: var(--secondary);
+}
+.md-editor .lp-picker,
+.fh .md-editor .lp-config-name {
+  margin: 0;
+}
+.md-preview {
+  background: #f5f8f7;
+  padding: 14px;
+  border-radius: 10px;
+  display: grid;
+  gap: 6px;
+}
+.md-preview strong {
+  font-weight: 600;
+}
+.fh .md-editor .lp-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.md-select button {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 16px;
+  background: white;
+  color: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.md-select button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--tint);
+  font-weight: 600;
+}
+.md-select button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.md-select small {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.md-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.md-fields > label:only-child {
+  grid-column: 1/-1;
+}
+.fh .md-fields label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.fh .md-fields input,
+.fh .md-fields select {
+  width: 100%;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  min-width: 0;
+  background: white;
+  padding: 11px 13px;
+  font-size: 14px;
+  color: inherit;
+}
+
+.fh .md-editor p,
+.md-editor small {
+  margin: 0;
+  font-size: 13px;
+  color: var(--secondary);
+  line-height: 1.55;
+}
+.fh .md-editor [role='alert'] {
+  color: #a24322;
+}
+@media (max-width: 580px) {
+  .md-fields {
+    grid-template-columns: 1fr;
+  }
+}

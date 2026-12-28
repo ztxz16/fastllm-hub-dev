@@ -117,6 +117,8 @@ impl Job {
             "正在启动 Codex"
         });
         let mut child = ChildGuard::launch(&mut cmd)?;
+        let started = self.report.lock().unwrap().started;
+        self.report.lock().unwrap().spawn_ms = Some(now().saturating_sub(started));
         let mut input = child.0.stdin.take().unwrap();
         let output = child.0.stdout.take().unwrap();
         let (tx, rx) = mpsc::sync_channel(64);
@@ -173,6 +175,7 @@ impl Job {
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(_) => return Err("Codex 服务退出，请检查节点依赖与版本".into()),
             };
+            self.report.lock().unwrap().last_event_ms = Some(now().saturating_sub(started));
             let method = msg["method"].as_str().unwrap_or_default();
             let p = &msg["params"];
             if !method.is_empty() {

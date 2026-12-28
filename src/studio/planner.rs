@@ -23,7 +23,7 @@ pub(super) struct Intent {
     #[serde(skip)]
     pub(super) single: bool,
 }
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Options {
     engine: Option<String>,
@@ -48,6 +48,14 @@ struct Options {
     threads: u32,
     engram: Option<String>,
 }
+pub(super) fn same_options(a: &Value, b: &Value) -> bool {
+    fn overrides(v: &Value) -> Option<Options> {
+        let mut obj = v.as_object()?.clone();
+        obj.retain(|_, v| v != "auto");
+        serde_json::from_value(Value::Object(obj)).ok()
+    }
+    matches!((overrides(a),overrides(b)), (Some(a),Some(b)) if a == b)
+}
 #[derive(Clone)]
 pub(super) struct Selected {
     pub mapped_bytes: u64,
@@ -59,14 +67,14 @@ pub(super) struct Selected {
 }
 #[derive(Clone, Serialize, Debug)]
 pub(super) struct Gpu {
-    id: u32,
+    pub(super) id: u32,
     pub(super) name: String,
     pub(super) sm: u32,
     pub(super) total: u32,
     free: u32,
     reclaim: u32,
     #[serde(skip)]
-    uuid: String,
+    pub(super) uuid: String,
 }
 pub(super) fn supports_sm(desc: &Value, sm: u32) -> bool {
     desc["sm"] == 0
@@ -82,11 +90,19 @@ impl Gpu {
     pub(super) fn available(&self) -> u32 {
         (self.free + self.reclaim)
             .saturating_sub(1024)
-            .min(self.total * 9 / 10)
+            .min(self.budget_ceiling())
+    }
+    pub(super) fn budget_ceiling(&self) -> u32 {
+        self.total * 9 / 10
     }
 }
 
-fn gpus(rows: &str, apps: &str, pid: Option<u32>, visible: Option<&str>) -> Result<Vec<Gpu>> {
+pub(super) fn gpus(
+    rows: &str,
+    apps: &str,
+    pid: Option<u32>,
+    visible: Option<&str>,
+) -> Result<Vec<Gpu>> {
     let mut v = Vec::new();
     for line in rows.lines() {
         let a: Vec<_> = line.split(',').map(str::trim).collect();
@@ -143,7 +159,7 @@ fn gpus(rows: &str, apps: &str, pid: Option<u32>, visible: Option<&str>) -> Resu
     Ok(v)
 }
 #[cfg(windows)]
-fn host() -> Result<u32> {
+fn host_memory(total: bool) -> Result<u32> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut s = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as _,
@@ -152,15 +168,19 @@ fn host() -> Result<u32> {
     if unsafe { GlobalMemoryStatusEx(&mut s) } == 0 {
         return Err(err(std::io::Error::last_os_error()));
     }
-    Ok((s.ullAvailPhys >> 20) as u32)
+    Ok(((if total {
+        s.ullTotalPhys
+    } else {
+        s.ullAvailPhys
+    }) >> 20) as u32)
 }
 #[cfg(not(windows))]
-fn host() -> Result<u32> {
+fn host_memory(total: bool) -> Result<u32> {
     std::fs::read_to_string("/proc/meminfo")
         .map_err(err)?
         .lines()
         .find_map(|l| {
-            l.strip_prefix("MemAvailable:")?
+            l.strip_prefix(if total { "MemTotal:" } else { "MemAvailable:" })?
                 .split_whitespace()
                 .next()?
                 .parse::<u64>()
@@ -216,13 +236,56 @@ pub(super) fn run(cmd: &mut Command, input: Option<&Value>) -> Result<String> {
         thread::sleep(Duration::from_millis(10));
     }
 }
-pub(super) fn resources(pid: Option<u32>) -> Result<(Vec<Gpu>, u32)> {
-    Ok((devices(pid)?, host_budget()?))
+/// A service can report ready before allocating weights. The driver already
+/// accounts for resident pages, so deduct only its unallocated commitment.
+#[derive(Clone, Default)]
+pub(super) struct Reservations(pub Vec<Reservation>);
+#[derive(Clone)]
+pub(super) struct Reservation {
+    pub pid: u32,
+    pub devices: Vec<u32>,
+    pub gpu_mib: u32,
+    pub host_mib: u32,
+}
+impl Reservations {
+    fn apply(&self, gpus: &mut [Gpu], apps: &str, host: &mut u32) {
+        for r in &self.0 {
+            *host = host.saturating_sub(r.host_mib);
+            for g in gpus.iter_mut().filter(|g| r.devices.contains(&g.id)) {
+                let used = apps
+                    .lines()
+                    .find_map(|line| {
+                        let mut parts = line.split(',').map(str::trim);
+                        (parts.next()? == g.uuid && parts.next()?.parse::<u32>().ok()? == r.pid)
+                            .then(|| parts.next()?.parse::<u32>().ok())?
+                    })
+                    .unwrap_or(0);
+                let outstanding = r.gpu_mib.saturating_sub(used);
+                // Reclaimable pages still belong to the old text process. Count
+                // them before deducting an idle media service's future peak.
+                g.free = g.free.saturating_add(g.reclaim).saturating_sub(outstanding);
+                g.reclaim = 0;
+            }
+        }
+        gpus.sort_by_key(|g| std::cmp::Reverse(g.available()));
+    }
+    pub fn resources(&self, pid: Option<u32>) -> Result<(Vec<Gpu>, u32)> {
+        let mut host = host_budget()?;
+        let (mut cards, apps) = inventory(pid, !self.0.is_empty())?;
+        self.apply(&mut cards, &apps, &mut host);
+        Ok((cards, host))
+    }
 }
 pub(super) fn host_budget() -> Result<u32> {
-    Ok(host()?.saturating_sub(2048))
+    Ok(host_memory(false)?.saturating_sub(2048))
+}
+pub(super) fn host_ceiling() -> Result<u32> {
+    Ok(host_memory(true)?.saturating_sub(2048))
 }
 pub(super) fn devices(pid: Option<u32>) -> Result<Vec<Gpu>> {
+    inventory(pid, false).map(|v| v.0)
+}
+fn inventory(pid: Option<u32>, account: bool) -> Result<(Vec<Gpu>, String)> {
     let smi = |query: &str| {
         run(
             Command::new("nvidia-smi").args([query, "--format=csv,noheader,nounits"]),
@@ -230,18 +293,19 @@ pub(super) fn devices(pid: Option<u32>) -> Result<Vec<Gpu>> {
         )
     };
     let rows = smi("--query-gpu=index,uuid,name,memory.total,memory.free,compute_cap")?;
-    let apps = if pid.is_some() {
+    let apps = if account || pid.is_some() {
         smi("--query-compute-apps=gpu_uuid,pid,used_gpu_memory").unwrap_or_default()
     } else {
         String::new()
     };
     let mask = env::var_os("CUDA_VISIBLE_DEVICES");
-    gpus(
+    let physical = gpus(
         &rows,
         &apps,
         pid,
         mask.as_ref().map(|s| s.to_str().unwrap_or("")),
-    )
+    )?;
+    Ok((physical, apps))
 }
 pub(super) fn probe(
     program: &Path,
@@ -286,12 +350,11 @@ impl Preflight {
         model: &Model,
         program: Option<&PathBuf>,
         pid: Option<u32>,
+        reserved: Reservations,
     ) -> Result<Value> {
         let kind = model.kind();
         let Some(program) = program.cloned() else {
-            return Ok(
-                json!({"warning":format!("此节点未安装 {kind}。请在运行管理的更新中心安装兼容引擎。")}),
-            );
+            return Ok(json!({"warning":"本机未安装匹配的引擎，请在运行管理的更新中心安装。"}));
         };
         if let Some((id, job)) = &self.0 {
             if id == &model.id && job.is_finished() {
@@ -318,7 +381,7 @@ impl Preflight {
             model.id.clone(),
             thread::spawn(move || {
                 let desc = describe(&program, &kind, &family)?;
-                let (devices, host) = resources(pid)?;
+                let (devices, host) = reserved.resources(pid)?;
                 let (_, mut view) = capacity(&desc, &devices, host)?;
                 view["dflash"] = json!(dflash);
                 view["warning"] = Value::Null;
@@ -375,6 +438,8 @@ struct Preview {
     input: Value,
     devices: Vec<Gpu>,
 }
+const MAX_CONTEXT: u64 = 1 << 20; // Launch v1 token limit.
+
 // Enforce the cross-engine contract even when a separately upgraded binary
 // has a different idea of which user options are negotiable.
 fn consistent(p: &Value, input: &Value) -> bool {
@@ -385,7 +450,7 @@ fn consistent(p: &Value, input: &Value) -> bool {
             .as_u64()
             .is_some_and(|n| n <= input[budget].as_u64().unwrap_or_default())
     };
-    valid_number("context", 2048, 1048576)
+    valid_number("context", 2048, MAX_CONTEXT)
         && valid_number("concurrency", 1, 128)
         && valid_number("chunk", 64, 131072)
         && valid_number("draft_tokens", 0, 8)
@@ -421,6 +486,128 @@ fn consistent(p: &Value, input: &Value) -> bool {
         .iter()
         .all(|&k| input[k].as_str().is_none_or(|v| v == "auto" || p[k] == v))
 }
+
+impl Options {
+    fn long_auto(&self) -> bool {
+        self.context == 0 && self.profile.as_deref() == Some("long")
+    }
+
+    fn preferred_context(&self, view: &Value) -> u64 {
+        if self.context > 0 {
+            return self.context.into();
+        }
+        if self.long_auto() {
+            // A legacy engine may omit the checkpoint limit. Keep its native choice then.
+            return view["max_context"]
+                .as_u64()
+                .or_else(|| view["plans"][0]["context"].as_u64())
+                .unwrap_or_default()
+                .min(MAX_CONTEXT);
+        }
+        u64::from((128 * 1024).max(self.resident))
+    }
+
+    fn targets(&self, view: &Value) -> (u64, u64) {
+        let forced_dfly = view["engine"] == "fasthy4flash"
+            && (self.speculative.as_deref() == Some("dfly")
+                || self.draft_tokens > 0
+                || self.threshold.as_deref().is_some_and(|t| t != "auto"));
+        let slots = if self.concurrency > 0 {
+            self.concurrency
+        } else if self.vision.as_deref() == Some("on") || forced_dfly {
+            1
+        } else if self.profile.as_deref() == Some("api") {
+            4
+        } else {
+            1
+        };
+        (
+            self.preferred_context(view)
+                .min(view["max_context"].as_u64().unwrap_or(u64::MAX)),
+            u64::from(slots),
+        )
+    }
+
+    // Preserve the requested slots, then context, then GPU placement. Ties keep one GPU.
+    fn rank(&self, view: &Value) -> (u64, u64, bool) {
+        let first = &view["plans"][0];
+        let (length, slots) = self.targets(view);
+        (
+            first["concurrency"].as_u64().unwrap_or_default().min(slots),
+            first["context"].as_u64().unwrap_or_default().min(length),
+            first["mode"] == "gpu",
+        )
+    }
+
+    // Older Launch v1 engines start their search below Hub's target. Keep their
+    // native result as a fallback and use its checkpoint limit for larger trials.
+    // Only the winning engine input is pinned for replay. Saved options stay automatic.
+    fn search_context(
+        &self,
+        input: &mut Value,
+        mut probe: impl FnMut(&Value) -> Result<Value>,
+    ) -> Result<Value> {
+        let mut checked = |request: &Value| {
+            let view = probe(request)?;
+            let plans = view["plans"].as_array().ok_or("引擎没有返回候选方案")?;
+            if plans.len() > 3 || plans.iter().any(|p| !consistent(p, request)) {
+                return Err("引擎方案与固定参数或资源限制不一致".to_string());
+            }
+            Ok(view)
+        };
+        let mut best = checked(input)?;
+        if self.context != 0 || best["plans"][0].is_null() {
+            return Ok(best);
+        }
+        let (target, slots) = self.targets(&best);
+        let native_length = self.rank(&best).1;
+        if target <= native_length {
+            return Ok(best);
+        }
+        let mut try_length = |length: u64| -> Result<bool> {
+            let mut trial = input.clone();
+            trial["context"] = json!(length);
+            let view = checked(&trial)?;
+            let rank = self.rank(&view);
+            if rank > self.rank(&best) {
+                *input = trial;
+                best = view;
+            }
+            Ok(rank.0 == slots && rank.1 == length)
+        };
+        if !try_length(target)? {
+            if self.long_auto() {
+                // Probe the exact checkpoint limit first, even for non-round lengths.
+                // Bound extra engine launches on small GPUs. Seven bisections leave
+                // at most an 8K interval over the full Launch v1 range.
+                let mut low = native_length / 1024;
+                let mut high = target.div_ceil(1024);
+                for _ in 0..7 {
+                    if high <= low + 1 {
+                        break;
+                    }
+                    let mid = (low + high) / 2;
+                    if try_length(mid * 1024)? {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+            } else {
+                for length in [128, 96, 64, 32, 16, 8, 4, 2].map(|k| k * 1024_u64) {
+                    if length <= native_length || length < u64::from(self.resident) {
+                        break;
+                    }
+                    if length < target && try_length(length)? {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(best)
+    }
+}
+
 fn plan(
     model: Model,
     program: PathBuf,
@@ -428,6 +615,7 @@ fn plan(
     opts: Options,
     pid: Option<u32>,
     single: bool,
+    reserved: Reservations,
 ) -> Result<Preview> {
     let kind = model.kind();
     if opts
@@ -438,19 +626,48 @@ fn plan(
         return Err("所选引擎与模型架构不兼容".into());
     }
     let desc = describe(&program, kind, &model.family)?;
+    model.check_format(&desc)?;
+    let path = model.entry(&path);
     if opts.vision.as_deref() == Some("on")
-        && (desc["limits"]["vision"] != true || model.quant == "GGUF")
+        && (desc["limits"]["vision"] != true || model.quant.starts_with("GGUF"))
     {
         return Err("此引擎构建或权重不支持图片输入。".into());
     }
-    let (all, available) = resources(pid)?;
-    let fits = |g: &&Gpu| g.supported_by(&desc);
+    let (all, available) = reserved.resources(pid)?;
+    let w8a8 = model.format() == Some("w8a8");
+    let fits = |g: &&Gpu| g.supported_by(&desc) && (!w8a8 || g.sm == 75);
+    if w8a8
+        && (single
+            || all.iter().filter(fits).count() < 2
+            || opts.devices.len() == 1
+            || opts.parallel.as_deref() == Some("pp"))
+    {
+        return Err(
+            "Muse W8A8 仅支持两张 SM75 显卡组成 TP，且需要双向 P2P。请改选其他精度。".into(),
+        );
+    }
     let auto = opts.devices.is_empty();
-    let dual = opts.parallel.as_deref().is_some_and(|p| p != "auto");
+    let forced_parallel = opts.parallel.as_deref().is_some_and(|p| p != "auto");
+    let dual = w8a8 || forced_parallel;
     let parallel = desc["parallel"].as_array().ok_or("引擎未声明并行能力")?;
-    let max_cards = if single || parallel.is_empty() { 1 } else { 2 };
+    let strict = opts.memory.as_deref() == Some("strict");
+    let q4_single = kind == "fastq4" && (strict || opts.resident > 0);
+    if kind == "fastq4" && strict && opts.resident > 0 {
+        return Err("Qwen4 严格模式不支持分层 KV。请将内存管理或常驻 KV 调回自动。".into());
+    }
+    if q4_single && (dual || opts.devices.len() > 1) {
+        return Err(
+            "Qwen4 双卡需要内存池且不支持分层 KV。请将内存管理和常驻 KV 调回自动，或选择单卡。"
+                .into(),
+        );
+    }
+    let max_cards = if single || parallel.is_empty() || q4_single || (kind == "fastmuse" && !w8a8) {
+        1
+    } else {
+        2
+    };
     if opts.devices.len() > max_cards
-        || (dual
+        || (forced_parallel
             && !parallel
                 .iter()
                 .any(|v| v.as_str() == opts.parallel.as_deref()))
@@ -474,8 +691,21 @@ fn plan(
             })
             .collect::<std::result::Result<_, _>>()?
     };
-    if devices.is_empty() || (dual && devices.len() != 2) {
-        return Err(format!("可用 GPU 数量不足，要求 SM {}", desc["sm"]));
+    if devices.is_empty() {
+        return Err("没有与当前引擎兼容的显卡，请在运行管理中检查引擎版本和驱动。".into());
+    }
+    if dual && devices.len() != 2 {
+        return Err("双卡并行需要两张兼容显卡。请再选一张显卡或将并行方式调回自动。".into());
+    }
+    if model.external_spec() == "dspark"
+        && model.draft_id().is_some()
+        && opts.speculative.as_deref() == Some("dspark")
+        && model.draft.is_none()
+    {
+        return Err("未找到匹配的推测草稿。请在模型库安装对应版本，或将推测解码调回自动。".into());
+    }
+    if opts.speculative.as_deref() == Some("dflash2") && model.draft.is_none() {
+        return Err("未找到可用的 DFlash2 草稿。可在模型库安装草稿，或将推测解码调回自动。".into());
     }
     let mut options = serde_json::to_value(&opts).map_err(err)?;
     options.as_object_mut().unwrap().retain(|_, v| !v.is_null());
@@ -500,6 +730,7 @@ fn plan(
                 "预算超出可用资源，每卡上限 {limit} MiB，主存上限 {available} MiB"
             ));
         }
+        let mut input = input.clone();
         input["cards"] = json!(count);
         input["gpu_mib"] = json!(if opts.gpu_mib == 0 {
             limit
@@ -511,32 +742,36 @@ fn plan(
         } else {
             opts.host_mib
         });
-        let mut view = match probe(
-            &program,
-            kind,
-            Some((&path, &input, model.draft.as_deref())),
-        ) {
+        let mut view = match opts.search_context(&mut input, |request| {
+            probe(
+                &program,
+                kind,
+                Some((&path, request, model.draft.as_deref())),
+            )
+        }) {
             Ok(v) => v,
             Err(_) if best.is_some() => break,
             Err(e) => return Err(e),
         };
-        let plans = view["plans"].as_array().ok_or("引擎没有返回候选方案")?;
-        if plans.len() > 3 || plans.iter().any(|p| !consistent(p, &input)) {
-            return Err("引擎方案与固定参数或资源限制不一致".into());
-        }
-        let full = plans.first().is_some_and(|p| p["mode"] == "gpu");
-        if best
-            .as_ref()
-            .is_some_and(|b| b.view["plans"][0].is_object())
-            && !full
-        {
+        let plans = view["plans"].as_array().unwrap();
+        let rank = opts.rank(&view);
+        if best.as_ref().is_some_and(|b| rank <= opts.rank(&b.view)) {
             break;
         }
+        let (context, concurrency) = opts.targets(&view);
+        let (slots, length, gpu) = rank;
+        let satisfied = gpu && length == context && slots == concurrency;
         let commands = plans
             .iter()
             .map(|p| super::launch::command(&model.id, &options, p))
             .collect::<Result<Vec<_>>>()?;
         view["commands"] = json!(commands);
+        view["target"] = json!({
+            "context": context,
+            "concurrency": concurrency,
+            "model_limited": context < opts.preferred_context(&view),
+        });
+        view["dflash"] = json!(model.draft.is_some());
         view["description"] = desc.clone();
         view["hardware"] = json!(all);
         view["devices"] = json!(chosen.iter().map(|g| g.id).collect::<Vec<_>>());
@@ -545,10 +780,10 @@ fn plan(
         best = Some(Preview {
             view,
             options: options.clone(),
-            input: input.clone(),
+            input,
             devices: chosen.to_vec(),
         });
-        if full || opts.memory.as_deref() == Some("strict") || opts.resident > 0 {
+        if satisfied {
             break;
         }
     }
@@ -580,6 +815,7 @@ impl Planner {
         program: PathBuf,
         path: PathBuf,
         pid: Option<u32>,
+        reserved: Reservations,
     ) -> Result<Value> {
         self.prune();
         if self
@@ -602,7 +838,15 @@ impl Planner {
             key: key.clone(),
             created: Instant::now(),
             job: Some(thread::spawn(move || {
-                plan(model, program, path, intent.options, pid, intent.single)
+                plan(
+                    model,
+                    program,
+                    path,
+                    intent.options,
+                    pid,
+                    intent.single,
+                    reserved,
+                )
             })),
             preview: None,
         });
@@ -633,13 +877,14 @@ impl Planner {
     }
     pub fn select(
         &mut self,
-        key: &str,
-        index: usize,
+        candidate: (&str, usize),
         model: &Model,
         pid: Option<u32>,
         program: &Path,
         path: &Path,
+        reserved: Reservations,
     ) -> Result<Selected> {
+        let (key, index) = candidate;
         self.prune();
         let pos = self
             .0
@@ -648,7 +893,7 @@ impl Planner {
             .ok_or("模型已切换或方案已过期，请刷新")?;
         let p = self.0[pos].preview.as_ref().ok_or("请先预览方案")?;
         let selected = p.view["plans"].get(index).ok_or("无效的方案编号")?.clone();
-        let (current, host) = resources(pid)?;
+        let (current, host) = reserved.resources(pid)?;
         if selected["estimate_mib"]["host"]
             .as_u64()
             .is_none_or(|n| n > host as u64)
@@ -668,7 +913,7 @@ impl Planner {
         let fresh = probe(
             program,
             model.kind(),
-            Some((path, &p.input, model.draft.as_deref())),
+            Some((&model.entry(path), &p.input, model.draft.as_deref())),
         )?;
         if fresh["plans"].get(index) != Some(&selected)
             || fresh["weights_mib"] != p.view["weights_mib"]
@@ -727,6 +972,24 @@ mod tests {
         assert_eq!(capacity(&json!({"sm":120}), &gs, 8192).unwrap().0.len(), 1);
     }
     #[test]
+    fn media_claim_can_exceed_current_free_before_text_switch() {
+        let mut cards = gpus(
+            "4, GPU-ddd, D, 72000, 4000, 12.0",
+            "GPU-ddd, 31, 30000",
+            Some(31),
+            None,
+        )
+        .unwrap();
+        Reservations(vec![Reservation {
+            pid: 9,
+            devices: vec![4],
+            gpu_mib: 15000,
+            host_mib: 0,
+        }])
+        .apply(&mut cards, "GPU-ddd, 9, 2000", &mut 1000);
+        assert_eq!(cards[0].available(), 4000 + 30000 - 13000 - 1024);
+    }
+    #[test]
     fn only_reclaim_own_process_and_reserve_memory() {
         let gs = gpus(
             GPUS,
@@ -737,6 +1000,32 @@ mod tests {
         .unwrap();
         assert_eq!((gs[0].sm, gs[0].available()), (120, 64800));
         assert_eq!(gs[1].available(), 16976);
+    }
+    #[test]
+    fn media_reserves_only_outstanding_vram_on_the_selected_card() {
+        let mut cards = gpus(GPUS, "", None, None).unwrap();
+        let id = cards[0].id;
+        let uuid = cards[0].uuid.clone();
+        let before = cards[0].free;
+        let other = cards[1].free;
+        let mut host = 32000;
+        Reservations(vec![Reservation {
+            pid: 17,
+            devices: vec![id],
+            gpu_mib: 12000,
+            host_mib: 1024,
+        }])
+        .apply(
+            &mut cards,
+            &format!("{uuid}, 19, 10000\n{uuid}, 17, 3000"),
+            &mut host,
+        );
+        assert_eq!(
+            cards.iter().find(|g| g.id == id).unwrap().free,
+            before - 9000
+        );
+        assert_eq!(cards.iter().find(|g| g.id != id).unwrap().free, other);
+        assert_eq!(host, 30976);
     }
     #[test]
     fn respect_device_mask() {
@@ -768,6 +1057,99 @@ mod tests {
             assert!(!consistent(&p, &locked));
         }
     }
+    #[test]
+    fn auto_compares_the_requested_workload_before_adding_a_card() {
+        let plan = |context: u32, slots: u32, mode: &str| {
+            json!({
+                "max_context":131072, "plans":[{"context":context,"concurrency":slots,"mode":mode}]
+            })
+        };
+        let mut o = Options::default();
+        let full = plan(32768, 1, "gpu");
+        assert!(o.rank(&full) > o.rank(&plan(8192, 1, "gpu")));
+        assert!(o.rank(&full) > o.rank(&plan(32768, 1, "hybrid")));
+        assert_eq!(o.targets(&full), (131072, 1));
+        assert!(o.rank(&plan(131072, 1, "hybrid")) > o.rank(&full));
+        assert!(o.rank(&plan(65536, 1, "gpu")) > o.rank(&full));
+        o.profile = Some("agent".into());
+        assert_eq!(o.targets(&full), (131072, 1));
+        o.profile = Some("long".into());
+        assert_eq!(o.targets(&json!({"max_context":1048576})), (1048576, 1));
+        assert_eq!(o.targets(&json!({"max_context":2097152})), (MAX_CONTEXT, 1));
+        assert_eq!(o.targets(&full), (131072, 1));
+        o.profile = Some("api".into());
+        assert_eq!(o.targets(&full), (131072, 4));
+        assert!(o.rank(&plan(16384, 4, "hybrid")) > o.rank(&plan(16384, 2, "gpu")));
+        o.context = 8192;
+        o.concurrency = 2;
+        assert_eq!(o.targets(&full), (8192, 2));
+        assert!(o.rank(&plan(8192, 2, "gpu")) > o.rank(&plan(8192, 2, "hybrid")));
+        assert!(o.rank(&full) > o.rank(&json!({"plans":[]})));
+        o.concurrency = 0;
+        o.draft_tokens = 3;
+        assert_eq!(o.targets(&json!({"engine":"fasthy4flash"})), (8192, 1));
+        assert_eq!(o.targets(&full), (8192, 4));
+    }
+    #[test]
+    fn auto_context_respects_budgets_caps_and_explicit_lengths() {
+        // Simulate an engine with a native ceiling below Hub's goal. The mock
+        // charges one unit per token, so the budget is also the largest feasible length.
+        for (profile, fixed, cap, budget, expected, probes) in [
+            ("auto", 0, 1048576, 131072, 131072, 2),
+            ("auto", 0, 98304, 131072, 98304, 2),
+            ("auto", 0, 1048576, 65536, 65536, 4),
+            ("auto", 0, 1048576, 32768, 32768, 4),
+            ("auto", 0, 8192, 131072, 8192, 1),
+            ("auto", 8192, 1048576, 131072, 8192, 1),
+            ("auto", 131072, 1048576, 65536, 0, 1),
+            ("long", 0, 1048576, 1048576, 1048576, 2),
+            ("long", 0, 500000, 600000, 500000, 2),
+            ("long", 0, 131072, 1048576, 131072, 1),
+            ("long", 0, 1048576, 655360, 655360, 9),
+            ("long", 0, 1048576, 262144, 262144, 9),
+            ("long", 8192, 1048576, 1048576, 8192, 1),
+            ("long", 1048576, 1048576, 655360, 0, 1),
+        ] {
+            let opts = Options {
+                context: fixed,
+                profile: Some(profile.into()),
+                ..Default::default()
+            };
+            let native = cap.min(if opts.long_auto() { 262144 } else { 32768 });
+            let mut input = json!({"context":fixed,"cards":1,"gpu_mib":budget,"host_mib":1024});
+            let mut calls = 0;
+            let view = opts
+                .search_context(&mut input, |req| {
+                    calls += 1;
+                    let length = match req["context"].as_u64().unwrap() {
+                        0 => native,
+                        n => n,
+                    };
+                    assert!(length <= cap);
+                    let mut v = json!({"max_context":cap,"plans":[]});
+                    if length <= budget {
+                        v["plans"] = json!([{
+                            "context":length, "concurrency":1, "chunk":2048, "draft_tokens":0,
+                            "mode":"gpu", "parallel":"single", "prefix_cache":true,
+                            "estimate_mib":{"peak":length,"host":1024}
+                        }]);
+                    }
+                    Ok(v)
+                })
+                .unwrap();
+            assert_eq!(calls, probes);
+            assert_eq!(view["plans"][0]["context"].as_u64().unwrap_or(0), expected);
+            assert_eq!(
+                input["context"],
+                if expected > native {
+                    expected
+                } else {
+                    u64::from(fixed)
+                }
+            );
+        }
+    }
+
     #[test]
     fn inputs_cannot_override_node_configuration() {
         for key in [

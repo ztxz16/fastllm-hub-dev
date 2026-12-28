@@ -141,6 +141,9 @@ pub struct TaskUsage {
     cached: u64,
     tokens: u64,
     elapsed_ms: u64,
+    first_request_at: Option<u64>,
+    first_token_at: Option<u64>,
+    last_response_at: Option<u64>,
 }
 pub type Totals = Arc<Mutex<TaskUsage>>;
 #[derive(Clone)]
@@ -153,6 +156,9 @@ pub struct Traffic {
 }
 impl Traffic {
     pub fn begin(&self, protocol: &str, stream: bool) -> Meter {
+        if let Some(t) = &self.totals {
+            t.lock().unwrap().first_request_at.get_or_insert_with(now);
+        }
         self.history.lock().unwrap().active = Some((
             if stream { "prefill" } else { "running" },
             self.source.clone(),
@@ -279,6 +285,9 @@ impl Meter {
             self.last = (self.started.elapsed().as_micros() as u64).max(1);
             if self.row.first_us == 0 {
                 self.row.first_us = self.last;
+                if let Some(t) = &self.totals {
+                    t.lock().unwrap().first_token_at.get_or_insert_with(now);
+                }
                 self.history.lock().unwrap().active = Some(("decode", self.row.source.clone()));
             }
         }
@@ -309,6 +318,7 @@ impl Drop for Meter {
         self.row.decode_us = self.last.saturating_sub(self.row.first_us);
         if let Some(totals) = &self.totals {
             let mut t = totals.lock().unwrap();
+            t.last_response_at = Some(self.row.at);
             t.calls += 1;
             t.elapsed_ms += self.row.elapsed_ms;
             if self.row.status >= 400 {

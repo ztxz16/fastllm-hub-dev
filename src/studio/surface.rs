@@ -36,17 +36,9 @@ impl Drop for Surface {
     }
 }
 impl Surface {
-    pub fn listen(
-        port: u16,
-        studio: Option<u16>,
-        relay: Option<u16>,
-        route: Route,
-    ) -> Result<Self> {
+    pub fn listen(port: u16, studio: Option<u16>, route: Route) -> Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", port)).map_err(err)?;
         let port = listener.local_addr().map_err(err)?.port();
-        if relay == Some(port) || relay == Some(0) {
-            return Err("expected a different local port".into());
-        }
         let stop = Arc::new(AtomicBool::new(false));
         let quit = stop.clone();
         thread::spawn(move || {
@@ -64,7 +56,7 @@ impl Surface {
                         let route = route.clone();
                         thread::spawn(move || {
                             let _lease = lease;
-                            let _ = serve(stream, port, studio, relay, route);
+                            let _ = serve(stream, port, studio, route);
                         });
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -80,13 +72,7 @@ fn deny(client: &mut TcpStream) -> io::Result<()> {
     client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 }
 
-fn serve(
-    mut client: TcpStream,
-    port: u16,
-    studio: Option<u16>,
-    relay: Option<u16>,
-    route: Route,
-) -> io::Result<()> {
+fn serve(mut client: TcpStream, port: u16, studio: Option<u16>, route: Route) -> io::Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(15)))?;
     let mut buf = [0; 32768];
     let mut used = 0;
@@ -148,7 +134,7 @@ fn serve(
     {
         return deny(&mut client);
     }
-    let target = if native && relay.is_none() {
+    let target = if native {
         route.0.lock().unwrap().clone()
     } else {
         None
@@ -162,10 +148,7 @@ fn serve(
         };
         (t.port, uri)
     } else if native {
-        let Some(p) = relay.filter(|_| field("x-fastllm-hub-surface").is_none()) else {
-            return deny(&mut client);
-        };
-        (p, path)
+        return deny(&mut client);
     } else {
         let Some(p) = studio else {
             return deny(&mut client);
@@ -205,12 +188,7 @@ fn serve(
         if (desktop_frame && key == "sec-fetch-site")
             || matches!(
                 key.as_str(),
-                "connection"
-                    | "host"
-                    | "upgrade"
-                    | "proxy-connection"
-                    | "keep-alive"
-                    | "x-fastllm-hub-surface"
+                "connection" | "host" | "upgrade" | "proxy-connection" | "keep-alive"
             )
             || native
                 && matches!(
@@ -240,8 +218,6 @@ fn serve(
             if !t.cookie.is_empty() {
                 head.push_str(&format!("Cookie: {}\r\n", t.cookie))
             }
-        } else {
-            head.push_str("X-FastLLM-Hub-Surface: 1\r\n")
         }
         if upgrade {
             head.push_str("Upgrade: websocket\r\n")
@@ -320,7 +296,7 @@ mod tests {
         out
     }
     #[test]
-    fn desktop_mount_relays_only_the_active_workspace() {
+    fn desktop_mount_serves_only_the_active_workspace() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let prefix = format!("/_dsh/{}", uuid::Uuid::new_v4());
         let route = Route::default();
@@ -330,8 +306,8 @@ mod tests {
             cookie: "test=stub".into(),
             socket: None,
         });
-        let node = Surface::listen(0, Some(0), None, route.clone()).unwrap();
-        let desktop = Surface::listen(0, None, Some(node.port), Route::default()).unwrap();
+        let node = Surface::listen(0, Some(0), route.clone()).unwrap();
+        let desktop = Surface::listen(0, None, route.clone()).unwrap();
         let frame = "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Dest: iframe\r\n";
         let page = format!("{prefix}/");
         assert!(get(desktop.port, "/api/v1", "").contains("403 Forbidden"));

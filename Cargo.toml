@@ -31,7 +31,7 @@ release-tools = ["dep:hex", "dep:ed25519-dalek", "dep:zstd"]
 web = ["dep:rust-embed"]
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Registry"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

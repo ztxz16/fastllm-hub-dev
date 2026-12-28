@@ -35,12 +35,17 @@ struct Save {
     options: Value,
     #[serde(default)]
     replace: bool,
+    previous: Option<String>,
 }
 
 fn check(models: &[Model], id: &str, name: &str) -> Result<()> {
-    if !models.iter().any(|m| m.id == id && !m.is_draft()) {
+    if !models.iter().any(|m| m.id == id && m.is_text_target()) {
         return Err("未找到模型".into());
     }
+    check_name(name)
+}
+
+pub(super) fn check_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.trim() != name
         || name.chars().count() > 64
@@ -70,12 +75,24 @@ pub(super) fn manage(home: &Path, models: &[Model], method: &str, params: Value)
                 name,
                 options,
                 replace,
+                previous,
             } = parse(params)?;
             check(models, &id, &name)?;
             launch::validate(&options)?;
-            if let Some(existing) = entries.iter_mut().find(|e| e.id == id && e.name == name) {
+            if let Some(previous) = previous {
+                if previous != name && entries.iter().any(|e| e.id == id && e.name == name) {
+                    return Err("该模型已有同名启动项，请更换名称。".into());
+                }
+                let existing = entries
+                    .iter_mut()
+                    .find(|e| e.id == id && e.name == previous)
+                    .ok_or("启动项已更改或删除，请刷新。")?;
+                existing.name = name;
+                existing.options = options;
+            } else if let Some(existing) = entries.iter_mut().find(|e| e.id == id && e.name == name)
+            {
                 if !replace {
-                    return Err("预设已存在，请更换名称或明确覆盖".into());
+                    return Err("该模型已有同名启动项，请更换名称。".into());
                 }
                 existing.options = options;
             } else {
@@ -113,6 +130,26 @@ pub(super) fn manage(home: &Path, models: &[Model], method: &str, params: Value)
     entries.retain(|p| id.as_ref().is_none_or(|id| p.id == *id));
     Ok(json!({"presets":entries}))
 }
+// Check the selected row before stopping any live engine. A client may
+// have edited or deleted the preset since the planner was invoked.
+pub(super) fn verify_launch(
+    home: &Path,
+    models: &[Model],
+    id: &str,
+    name: &str,
+    options: &Value,
+) -> Result<()> {
+    let list = manage(home, models, "preset.list", json!({"id":id}))?;
+    let same = list["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["name"] == name && super::planner::same_options(&p["options"], options));
+    if !same {
+        return Err("启动项已变化，请刷新后重试。".into());
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,7 +174,20 @@ mod tests {
             call("preset.list", json!({"id":"fastq4-fp8"})).unwrap()["presets"],
             json!([])
         );
-        call("preset.delete", json!({"id":"fastq4","name":"双并发"})).unwrap();
+        let change =
+            json!({"id":"fastq4","previous":"双并发","name":"工作","options":{"context":2048}});
+        call("preset.save", change.clone()).unwrap();
+        assert!(call("preset.save", change).is_err());
+        assert!(verify_launch(
+            &home,
+            &models,
+            "fastq4",
+            "工作",
+            &json!({"context":2048,"gpu_mib":0})
+        )
+        .is_ok());
+        assert!(verify_launch(&home, &models, "fastq4", "工作", &json!({"context":4096})).is_err());
+        call("preset.delete", json!({"id":"fastq4","name":"工作"})).unwrap();
         assert_eq!(
             call("preset.list", json!({})).unwrap()["presets"],
             json!([])

@@ -59,6 +59,7 @@ pub(super) fn status(
         return "experimental";
     }
     if (model.format() == Some("w8a8") && sms.iter().filter(|&&sm| sm == 75).count() < 2)
+        || (model.kind() == "fastdsv41" && desc.is_none() && !sms.contains(&120))
         || desc
             .is_some_and(|d| d["sm"].is_u64() && !sms.iter().any(|&sm| planner::supports_sm(d, sm)))
     {
@@ -102,6 +103,9 @@ mod tests {
         assert_eq!(classify(q, &[86], true), "incompatible");
         assert_eq!(classify(q, &[86, 120], true), "experimental");
         assert_eq!(status(q, &[86], None, false, &pins), "experimental");
+        let ds = models.iter().find(|m| m.kind() == "fastdsv41").unwrap();
+        assert_eq!(status(ds, &[70, 89], None, false, &pins), "incompatible");
+        assert_eq!(status(ds, &[120], None, false, &pins), "experimental");
         let mut changed = q.clone();
         changed.revision.clear();
         assert_eq!(classify(&changed, &[120], true), "experimental");

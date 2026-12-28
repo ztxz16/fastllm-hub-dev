@@ -44,6 +44,9 @@
         "fastllm-hub-linux-x86_64.tar.gz": { "$ref": "#/definitions/distribution" },
         "fastllm-hub-windows-x64.zip": { "$ref": "#/definitions/distribution" }
       },
+      "patternProperties": {
+        "^fastllm-hub-linux-x86_64-sm(?:[7-9][0-9]|[1-9][0-9]{2})\\.tar\\.gz$": { "$ref": "#/definitions/distribution" }
+      },
       "additionalProperties": { "$ref": "#/definitions/blob" }
     },
     "packages": {

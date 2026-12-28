@@ -17,7 +17,7 @@ import {
   readdirSync,
 } from 'node:fs'
 import assert from 'node:assert/strict'
-import { archives, linuxRequirements } from './portable.mjs'
+import { archives, linuxDistributions, linuxRequirements } from './portable.mjs'
 import { engineEntries } from './engine-images.mjs'
 const json = (f) => JSON.parse(readFileSync(f, 'utf8'))
 const [file, path, flag, ...extra] = process.argv.slice(2)
@@ -180,7 +180,8 @@ try {
   if (cfg.publicKey && (!rehearsal || cfg.testSeed)) {
     archives({ cfg, feed, output, temp, key: readFileSync(cfg.publicKey, 'utf8').trim(), rehearsal })
     if (!rehearsal && !cfg.renewOnly && channel === 'stable') {
-      for (const name of ['fastllm-hub-windows-x64.zip', 'fastllm-hub-linux-x86_64.tar.gz'])
+      const linux = linuxDistributions(cfg.linuxPortable).map(({ dir }) => dir + '.tar.gz')
+      for (const name of ['fastllm-hub-windows-x64.zip', ...linux])
         assert.ok(feed.downloads?.[name], 'stable requires the portable entry point ' + name)
       if (cfg.entries.some((p) => p.files.some((f) => basename(f) === 'fastllm-hub')) || !prev) {
         const agent = json('src/studio/agents.json').find((a) => a.id === 'fastagent')

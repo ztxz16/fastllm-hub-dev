@@ -157,7 +157,9 @@ node tools/build-platform.mjs windows stable C:\trusted\stable.pub
 
 Linux 构建机需安装 musl 目标及对应 C 编译器。配方使用 application 类型和 x86_64、baseline、cpu 目标，把 Linux 的 `fastllm-hub`、Windows 的 `fastllm-hub.exe` 与 `fastllm-hub-desktop.exe` 各作为独立组件。稳定频道同时提供两个平台入口。在 `agentArchives` 数组列出与 Hub 版本匹配的 FastAgent Linux 原包路径。脚本从更新对象还原 CLI 和桌面入口，生成带说明及声明的 ZIP 与 tar.gz。清单可选字段 `downloads` 保存具名下载的长度和 SHA-256，镜像按签名内容校验并存入 Git LFS。
 
-Linux 绿色包在 Linux x86_64 上组装，默认从签名目录对应的构建对象还原全部文本和媒体引擎。每个引擎需要一个与 `linuxPortable.sm` 匹配的 baseline CUDA 组件。共享库通过 `requires` 指向 runtime，包内只保存一份。缺少引擎、共享库、Agent 或摘要不符时停止组装。单个更新对象仍受 v1 限制，两个平台的独立安装包必须小于 2 GiB。
+Linux 绿色包在 Linux x86_64 上组装。设置 `linuxPortable.sms` 为 `[70,75,80,86,89,120]`，每个目标生成独立的 `fastllm-hub-linux-x86_64-sm<SM>.tar.gz`，共用一份签名清单。保留单目标 `linuxPortable.sm` 的无后缀文件名，两种设置互斥。每个目标都需要对应的 baseline CUDA 文本和媒体引擎。FastDSV41 只在 SM120 包中启用。混元非 SM120 的独立构建需要通过 `entries` 提供，须单独核对其启动描述和实际内核。
+
+共享库通过 `requires` 指向 runtime。SM70 单独使用 CUDA 12，其余目标可使用同一套 CUDA 13 对象。包内只保存一份共享库。Linux 更新中心会在同一文件系统内复用摘要相同的只读运行库，无法建立硬链接时独立安装。缺少必需的引擎、共享库、Agent 或摘要不符时停止组装。单个更新对象仍受 v1 限制，每个独立安装包必须小于 2 GiB。
 
 在配方中设置 `linuxPortable`，包含目标 `sm`、带 npm 和 LICENSE 的 Node.js 发行目录 `node`、其 bin/node 的 `nodeSha256` 以及依赖锁目录 `locks`。按 `<locks>/<agent id>/<版本>/package-lock.json` 放置 Codex、DeepSeek Harness 和 OpenCode 的审核后锁文件，在 `lockSha256` 按 Agent ID 填写对应文件的 SHA-256。版本及直接依赖的完整性值须与 `src/studio/agents.json` 首选版本一致。提供 `npmCache` 可使用离线缓存，安装时禁用生命周期脚本。FastAgent 复用 `agentArchives` 中的首选版本。审核 Node.js、npm 依赖、Agent 和 GPU 库的分发权限及声明。使用空目录解包并验证各入口，避免混入现有服务的配置和凭据。
 

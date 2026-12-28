@@ -56,11 +56,30 @@ export function linuxRequirements(pkg, entries, previous, rehearsal) {
   return [...required].sort()
 }
 
+export function linuxDistributions(options) {
+  const prefix = 'fastllm-hub-linux-x86_64'
+  if (!options || options.sms === undefined)
+    return [{ os: 'linux', dir: prefix, sm: options?.sm }]
+  const { sms } = options
+  assert.ok(options.sm === undefined && Array.isArray(sms) && sms.length &&
+    new Set(sms).size === sms.length, 'specify distinct linuxPortable.sms or a single sm')
+  return sms.map((sm) => {
+    assert.ok(Number.isSafeInteger(sm) && sm >= 70 && sm <= 999, 'invalid target SM')
+    return { os: 'linux', dir: prefix + '-sm' + sm, sm }
+  })
+}
+
 export function archives({ cfg, feed, output, temp, key, rehearsal }) {
   const downloads = (feed.downloads ??= {})
   const asset = (name) => join(output, name)
+  const linux = linuxDistributions(cfg.linuxPortable)
   // Reuse previously signed archives when renewing a snapshot.
   for (const [name, blob] of Object.entries(downloads)) {
+    if (!cfg.renewOnly && cfg.linuxPortable && name.startsWith('fastllm-hub-linux-x86_64') &&
+        !linux.some(({ dir }) => name === dir + '.tar.gz')) {
+      delete downloads[name]
+      continue
+    }
     copyFileSync(join(cfg.previous, name), asset(name))
     assert.deepEqual(describe(asset(name)), blob, 'previous archive differs from signed catalog')
   }
@@ -80,10 +99,9 @@ export function archives({ cfg, feed, output, temp, key, rehearsal }) {
     )
     downloads[name] = blob
   }
-  for (const os of ['linux', 'windows']) {
+  for (const { os, dir, sm } of [...linux, { os: 'windows', dir: 'fastllm-hub-windows-x64' }]) {
     const win = os === 'windows'
     const suffix = win ? '.exe' : ''
-    const dir = win ? 'fastllm-hub-windows-x64' : 'fastllm-hub-linux-x86_64'
     const name = dir + (win ? '.zip' : '.tar.gz')
     const rebuild = (!win && cfg.linuxPortable) || cfg.entries.some((p) => {
       if (p.target.os !== os) return false
@@ -130,7 +148,7 @@ export function archives({ cfg, feed, output, temp, key, rehearsal }) {
     if (rehearsal) add('REHEARSAL.txt', 'Internal preview only. Do not distribute.\n')
     else add('THIRD_PARTY_NOTICES.txt', readFileSync(cfg.reviewedNotices))
     if (win) git('archive', '--format=zip', '--prefix=' + dir + '/', '--output=' + asset(name), git('write-tree'))
-    else linuxBundle({ folder, output, feed, temp, options: cfg.linuxPortable, archive: asset(name) })
+    else linuxBundle({ folder, output, feed, temp, options: { ...cfg.linuxPortable, sm }, archive: asset(name) })
     downloads[name] = describe(asset(name))
   }
   if (!Object.keys(downloads).length) delete feed.downloads

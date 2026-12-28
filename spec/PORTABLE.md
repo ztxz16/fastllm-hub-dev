@@ -4,7 +4,9 @@
 
 ## Linux x86_64
 
-将完整目录解压到当前用户可写的位置，在目录内运行 `./fastllm-hub serve 17861`，使用浏览器打开 http://127.0.0.1:17861/ 。保留目录结构。包中已安装全部文本和媒体引擎、共享 GPU 运行库，以及 FastAgent、Codex、DeepSeek Harness、OpenCode 和 Node.js。首次启动无需联网安装这些组件。模型权重、账号凭据和可选浏览器需另行准备。
+运行 `nvidia-smi --query-gpu=name,compute_cap --format=csv` 查看显卡计算能力。例如 8.6 对应文件名中的 `sm86`，12.0 对应 `sm120`。只需下载与目标显卡匹配的一个包。SM70 使用 CUDA 12 运行库，其余使用 CUDA 13。FastDSV41 目前仅随 SM120 包提供。
+
+将完整目录解压到当前用户可写的位置，在目录内运行 `./fastllm-hub serve 17861`，使用浏览器打开 http://127.0.0.1:17861/ 。保留目录结构。包中已安装适配该架构的文本和媒体引擎、共享 GPU 运行库，以及 FastAgent、Codex、DeepSeek Harness、OpenCode 和 Node.js。首次启动无需联网安装这些组件。模型权重、账号凭据和可选浏览器需另行准备。
 
 选择与 NVIDIA 显卡匹配的包。目标 SM 记录在 `engines/.portable`。驱动、glibc、基础 C++ 运行库由系统提供。下载需要 curl，部分媒体任务需要 ffmpeg。Agent 还依赖系统的 Git 和隔离工具。以 root 启动时，需确保隔离用户可穿过解压目录的各级父目录。默认使用包内 `agents/`，若指定了独立 Agent 数据目录则优先使用该目录。更换整个解压目录前请保留已有 Agent 数据。
 

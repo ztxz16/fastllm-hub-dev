@@ -251,7 +251,15 @@ impl Catalog {
             if matches!(
                 name.as_str(),
                 "fastllm-hub-linux-x86_64.tar.gz" | "fastllm-hub-windows-x64.zip"
-            ) {
+            ) || name
+                .strip_prefix("fastllm-hub-linux-x86_64-sm")
+                .and_then(|s| s.strip_suffix(".tar.gz"))
+                .is_some_and(|sm| {
+                    !sm.starts_with('0')
+                        && sm.bytes().all(|b| b.is_ascii_digit())
+                        && matches!(sm.parse::<u16>(), Ok(70..=999))
+                })
+            {
                 blob.validate_size(2 * LIMIT - 1)?;
             } else {
                 blob.validate()?;

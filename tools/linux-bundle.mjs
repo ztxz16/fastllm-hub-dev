@@ -136,12 +136,14 @@ function agents(folder, options, output, temp) {
 
 export function linuxBundle({ folder, output, feed, temp, options, archive }) {
   assert.equal(process.platform, 'linux', 'assemble the full Linux distribution on Linux')
-  assert.ok(options, 'linuxPortable must specify the target SM, Node.js and the pinned Agent lockfiles')
+  assert.ok(Number.isSafeInteger(options?.sm) && options.sm >= 70 && options.sm <= 999,
+    'linuxPortable must specify the target SM, Node.js and the pinned Agent lockfiles')
   const engines = [
     'fastq4',
     'fastnano',
     'fastmuse',
-    'fastdsv41',
+    // The DeepSeek Hub launch protocol is currently implemented only for SM120.
+    ...(options.sm === 120 ? ['fastdsv41'] : []),
     'fasthy4flash',
     ...json('src/studio/plugins.json').map((p) => p.engine),
   ]
@@ -182,7 +184,8 @@ export function linuxBundle({ folder, output, feed, temp, options, archive }) {
     for (const f of p.files) restore(dir, f, f.file === id)
     for (const dep of p.requires) {
       const lib = feed.packages.find((q) => q.kind === 'runtime' && q.id === dep)
-      assert.ok(lib, 'missing runtime ' + dep)
+      assert.ok(lib && lib.target.os === p.target.os && lib.target.arch === p.target.arch &&
+        (!lib.target.sm || lib.target.sm === options.sm), 'missing or incompatible runtime ' + dep)
       for (const f of lib.files) restore(shared, f, false)
     }
     selected.push(p.id)

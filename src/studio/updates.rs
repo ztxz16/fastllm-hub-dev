@@ -523,8 +523,73 @@ fn package_files<'a>(cat: &'a Catalog, p: &'a Package) -> Result<Vec<&'a Artifac
     Ok(files)
 }
 
-fn installation_space(files: &[&Artifact]) -> u64 {
-    files.iter().map(|f| f.content.bytes + f.full.bytes).sum()
+// Only share immutable dependencies. Each generation owns its directory entry,
+// so uninstall and rollback cannot remove another engine's libraries.
+fn runtime_sources(
+    dir: &Path,
+    state: &Store,
+    p: &Package,
+    files: &[&Artifact],
+) -> BTreeMap<String, PathBuf> {
+    let mut sources = BTreeMap::new();
+    if !cfg!(unix) || p.requires.is_empty() {
+        return sources;
+    }
+    for f in &files[..files.len() - p.files.len()] {
+        let candidates = state
+            .slots
+            .values()
+            .flat_map(|slot| slot.active.iter().chain(&slot.previous));
+        for g in candidates {
+            if g.entry == f.file || g.files.get(&f.file) != Some(&f.content) {
+                continue;
+            }
+            let Ok(bin) = g.path(dir) else { continue };
+            let path = bin.with_file_name(&f.file);
+            if !path.parent().unwrap().is_symlink()
+                && fs::symlink_metadata(&path).is_ok_and(|m| {
+                    m.is_file() && m.permissions().readonly() && m.len() == f.content.bytes
+                })
+            {
+                sources.insert(f.file.clone(), path);
+                break;
+            }
+        }
+    }
+    sources
+}
+
+fn link_runtime(source: &Path, output: &Path, content: &catalog::Blob) -> Result<bool> {
+    if fs::hard_link(source, output).is_err() {
+        return Ok(false);
+    }
+    if matches_blob(output, content) {
+        return Ok(true);
+    }
+    fs::remove_file(output).map_err(err)?;
+    Ok(false)
+}
+
+// Size hints never authorize reuse. The installer verifies linked files and
+// cached objects, and rechecks free space if a link cannot be made.
+fn install_estimate(
+    dir: &Path,
+    files: &[&Artifact],
+    shared: &BTreeMap<String, PathBuf>,
+) -> (u64, u64) {
+    let mut bytes = 0;
+    let mut space = 0;
+    for f in files {
+        if shared.contains_key(&f.file) {
+            continue;
+        }
+        let cached = dir.join("objects").join(&f.full.sha256);
+        if !fs::symlink_metadata(cached).is_ok_and(|m| m.is_file() && m.len() == f.full.bytes) {
+            bytes += f.full.bytes;
+        }
+        space += f.content.bytes;
+    }
+    (bytes, space + bytes)
 }
 
 fn install(
@@ -552,6 +617,7 @@ fn install(
         return Err("组件已锁定，请先解除版本锁定".into());
     }
     let required = package_files(&cat, p)?;
+    let mut shared = runtime_sources(dir, state, p, &required);
     let slot = state.slots.entry(name.into()).or_default();
     let prior = slot.active.as_ref();
     let mut repair = false;
@@ -574,20 +640,33 @@ fn install(
             repair = true;
         }
     }
-    let space = installation_space(&required);
-    if models::free_space(dir).is_some_and(|free| free < space) {
-        return Err("磁盘剩余空间不足以暂存并安装组件".into());
-    }
     let versions = dir.join("versions");
     fs::create_dir_all(&versions).map_err(err)?;
     let folder = uuid::Uuid::new_v4().to_string();
     let stage = Staging(versions.join(format!(".stage-{folder}")));
     fs::create_dir(&stage.0).map_err(err)?;
+    for f in &required {
+        if let Some(source) = shared.get(&f.file) {
+            if !link_runtime(source, &stage.0.join(&f.file), &f.content)? {
+                shared.remove(&f.file);
+            }
+        }
+    }
+    let (_, space) = install_estimate(dir, &required, &shared);
+    if models::free_space(dir).is_some_and(|free| free < space) {
+        return Err("磁盘剩余空间不足以暂存并安装组件".into());
+    }
     let mut files = BTreeMap::new();
     let mut bytes = 0;
     let prior_path = prior.and_then(|g| g.path(dir).ok());
     let origins = c.origins();
-    for f in required {
+    #[cfg(unix)]
+    let runtime_count = required.len() - p.files.len();
+    for (_index, f) in required.into_iter().enumerate() {
+        if shared.contains_key(&f.file) {
+            files.insert(f.file.clone(), f.content.clone());
+            continue;
+        }
         let output = stage.0.join(&f.file);
         let base = prior_path.as_ref().map(|v| v.with_file_name(&f.file));
         if let Some(path) = base.as_ref().filter(|path| matches_blob(path, &f.content)) {
@@ -625,9 +704,10 @@ fn install(
             return Err("最终文件校验失败".into());
         }
         #[cfg(unix)]
-        if f.file == entry && p.kind != Kind::Models {
+        if _index < runtime_count || (f.file == entry && p.kind != Kind::Models) {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&output, fs::Permissions::from_mode(0o700)).map_err(err)?;
+            let mode = if _index < runtime_count { 0o400 } else { 0o700 };
+            fs::set_permissions(&output, fs::Permissions::from_mode(mode)).map_err(err)?;
         }
         files.insert(f.file.clone(), f.content.clone());
     }
@@ -787,7 +867,9 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
                     continue;
                 }
                 let active = state.slots.get(name).and_then(|s| s.active.as_ref());
-                let bytes: u64 = package_files(&cat, p)?.iter().map(|f| f.full.bytes).sum();
+                let files = package_files(&cat, p)?;
+                let shared = runtime_sources(&dir, &state, p, &files);
+                let (bytes, _) = install_estimate(&dir, &files, &shared);
                 let libraries: BTreeSet<_> = p
                     .requires
                     .iter()
@@ -864,6 +946,7 @@ fn summary(dir: &Path) -> Result<Value> {
 // Advisory reads use the same verified receipt, dependencies and target checks
 // as the installer. Only fetch a signed index if there is no valid receipt.
 pub(super) struct Offers {
+    dir: PathBuf,
     catalog: Catalog,
     state: Store,
     digest: String,
@@ -886,6 +969,7 @@ impl Offers {
         };
         let digest = state.floors[&config.channel].1.clone();
         Ok(Self {
+            dir,
             catalog,
             state,
             digest,
@@ -925,8 +1009,8 @@ impl Offers {
                 )
             })?;
         let files = package_files(&self.catalog, p)?;
-        let bytes: u64 = files.iter().map(|f| f.full.bytes).sum();
-        let space = installation_space(&files);
+        let shared = runtime_sources(&self.dir, &self.state, p, &files);
+        let (bytes, space) = install_estimate(&self.dir, &files, &shared);
         let libraries: BTreeSet<_> = p
             .requires
             .iter()
@@ -1102,6 +1186,21 @@ impl Drop for Manager {
 mod tests {
     use super::*;
     #[test]
+    fn runtime_links_are_verified_and_survive_generation_removal() {
+        let dir = Staging(env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        fs::create_dir(&dir.0).unwrap();
+        let source = dir.0.join("source");
+        let linked = dir.0.join("linked");
+        let content = describe(b"good");
+        fs::write(&source, b"oops").unwrap();
+        assert!(!link_runtime(&source, &linked, &content).unwrap());
+        assert!(!linked.exists());
+        fs::write(&source, b"good").unwrap();
+        assert!(link_runtime(&source, &linked, &content).unwrap());
+        fs::remove_file(source).unwrap();
+        assert!(matches_blob(&linked, &content));
+    }
+    #[test]
     fn bundled_engines_are_updatable_and_archive_limits_are_separate() {
         let mut packages = vec![];
         for name in ENGINES.into_iter().chain(models::MEDIA_ENGINES) {
@@ -1125,7 +1224,20 @@ mod tests {
         };
         feed.downloads.insert(key.into(), large.clone());
         feed.validate().unwrap();
+        feed.downloads
+            .insert("fastllm-hub-linux-x86_64-sm70.tar.gz".into(), large.clone());
+        feed.downloads.insert(
+            "fastllm-hub-linux-x86_64-sm120.tar.gz".into(),
+            large.clone(),
+        );
+        feed.validate().unwrap();
         feed.downloads.get_mut(key).unwrap().bytes += 1;
+        assert!(feed.validate().is_err());
+        feed.downloads.clear();
+        feed.downloads.insert(
+            "fastllm-hub-linux-x86_64-sm070.tar.gz".into(),
+            large.clone(),
+        );
         assert!(feed.validate().is_err());
         feed.downloads.clear();
         feed.downloads.insert("agent.tar.gz".into(), large);

@@ -93,8 +93,11 @@ pub(crate) fn digest(s: &str, n: usize) -> bool {
 }
 impl Blob {
     fn validate(&self) -> Result<()> {
+        self.validate_size(LIMIT + LIMIT / 16)
+    }
+    fn validate_size(&self, max: u64) -> Result<()> {
         ensure(
-            digest(&self.sha256, 64) && self.bytes > 0 && self.bytes <= LIMIT + LIMIT / 16,
+            digest(&self.sha256, 64) && (1..=max).contains(&self.bytes),
             "invalid digest or size",
         )
     }
@@ -244,7 +247,15 @@ impl Catalog {
                 token(name) && (name.ends_with(".zip") || name.ends_with(".tar.gz")),
                 "invalid archive name",
             )?;
-            blob.validate()?;
+            // Standalone distributions aggregate many components. Keep the v1 object limits intact.
+            if matches!(
+                name.as_str(),
+                "fastllm-hub-linux-x86_64.tar.gz" | "fastllm-hub-windows-x64.zip"
+            ) {
+                blob.validate_size(2 * LIMIT - 1)?;
+            } else {
+                blob.validate()?;
+            }
         }
         let mut keys = BTreeSet::new();
         let mut blobs = BTreeMap::new();

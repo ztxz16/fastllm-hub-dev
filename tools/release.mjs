@@ -1,6 +1,7 @@
 // Assemble a self-contained, signed feed. Does not upload files or create tags.
 import { execFileSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
+import { fileDigest as digest } from './linux-bundle.mjs'
 import { tmpdir } from 'node:os'
 import { resolve, join, basename } from 'node:path'
 import {
@@ -19,7 +20,6 @@ import assert from 'node:assert/strict'
 import { archives, linuxRequirements } from './portable.mjs'
 import { engineEntries } from './engine-images.mjs'
 const json = (f) => JSON.parse(readFileSync(f, 'utf8'))
-const digest = (f) => createHash('sha256').update(readFileSync(f)).digest('hex')
 const [file, path, flag, ...extra] = process.argv.slice(2)
 if (!file || !path || extra.length || (flag && !['--rehearse', '--if-due'].includes(flag)))
   throw Error('node tools/release.mjs recipe.json NEW_DIR [--rehearse | --if-due]')
@@ -136,7 +136,7 @@ try {
       }
       assert.match(
         name,
-        /^(?:models\.json|(?:fastq4|fastnano|fastmuse|fastdsv41|fasthy4flash|fastagent|fastllm-hub(?:-desktop)?|fastllm-gateway)(?:\.exe)?|lib[A-Za-z0-9_-]+\.so(?:\.\d+)*|[A-Za-z0-9_-]+\.dll)$/,
+        /^(?:models\.json|(?:fastq4|fastnano|fastmuse|fastdsv41|fasthy4flash|fastqwenimage|fasth3image|fasth3|fastnomas|fastagent|fastllm-hub(?:-desktop)?|fastllm-gateway)(?:\.exe)?|lib[A-Za-z0-9_-]+\.so(?:\.\d+)*|[A-Za-z0-9_-]+\.dll)$/,
       )
       const base = e.base && join(e.base, name)
       const artifact = JSON.parse(

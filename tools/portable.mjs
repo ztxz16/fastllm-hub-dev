@@ -5,9 +5,10 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
+import { fileDigest, linuxBundle } from './linux-bundle.mjs'
 
 const digest = (data) => createHash('sha256').update(data).digest('hex')
-const describe = (file) => ({ bytes: statSync(file).size, sha256: digest(readFileSync(file)) })
+const describe = (file) => ({ bytes: statSync(file).size, sha256: fileDigest(file) })
 
 // Inspect the versioned Linux bundle without extracting or executing its programs.
 export function studioFiles(file, version, media) {
@@ -84,8 +85,12 @@ export function archives({ cfg, feed, output, temp, key, rehearsal }) {
     const suffix = win ? '.exe' : ''
     const dir = win ? 'fastllm-hub-windows-x64' : 'fastllm-hub-linux-x86_64'
     const name = dir + (win ? '.zip' : '.tar.gz')
-    const rebuild = cfg.entries.some((p) => p.kind === 'application' && p.target.os === os &&
-      p.files.some((file) => ['fastllm-hub' + suffix, 'fastllm-hub-desktop' + suffix].includes(basename(file))))
+    const rebuild = (!win && cfg.linuxPortable) || cfg.entries.some((p) => {
+      if (p.target.os !== os) return false
+      if (!win && ['engine', 'runtime'].includes(p.kind)) return true
+      return p.kind === 'application' && p.files.some((file) =>
+        ['fastllm-hub' + suffix, 'fastllm-hub-desktop' + suffix].includes(basename(file)))
+    })
     if (downloads[name] && !rebuild && !rehearsal &&
       digest(readFileSync(cfg.reviewedNotices)) === digest(readFileSync(join(cfg.previous, 'THIRD_PARTY_NOTICES.txt')))) continue
     const apps = feed.packages.filter((p) => p.kind === 'application' && p.target.os === os &&
@@ -110,10 +115,10 @@ export function archives({ cfg, feed, output, temp, key, rehearsal }) {
     mkdirSync(folder)
     const git = (...args) => execFileSync('git', args, { cwd: folder, encoding: 'utf8', windowsHide: true }).trim()
     // Git records POSIX executable bits even when the release is assembled on Windows.
-    git('init', '-q')
+    if (win) git('init', '-q')
     const add = (file, data, executable = false) => {
-      writeFileSync(join(folder, file), data, { flag: 'wx' })
-      git('-c', 'core.autocrlf=false', 'add', '-f', executable ? '--chmod=+x' : '--chmod=-x', '--', file)
+      writeFileSync(join(folder, file), data, { flag: 'wx', mode: executable ? 0o755 : 0o644 })
+      if (win) git('-c', 'core.autocrlf=false', 'add', '-f', executable ? '--chmod=+x' : '--chmod=-x', '--', file)
     }
     add('fastllm-hub' + suffix, cli, true)
     if (win) {
@@ -124,7 +129,8 @@ export function archives({ cfg, feed, output, temp, key, rehearsal }) {
     add('START.md', readFileSync('spec/PORTABLE.md'))
     if (rehearsal) add('REHEARSAL.txt', 'Internal preview only. Do not distribute.\n')
     else add('THIRD_PARTY_NOTICES.txt', readFileSync(cfg.reviewedNotices))
-    git('archive', '--format=' + (win ? 'zip' : 'tar.gz'), '--prefix=' + dir + '/', '--output=' + asset(name), git('write-tree'))
+    if (win) git('archive', '--format=zip', '--prefix=' + dir + '/', '--output=' + asset(name), git('write-tree'))
+    else linuxBundle({ folder, output, feed, temp, options: cfg.linuxPortable, archive: asset(name) })
     downloads[name] = describe(asset(name))
   }
   if (!Object.keys(downloads).length) delete feed.downloads

@@ -100,7 +100,7 @@ export type LaunchOptions = {
   offload?: 'auto' | 'allow' | 'deny'
   memory?: 'auto' | 'strict' | 'pooled'
   kv?: 'auto' | 'fp16' | 'bf16' | 'fp8' | 'fp4'
-  precision?: 'auto' | 'w4a4' | 'w4a8' | 'fp8'
+  precision?: 'auto' | 'w4a4' | 'w4a8' | 'fp8' | 'bf16' | 'a8'
   parallel?: 'auto' | 'tp' | 'pp'
   engram?: 'auto' | 'mmap' | 'cpu'
   chunk?: number
@@ -637,7 +637,8 @@ type Routes = {
   'model.remove': [{ id: string; revision: string; partial: boolean }, StudioState]
   'model.pause': [{ id: string }, StudioState]
   'preset.list': [{ id?: string }, PresetResult]
-  'preset.save': [LaunchPreset & { replace?: boolean; previous?: string }, PresetResult]
+  'launch.parse': [{ id: string; text: string }, LaunchOptions | MediaOptions]
+  'preset.save': [LaunchPreset & { replace?: boolean; previous?: string; instance?: string }, PresetResult]
   'preset.delete': [{ id: string; name: string }, PresetResult]
   'engine.plan': [{ id: string; options?: LaunchOptions }, { plan_id: string }]
   'engine.plan.read': [{ id: string }, LaunchPreview | { status: 'planning' }]

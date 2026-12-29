@@ -37,6 +37,17 @@
       "required":["version","request_id","method","params"],
       "properties":{
         "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"const":"launch.parse"},
+        "params":{"type":"object","additionalProperties":false,"required":["id","text"],"properties":{
+          "id":{"$ref":"#/definitions/id"},"text":{"type":"string","maxLength":4096}
+        }}
+      }
+    },
+    {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
         "method":{"const":"media.plan"},
         "params":{"$ref":"#/definitions/mediaEntry"}
       }
@@ -1033,6 +1044,7 @@
               "$ref": "#/definitions/launchOptions"
             },
             "previous": {"$ref":"#/definitions/entryName"},
+            "instance": {"$ref":"#/definitions/id"},
             "replace": {
               "type": "boolean"
             }
@@ -1541,6 +1553,8 @@
             "auto",
             "w4a4",
             "w4a8",
+            "bf16",
+            "a8",
             "fp8"
           ]
         },

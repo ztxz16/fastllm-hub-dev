@@ -625,8 +625,17 @@ fn plan(
     {
         return Err("所选引擎与模型架构不兼容".into());
     }
+    model.check_activation(opts.precision.as_deref())?;
     let desc = describe(&program, kind, &model.family)?;
     model.check_format(&desc)?;
+    if let Some(v @ ("bf16" | "a8")) = opts.precision.as_deref() {
+        if !desc["precision"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x == v))
+        {
+            return Err("当前 FastMuse 版本不支持选择激活精度，请更新引擎或切换到自动。".into());
+        }
+    }
     let path = model.entry(&path);
     if opts.vision.as_deref() == Some("on")
         && (desc["limits"]["vision"] != true || model.quant.starts_with("GGUF"))
@@ -1048,6 +1057,7 @@ mod tests {
             ("gpu_mib", json!(8192)),
             ("prefix_cache", json!("off")),
             ("speculative", json!("dflash2")),
+            ("precision", json!("a8")),
             ("cards", json!(2)),
         ] {
             let mut locked = input.clone();

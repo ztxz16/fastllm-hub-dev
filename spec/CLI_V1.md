@@ -111,6 +111,7 @@ fastllm-hub agent threads
 | `--vision` | [混元](FASTHY4FLASH.md)图片输入 auto、on 或 off，开启时单并发并关闭前缀缓存与推测 |
 | `--draft-tokens 3` / `--threshold 0.2` | 草稿长度与置信阈值，支持范围见 `fastllm-hub --help` |
 | `--kv` / `--precision` | KV 格式或计算精度，依赖硬件与权重支持。FastQ4 的 `--precision fp8` 要求 FP8 权重，使用模型默认的 MoE 激活类型 |
+| `--precision auto` / `bf16` / `a8` | [FastMuse GGUF 激活精度](FASTMUSE.md#gguf-激活精度)。`--gguf-a8` 等效于 `--precision a8`，两者不能重复传入 |
 | `--threads` / `--engram` | 引擎线程数及 DeepSeek 表的 mmap 或 cpu 策略 |
 
 ## 启动预设与复制命令

@@ -59,7 +59,8 @@ pub const HELP: &str = r#"
   --prefix-cache auto|on|off       --offload auto|allow|deny
   --speculative auto|off|mtp|dflash2|dspark|dfly
   --draft-tokens 3                 --threshold auto|0|0.1|0.2|0.3|0.5
-  --kv auto|fp16|bf16|fp8|fp4     --precision auto|w4a4|w4a8|fp8
+  --kv auto|fp16|bf16|fp8|fp4     --precision auto|w4a4|w4a8|fp8|bf16|a8
+  --gguf-a8                       FastMuse GGUF 等同于 --precision a8
   --chunk 4096                     --resident 16K
   --memory auto|strict|pooled      --engram auto|cpu|mmap
   --threads 16                     --max-tokens 512 (with --prompt)
@@ -112,6 +113,10 @@ impl Args {
             }
             if flag == "--with-draft" && value.is_none() {
                 a.draft = true;
+                continue;
+            }
+            if flag == "--gguf-a8" && value.is_none() {
+                launch::insert(&mut a.options, "--precision", "a8")?;
                 continue;
             }
             if matches!(flag, "--dry-run" | "--json" | "--replace") {
@@ -620,8 +625,8 @@ fn print_preview(p: &Value, as_json: bool) {
     );
     if let Some(plans) = p["plans"].as_array() {
         for (i, plan) in plans.iter().enumerate() {
-            println!("[{i}] {} · {} · context {} · concurrency {} · prefix {} · {} × {} · KV {} · peak {} MiB / GPU · host {} MiB",
-                text(&plan["mode"]),text(&plan["parallel"]),plan["context"],plan["concurrency"],plan["prefix_cache"],text(&plan["speculative"]),plan["draft_tokens"],text(&plan["kv"]),plan["estimate_mib"]["peak"],plan["estimate_mib"]["host"]);
+            println!("[{i}] {} · {} · context {} · concurrency {} · prefix {} · {} × {} · KV {} · precision {} · peak {} MiB / GPU · host {} MiB",
+                text(&plan["mode"]),text(&plan["parallel"]),plan["context"],plan["concurrency"],plan["prefix_cache"],text(&plan["speculative"]),plan["draft_tokens"],text(&plan["kv"]),text(&plan["precision"]),plan["estimate_mib"]["peak"],plan["estimate_mib"]["host"]);
         }
     }
 }

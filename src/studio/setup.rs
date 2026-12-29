@@ -252,6 +252,7 @@ impl Shared {
     fn validate(&self, m: &Model, managed: bool) -> Result<()> {
         let o = &self.options;
         super::launch::validate(o)?;
+        m.check_activation(o["precision"].as_str())?;
         if self
             .revision
             .as_ref()

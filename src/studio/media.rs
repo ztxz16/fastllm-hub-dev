@@ -644,6 +644,12 @@ impl Manager {
                 .collect(),
         )
     }
+    pub(super) fn parse_args(&self, id: &str, text: &str) -> Result<Value> {
+        let entry = self.entry(id)?;
+        let options = super::launch::parse_args(id, text, true)?;
+        parse::<Options>(options.clone())?.validate(entry.kind)?;
+        Ok(options)
+    }
     fn entry(&self, id: &str) -> Result<&Entry> {
         self.saved
             .iter()

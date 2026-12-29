@@ -143,7 +143,14 @@ struct Start {
     preset: Option<String>,
 }
 
-const METHODS: [&str; 49] = [
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaunchArgs {
+    id: String,
+    text: String,
+}
+const METHODS: [&str; 50] = [
+    "launch.parse",
     "media.sources",
     "media.plan",
     "media.save",
@@ -710,7 +717,21 @@ impl Studio {
         }
         view
     }
-    fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+    fn call(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        if method == "launch.parse" {
+            let LaunchArgs { id, text } = parse(params)?;
+            return if let Some(model) = self
+                .models
+                .iter()
+                .find(|m| m.id == id && m.is_text_target())
+            {
+                let opts = launch::parse_args(&id, &text, false)?;
+                model.check_activation(opts["precision"].as_str())?;
+                Ok(opts)
+            } else {
+                self.media.parse_args(&id, &text)
+            };
+        }
         if method == "setup.cancel" {
             self.cancel_setup(parse::<Id>(params)?.id)?;
             return Ok(self.state());
@@ -772,6 +793,26 @@ impl Studio {
             return self.storage_call(method, params);
         }
         if method.starts_with("preset.") {
+            // Saving the settings of a temporary launch attaches the new entry to
+            // that exact instance. Adding a separate preset must never do this.
+            let attach = method == "preset.save" && params.get("instance").is_some();
+            if attach {
+                let instance = params["instance"]
+                    .as_str()
+                    .and_then(|s| uuid::Uuid::parse_str(s).ok());
+                if self.running_preset.is_some()
+                    || params.get("previous").is_some()
+                    || params.get("replace").is_some()
+                    || !self.engine.as_ref().is_some_and(|e| {
+                        e.child.is_some()
+                            && Some(e.instance) == instance
+                            && params["id"] == e.launch.id
+                    })
+                {
+                    return Err("运行中的启动项已变化，请重新打开配置。".into());
+                }
+                params.as_object_mut().unwrap().remove("instance");
+            }
             let previous = if method == "preset.delete" {
                 &params["name"]
             } else {
@@ -791,7 +832,7 @@ impl Studio {
                 None
             };
             let result = presets::manage(&self.home, &self.models, method, params)?;
-            if editing {
+            if editing || attach {
                 self.running_preset = next;
             }
             return Ok(result);

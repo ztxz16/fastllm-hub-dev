@@ -3,6 +3,17 @@ use super::*;
 // The storage identity remains the snapshot directory. Only the launch
 // boundary receives the selected GGUF file, never an arbitrary RPC path.
 impl Model {
+    pub(in crate::studio) fn check_activation(&self, precision: Option<&str>) -> Result<()> {
+        if matches!(precision, Some("bf16" | "a8"))
+            && !(self.kind() == "fastmuse" && self.format() == Some("gguf"))
+        {
+            return Err(
+                "激活精度 BF16 / A8 仅适用于 FastMuse GGUF。其他模型请使用自动或支持的计算精度。".into(),
+            );
+        }
+        Ok(())
+    }
+
     pub(in crate::studio) fn entry(&self, dir: &Path) -> PathBuf {
         if self.kind() != "fasthy4flash" && self.category() == "text" {
             if let Some(f) = self.files.iter().find(|f| f.name.ends_with(".gguf")) {

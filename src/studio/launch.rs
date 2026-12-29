@@ -4,13 +4,15 @@ use crate::catalog::Result;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
-fn fields() -> &'static serde_json::Map<String, Value> {
+fn schema() -> &'static Value {
     static SCHEMA: OnceLock<Value> = OnceLock::new();
-    let s = SCHEMA.get_or_init(|| {
+    SCHEMA.get_or_init(|| {
         serde_json::from_str(include_str!("../../spec/request.v1.schema.json"))
             .expect("request schema")
-    });
-    s["definitions"]["launchOptions"]["properties"]
+    })
+}
+fn fields() -> &'static serde_json::Map<String, Value> {
+    schema()["definitions"]["launchOptions"]["properties"]
         .as_object()
         .unwrap()
 }
@@ -69,6 +71,7 @@ fn valid(v: &Value, rule: &Value) -> bool {
         return a.iter().any(|r| valid(v, r));
     }
     match rule["type"].as_str() {
+        Some("boolean") => v.is_boolean(),
         Some("array") => v.as_array().is_some_and(|a| {
             a.len() <= 2
                 && (a.len() != 2 || a[0] != a[1])
@@ -124,16 +127,32 @@ pub fn validate(options: &Value) -> Result<()> {
 }
 /// Parse *only* launch options. Control flags are handled by the caller.
 pub fn insert(options: &mut Value, flag: &str, raw: &str) -> Result<()> {
+    insert_flag(options, flag, raw, false)
+}
+
+fn insert_flag(options: &mut Value, flag: &str, raw: &str, media: bool) -> Result<()> {
     let name = flag
         .strip_prefix("--")
         .ok_or_else(|| format!("应为 --参数，收到 {flag}"))?;
-    let (key, rule) = fields()
+    let rules = if media {
+        schema()["definitions"]["mediaEntry"]["properties"]["options"]["properties"]
+            .as_object()
+            .unwrap()
+    } else {
+        fields()
+    };
+    let (key, rule) = rules
         .iter()
         .find(|(k, _)| flag_name(k) == name)
         .ok_or_else(|| format!("未知参数 {flag}"))?;
     if options.get(key).is_some() {
         return Err(format!("参数重复 {flag}"));
     }
+    let rule = if rule.get("$ref").is_some() {
+        &fields()[key]
+    } else {
+        rule
+    };
     let v = if key == "devices" {
         if raw == "auto" {
             json!([])
@@ -147,6 +166,14 @@ pub fn insert(options: &mut Value, flag: &str, raw: &str) -> Result<()> {
                 .collect::<Result<Vec<_>>>()?;
             json!(ids)
         }
+    } else if rule["type"] == "boolean" {
+        match raw {
+            "on" | "true" => json!(true),
+            "off" | "false" => json!(false),
+            _ => return Err(format!("{flag} 请选择 on 或 off")),
+        }
+    } else if media && rule["enum"].is_array() && raw == "auto" {
+        Value::Null
     } else if rule["enum"].is_array() {
         json!(raw.to_ascii_lowercase())
     } else {
@@ -157,6 +184,45 @@ pub fn insert(options: &mut Value, flag: &str, raw: &str) -> Result<()> {
     }
     options[key] = v;
     Ok(())
+}
+
+// Parse data only. Never run a shell or pass arbitrary arguments to an engine.
+pub(super) fn parse_args(id: &str, text: &str, media: bool) -> Result<Value> {
+    if text.chars().count() > 4096 {
+        return Err("启动参数最多 4096 个字符。".into());
+    }
+    let mut args = text.split_whitespace().peekable();
+    let full = !media && args.peek() == Some(&"fastllm-hub");
+    if full {
+        args.next();
+        if !matches!(args.next(), Some("serve" | "run"))
+            || args.next().is_none_or(|name| model_id(name) != id)
+        {
+            return Err("请粘贴当前模型的启动命令，或只填写 -- 开头的参数。".into());
+        }
+    }
+    let mut options = json!({});
+    let mut port = false;
+    while let Some(word) = args.next() {
+        let (flag, value) = match word.split_once('=') {
+            None if !media && word == "--gguf-a8" => ("--precision", "a8"),
+            Some(pair) => pair,
+            None => (word, args.next().unwrap_or_default()),
+        };
+        if value.is_empty() || value.starts_with("--") {
+            return Err(format!("{flag} 缺少参数值"));
+        }
+        // Hub's exported command contains a standalone server port. The GUI owns its port.
+        if full && flag == "--port" && !port && value.parse::<u16>().is_ok_and(|p| p > 0) {
+            port = true;
+            continue;
+        }
+        insert_flag(&mut options, flag, value, media)?;
+    }
+    if !media {
+        validate(&options)?;
+    }
+    Ok(options)
 }
 
 pub fn alias(id: &str) -> &str {
@@ -264,6 +330,47 @@ pub(super) fn command(id: &str, options: &Value, p: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_options_use_cli_units_and_only_accept_launch_flags() {
+        let parse = |line| parse_args("fastq4", line, false);
+        let opts = parse("--context=128K\n--devices 1,0 --gpu-memory 16GiB --threshold 0").unwrap();
+        assert_eq!(
+            opts,
+            json!({"context":131072,"devices":[1,0],"gpu_mib":16384,"threshold":"0"})
+        );
+        let cmd = command("fastq4", &opts, &json!({"prefix_cache":true})).unwrap();
+        assert_eq!(parse(&cmd).unwrap()["prefix_cache"], "on");
+        assert_eq!(parse("").unwrap(), json!({}));
+        for line in [
+            "--context",
+            "--context --kv fp8",
+            "--context 4K --context 8K",
+            "--devices 1,1",
+            "--port 8000",
+            "fastllm-hub serve nano --port 8000",
+            "--speculative off --draft-tokens 2",
+            "--kv fp8;echo",
+            "--unknown 1",
+        ] {
+            assert!(parse(line).is_err(), "{line}");
+        }
+        let media = |line| parse_args("media-x", line, true);
+        assert_eq!(media("--generate-only on --vae-precision bf16 --devices 0,1 --parallel sp --host-memory 4G").unwrap(),
+            json!({"generate_only":true,"vae_precision":"bf16","devices":[0,1],"parallel":"sp","host_mib":4096}));
+        assert!(media("--context 128K").is_err());
+        assert!(media("--generate-only maybe").is_err());
+    }
+    #[test]
+    fn gguf_activation_round_trip() {
+        let parse = |s: &str| parse_args("muse-1.5-ista-iq3_s", s, false);
+        assert_eq!(parse("--gguf-a8").unwrap(), json!({"precision":"a8"}));
+        assert!(parse("--gguf-a8 --precision bf16").is_err());
+        for precision in ["a8", "bf16"] {
+            let p = json!({"precision":precision,"kv":"bf16","prefix_cache":true});
+            let s = command("muse-1.5-ista-iq3_s", &json!({}), &p).unwrap();
+            assert_eq!(parse(&s).unwrap()["precision"], precision);
+        }
+    }
     #[test]
     fn muse_command_preserves_dynamic_window() {
         let plan = json!({"speculative":"dflash2", "draft_tokens":7});

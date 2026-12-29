@@ -38,13 +38,6 @@ struct Save {
     previous: Option<String>,
 }
 
-fn check(models: &[Model], id: &str, name: &str) -> Result<()> {
-    if !models.iter().any(|m| m.id == id && m.is_text_target()) {
-        return Err("未找到模型".into());
-    }
-    check_name(name)
-}
-
 pub(super) fn check_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.trim() != name
@@ -77,8 +70,13 @@ pub(super) fn manage(home: &Path, models: &[Model], method: &str, params: Value)
                 replace,
                 previous,
             } = parse(params)?;
-            check(models, &id, &name)?;
+            let model = models
+                .iter()
+                .find(|m| m.id == id && m.is_text_target())
+                .ok_or("未找到模型")?;
+            check_name(&name)?;
             launch::validate(&options)?;
+            model.check_activation(options["precision"].as_str())?;
             if let Some(previous) = previous {
                 if previous != name && entries.iter().any(|e| e.id == id && e.name == name) {
                     return Err("该模型已有同名启动项，请更换名称。".into());
@@ -176,7 +174,11 @@ mod tests {
         );
         let change =
             json!({"id":"fastq4","previous":"双并发","name":"工作","options":{"context":2048}});
-        call("preset.save", change.clone()).unwrap();
+        let updated = call("preset.save", change.clone()).unwrap();
+        assert_eq!(
+            updated["presets"],
+            json!([{"id":"fastq4","name":"工作","options":{"context":2048}}])
+        );
         assert!(call("preset.save", change).is_err());
         assert!(verify_launch(
             &home,

@@ -19,6 +19,14 @@ fastllm-hub run muse --context 16K --concurrency 2
 
 在[模型库](MODELS.md)可勾选 DFlash2，也可以执行 `fastllm-hub pull muse-dflash2`。Muse 只读取 `FASTLLM_HUB_FASTMUSE_DFLASH_DIR`，Qwen4 只读取 `FASTLLM_HUB_FASTQ4_DFLASH_DIR`。Hub 为规划和启动子进程设置匹配的目录，管理员显式指定的目录优先。Muse 没有草稿时自动使用普通解码，强制指定 DFlash2 会报错。
 
+## GGUF 激活精度
+
+在启动配置中选择「激活精度」，或执行 `fastllm-hub run muse-1.5-ista-iq3_s --precision auto --dry-run`。启动预览和导出的命令显示实际选用的精度，启动项仍保留自动设置。
+
+- `auto` 在 SM120 单卡、BF16 KV、并发不超过 2、上下文不超过 128K 时，对匹配的 Muse Glimmer 1.5 30B GSQ-RCO IQ3_S 单文件布局启用 A8。加载草稿时还需匹配 Q4_K 布局。其他 GGUF 配置默认 BF16。
+- `bf16` 保留原始激活路径。
+- `a8` 在适用的 1～8 行量化投影中使用 INT8 激活，可能改变生成结果。Hub 命令行与手填参数也接受 `--gguf-a8`。此选项不改变模型文件或 KV 格式。
+
 ## 能力与边界
 
 | 项目 | 验收结果 |

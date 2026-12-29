@@ -19,7 +19,7 @@ import {
   MessageSquare,
   MessageSquarePlus,
   PanelLeft,
-  PanelsTopLeft,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -33,6 +33,7 @@ import {
   PenLine,
   Monitor,
   Box,
+  PanelsTopLeft,
   Blocks,
   ArrowRight,
   RotateCcw,
@@ -68,6 +69,7 @@ const ModelManager = lazy(() => import('./ModelManager'))
 const EntryPicker = lazy(() => import('./EntryPicker'))
 const MediaEditor = lazy(async () => ({ default: (await import('./Media')).MediaEditor }))
 const MediaLibrary = lazy(() => import('./Media'))
+const Workbench = lazy(() => import('./Workbench'))
 const Storage = lazy(() => import('./Storage'))
 const Doctor = lazy(() => import('./Doctor'))
 
@@ -79,12 +81,20 @@ const Agents = lazy(async () => ({ default: (await import('./Agents')).Agents })
 const AgentHome = lazy(async () => ({ default: (await import('./Agents')).AgentHome }))
 const UpdateCenter = lazy(async () => ({ default: (await import('./Agents')).UpdateCenter }))
 const ApiService = lazy(async () => ({ default: (await import('./ApiService')).ApiService }))
-type Page = 'chat' | 'library' | 'manage' | 'runtime' | 'dashboard' | 'agents' | 'api'
+type Page = 'chat' | 'library' | 'manage' | 'runtime' | 'dashboard' | 'agents' | 'api' | 'workbench'
+function workSection(): MediaModel['group'] {
+  return location.hash === '#workbench/image' ? 'image' : location.hash === '#workbench/world' ? 'world' : 'video'
+}
 function currentPage(): Page {
   if (agentRoute()) return 'agents'
   switch (location.hash) {
     case '#chat':
       return 'chat'
+    case '#video':
+    case '#workbench':
+    case '#workbench/image':
+    case '#workbench/world':
+      return 'workbench'
     case '#agents':
       return 'agents'
     case '#api':
@@ -420,6 +430,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const [openResources, setOpenResources] = useState(false)
   const [suggestedTitle, setSuggestedTitle] = useState<string>()
   const [mediaEdit, setMediaEdit] = useState<MediaEdit>()
+  const [workEntry, setWorkEntry] = useState('')
+  const [section, setSection] = useState<MediaModel['group']>(workSection)
   const [toRemove, setToRemove] = useState<LaunchPreset | MediaModel>()
   const [replacement, setReplacement] = useState<LaunchEntry>()
   const [planning, setPlanning] = useState<LaunchEntry>()
@@ -434,6 +446,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
       const agent = agentRoute()
       routeTo(agent)
       setPage(currentPage())
+      setSection(workSection())
       showDrawer(false)
       setPanel(null)
     }
@@ -519,6 +532,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
           disabled={!online || pending || loading || preparing}
           refresh={updateMedia}
           open={openMedia}
+          workbench={(m) => {
+            setWorkEntry(m.id)
+            go('workbench', m.group)
+          }}
           remove={(m) => {
             setToRemove(m)
             setPanel('deletePreset')
@@ -531,9 +548,10 @@ export function Studio({ blocked }: { blocked: boolean }) {
     restrict(tab)
     go('manage')
   }
-  function go(p: Page) {
+  function go(p: Page, tab = section) {
     setPage(p)
-    const hash = p === 'library' ? '' : '#' + p
+    if (p === 'workbench') setSection(tab)
+    const hash = p === 'library' ? '' : '#' + p + (p === 'workbench' && tab !== 'video' ? '/' + tab : '')
     if (location.hash !== hash) {
       const url = hash || location.pathname + location.search
       if (route || (page === 'library' && p === 'manage')) history.pushState(null, '', url)
@@ -911,6 +929,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
             [
               ['library', '模型库', Box],
               ['chat', '对话', MessageSquare],
+              ['workbench', '工作台', LayoutGrid],
               ['agents', 'Agent', Blocks],
               ['dashboard', '仪表盘', ChartNoAxesCombined],
               ['api', 'API 服务', Server],
@@ -1016,15 +1035,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
               </button>
             ) : (
               <strong>
-                {page === 'agents'
-                  ? 'Agent'
-                  : page === 'api'
-                    ? 'API 服务'
-                    : page === 'dashboard'
-                      ? '仪表盘'
-                      : page === 'library'
-                        ? '模型库'
-                        : '运行管理'}
+                {{ workbench: '工作台', agents: 'Agent', api: 'API 服务', dashboard: '仪表盘',
+                  library: '模型库', runtime: '运行管理' }[page]}
               </strong>
             )}
             {page === 'chat' && active && status}
@@ -1254,7 +1266,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </>
         ) : (
           <div className="fh-scroll" key={page}>
-            <div className="fh-container">
+            <div className={'fh-container' + (page === 'workbench' ? ' vs-container' : '')}>
               {(page === 'library' || page === 'manage') && saved.error && (
                 <div className="lib-warning" role="alert">
                   无法读取启动配置 · {saved.error}
@@ -1263,7 +1275,22 @@ export function Studio({ blocked }: { blocked: boolean }) {
                   </button>
                 </div>
               )}
-              {page === 'agents' ? (
+              {page === 'workbench' ? (
+                <Suspense fallback={<p>正在打开工作台…</p>}>
+                  <Workbench
+                    info={info}
+                    section={section}
+                    switchTo={(tab) => go('workbench', tab)}
+                    preferred={workEntry}
+                    select={setWorkEntry}
+                    disabled={!online || pending || loading || preparing}
+                    refresh={updateMedia}
+                    add={() => setPanel('addEntry')}
+                    configure={(model) => openMedia({ model, create: false })}
+                    library={() => go('library')}
+                  />
+                </Suspense>
+              ) : page === 'agents' ? (
                 <Suspense fallback={<p>正在加载 Agent 列表…</p>}>
                   <AgentHome />
                 </Suspense>
@@ -1655,7 +1682,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
               models={info.media.models}
               online={online}
               refresh={updateMedia}
-              close={() => go('library')}
+              close={() => page === 'workbench' ? setPanel(null) : go('library')}
             />
           </Suspense>
         </Modal>

@@ -16,7 +16,7 @@ Linux 节点的[模型库](spec/MODELS.md)支持 Qwen4 35B A3B、[Muse Glimmer 1
 2. 点击「新增启动项」，选择模型，按需设置[启动配置和资源限制](spec/LAUNCH_V1.md)，也可[导入分享码](spec/BENCH.md)。保存后从首页启动，就绪后选择「开始对话」或「Agent」。
 3. 进入「仪表盘」查看每轮吞吐、首字时间、输入输出及缓存命中。可按量化版本、15 分钟、1 小时、24 小时筛选。浏览器可直接打开 [默认服务的仪表盘](http://127.0.0.1:17861/#dashboard)。
 4. 在 [Agent 工作台](http://127.0.0.1:17861/#agents) 打开 [FastAgent](http://127.0.0.1:17861/#agents/fastagent)、[Codex](http://127.0.0.1:17861/#agents/codex)、[DeepSeek Harness](http://127.0.0.1:17861/#agents/dsh) 或 [OpenCode](http://127.0.0.1:17861/#agents/opencode)。在工作台或各自侧栏可安装、切换或切回已保留的版本。首次使用见[节点配置](spec/HEADLESS.md#启用-agent)。
-5. 点击侧栏底部的运行状态进入「运行管理」，核对启动时间、进程、设备和权重目录。每个后台可同时运行一个文本服务、一个图片服务、一个视频服务和一个模型下载任务。Agent、对话和 API 共享引擎报告的并发容量。调整运行配置需要重启模型，切换前会检查在途请求。
+5. 点击侧栏底部的运行状态进入「运行管理」，核对启动时间、进程、设备和权重目录。每个后台可同时运行一个文本服务、一个图片服务、一个视频服务、一个世界模型服务和一个模型下载任务。Agent、对话和 API 共享引擎报告的并发容量。调整运行配置需要重启模型，切换前会检查在途请求。
 
 同一 Web 服务下的浏览器共享运行状态和仪表盘。对话记录保留在各自的客户端和浏览器来源中，最多携带最近 40 条非空历史消息。
 
@@ -37,7 +37,7 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 
 ## Agent 子页面
 
-「模型管理 → 图片与视频」可以添加已部署的 Qwen-Image-2.1、MiniMax-H3-Image、MiniMax-H3 和 Pika-H3-Flex。启动文本模型和相应的媒体模型后，FastAgent 0.1.2 自动获得可用的图片或视频工具。环境要求和交互世界的外部路由见[媒体引擎部署](spec/FASTPLUGIN.md)。
+在「模型库 → 新增启动项」中选择模型，或导入本地权重文件夹。从「工作台」可生成视频、创建或编辑图片、探索世界模型。支持 MiniMax-H3、Pika-H3-Flex、MAGI-2 NVFP4、Qwen-Image-2.1、MiniMax-H3-Image 和 HY-NOMAS。启动文本模型及对应的媒体模型后，FastAgent 0.1.2 可调用这些工具。详见[工作台](spec/MODELS.md#工作台)和[媒体引擎部署](spec/FASTPLUGIN.md)。
 
 - FastAgent 使用原生 Studio。项目、会话、文件审阅和撤销记录保存在节点，模型和上下文由 Hub 管理。支持在隔离环境中执行命令，默认审阅后写入。[安装与使用](spec/HEADLESS.md#fastagent)
 - DeepSeek Harness 默认打开随所选版本发布的官方 Web 工作区。顶部可返回 FastLLM Hub、切换版本、停止工作区或访问旧版会话。官方会话保存在推理节点。[启用节点工作区](spec/HEADLESS.md#节点工作区)后，可从原生目录选择器打开项目、浏览文件和保存修改。

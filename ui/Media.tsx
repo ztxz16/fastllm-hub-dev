@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Play, Square, ArrowUpRight } from 'lucide-react'
+import { Play, Square, ArrowUpRight, LoaderCircle, Save, PanelsTopLeft } from 'lucide-react'
 import {
   call,
   type StudioState,
@@ -10,6 +10,7 @@ import {
   type MediaPreview,
 } from './api'
 import { resourceSummary, resourceLimits, nextTitle } from './launchResources'
+import { useLaunchArgs } from './LaunchArgs'
 import { EntryCard } from './Library'
 import './media.css'
 import './launch.css'
@@ -52,18 +53,20 @@ export function MediaEditor({
 }) {
   const { model, create, duplicate } = item
   const qwen = model.engine === 'fastqwenimage'
-  const world = model.engine === 'fastnomas'
+  const world = model.group === 'world'
+  const magi = model.engine === 'fastmagi2'
   const image = model.group === 'image'
-  const [resources, showResources] = useState(!!item.resources)
   const [title, setTitle] = useState(() =>
     create
       ? nextTitle(
-          duplicate ? model.title + ' 副本' : image ? '图片生成' : world ? '世界漫游' : '视频生成',
+          duplicate ? model.title + ' 副本' : model.name,
           models.filter((m) => m.source_id === model.source_id).map((m) => m.title),
         )
       : model.title,
   )
   const [options, set] = useState<MediaOptions>(() => (create && !duplicate ? {} : model.options))
+  const args = useLaunchArgs(model.id, options, edit, !!item.resources, true)
+  const { resources } = args
   const [preview, show] = useState<MediaPreview>()
   const [checking, wait] = useState(true)
   const [busy, lock] = useState(false)
@@ -98,7 +101,7 @@ export function MediaEditor({
     set(o)
   }
   async function save() {
-    if (busy || !title.trim()) return
+    if (busy || args.blocked || !title.trim()) return
     lock(true)
     try {
       const data = await call('media.save', { id: model.id, title: title.trim(), options, create })
@@ -143,127 +146,135 @@ export function MediaEditor({
           }}
         />
       </label>
-      <div className="lp-picker" role="group" aria-label="配置内容">
-        <button aria-pressed={!resources} onClick={() => showResources(false)}>
-          启动配置
-        </button>
-        <button aria-pressed={resources} onClick={() => showResources(true)}>
-          资源限制
-        </button>
-      </div>
-      {resources ? (
-        <>
-          <div className="md-select" role="group" aria-label="选择显卡">
-            <button
-              aria-pressed={!devices.length}
-              onClick={() => edit({ ...options, parallel: null, devices: [] })}
-            >
-              自动选卡
-            </button>
-            {[...new Set([...(preview?.gpus.map((g) => g.id) ?? []), ...devices])]
-              .sort((a, b) => a - b)
-              .map((id) => {
-                const g = preview?.gpus.find((g) => g.id === id),
-                  checked = devices.includes(id)
-                return (
-                  <button
-                    key={id}
-                    title={g?.name}
-                    aria-pressed={checked}
-                    disabled={!checked && devices.length === 2}
-                    onClick={() =>
-                      edit({
-                        ...options,
-                        parallel: null,
-                        devices: checked ? devices.filter((x) => x !== id) : [...devices, id],
-                      })
-                    }
-                  >
-                    GPU {id}
-                    <small>{g ? '可用 ' + gib(g.available) : '不可用'}</small>
-                  </button>
-                )
-              })}
-          </div>
-          <div className="md-fields">
-            {field('gpu_mib', '每卡显存', model.target_mib)}
-            {field('host_mib', '系统内存', model.host_default_mib)}
-          </div>
-          <p>
-            {world
-              ? '预算仅用于规划。首次创建世界时会加载权重，并根据空闲显存决定常驻量。'
-              : qwen
-                ? '仅用于规划，实际用量随画幅变化。自动优先预留 36 GiB，余量较少时按分阶段加载估算。'
-                : '预算将传给引擎。较小的预算可能降低速度，大画幅或长视频可能超出预算。'}
-          </p>
-          {changed && (
-            <div className="lp-reminder">
-              <span>资源限制已更改，建议核对启动配置。</span>
-              <button className="fh-text" onClick={() => showResources(false)}>
-                调整启动配置
-              </button>
-            </div>
-          )}
-        </>
-      ) : (
-        <>
-          <div className="md-fields">
-            <label>
-              FastAgent 工具
-              <select
-                value={options.generate_only ? 'generate' : 'all'}
-                onChange={(e) => edit({ ...options, generate_only: e.target.value === 'generate' })}
+      {args.picker}
+      {args.editor ||
+        (resources ? (
+          <>
+            <div className="md-select" role="group" aria-label="选择显卡">
+              <button
+                aria-pressed={!devices.length}
+                onClick={() => edit({ ...options, parallel: null, devices: [] })}
               >
-                <option value="all">
-                  {image ? '生成与编辑图片' : world ? '创建世界与移动视角' : '生成视频与首尾帧动画'}
-                </option>
-                <option value="generate">{image ? '仅生成图片' : world ? '仅创建世界' : '仅生成视频'}</option>
-              </select>
-            </label>
-            {!qwen && !world && (
-              <>
-                <label>
-                  VAE 精度
-                  <select
-                    value={options.vae_precision ?? ''}
-                    onChange={(e) =>
-                      edit({
-                        ...options,
-                        vae_precision: (e.target.value as MediaOptions['vae_precision']) || null,
-                      })
-                    }
-                  >
-                    <option value="">自动</option>
-                    {!image && <option value="fp16">FP16</option>}
-                    <option value="bf16">BF16</option>
-                    <option value="fp32">FP32</option>
-                  </select>
-                </label>
-                <label>
-                  双卡并行
-                  <select
-                    disabled={devices.length !== 2}
-                    value={options.parallel ?? ''}
-                    onChange={(e) =>
-                      edit({ ...options, parallel: (e.target.value as MediaOptions['parallel']) || null })
-                    }
-                  >
-                    <option value="">自动</option>
-                    <option value="tp">张量并行 (TP)</option>
-                    <option value="sp">序列并行 (SP)</option>
-                  </select>
-                </label>
-              </>
+                自动选卡
+              </button>
+              {[...new Set([...(preview?.gpus.map((g) => g.id) ?? []), ...devices])]
+                .sort((a, b) => a - b)
+                .map((id) => {
+                  const g = preview?.gpus.find((g) => g.id === id),
+                    checked = devices.includes(id)
+                  return (
+                    <button
+                      key={id}
+                      title={g?.name}
+                      aria-pressed={checked}
+                      disabled={!checked && devices.length === 2}
+                      onClick={() =>
+                        edit({
+                          ...options,
+                          parallel: null,
+                          devices: checked ? devices.filter((x) => x !== id) : [...devices, id],
+                        })
+                      }
+                    >
+                      GPU {id}
+                      <small>{g ? '可用 ' + gib(g.available) : '不可用'}</small>
+                    </button>
+                  )
+                })}
+            </div>
+            <div className="md-fields">
+              {field('gpu_mib', '每卡显存', model.target_mib)}
+              {field('host_mib', '系统内存', model.host_default_mib)}
+            </div>
+            <p>
+              {magi
+                ? '需要 SM80 或更新显卡。显存按可用量预留，双卡使用专家并行。系统内存留空时自动管理，手动设置时扣除 2 GiB 后用于专家缓存，实际占用还包括工作区。'
+                : world
+                  ? '预算仅用于规划。首次创建世界时会加载权重，并根据空闲显存决定常驻量。'
+                  : qwen
+                    ? '仅用于规划，实际用量随画幅变化。自动优先预留 36 GiB，余量较少时按分阶段加载估算。'
+                    : '预算将传给引擎。较小的预算可能降低速度，大画幅或长视频可能超出预算。'}
+            </p>
+            {changed && (
+              <div className="lp-reminder">
+                <span>资源限制已更改，建议核对启动配置。</span>
+                <button className="fh-text" onClick={() => args.select('form')}>
+                  调整启动配置
+                </button>
+              </div>
             )}
-          </div>
-          <p>
-            {!qwen && !world && devices.length !== 2 ? '在资源限制中选择两张显卡后可以指定并行方式。' : ''}
-            分辨率和生成步数由每次请求决定。
-          </p>
-        </>
-      )}
+          </>
+        ) : (
+          <>
+            <div className="md-fields">
+              <label>
+                FastAgent 工具
+                <select
+                  value={options.generate_only ? 'generate' : 'all'}
+                  onChange={(e) => edit({ ...options, generate_only: e.target.value === 'generate' })}
+                >
+                  <option value="all">
+                    {image
+                      ? '生成与编辑图片'
+                      : world
+                        ? '创建世界与移动视角'
+                        : magi
+                          ? '生成视频与首帧动画'
+                          : '生成视频与首尾帧动画'}
+                  </option>
+                  <option value="generate">
+                    {image ? '仅生成图片' : world ? '仅创建世界' : '仅生成视频'}
+                  </option>
+                </select>
+              </label>
+              {!qwen && !world && !magi && (
+                <>
+                  <label>
+                    VAE 精度
+                    <select
+                      value={options.vae_precision ?? ''}
+                      onChange={(e) =>
+                        edit({
+                          ...options,
+                          vae_precision: (e.target.value as MediaOptions['vae_precision']) || null,
+                        })
+                      }
+                    >
+                      <option value="">自动</option>
+                      {!image && <option value="fp16">FP16</option>}
+                      <option value="bf16">BF16</option>
+                      <option value="fp32">FP32</option>
+                    </select>
+                  </label>
+                  <label>
+                    双卡并行
+                    <select
+                      disabled={devices.length !== 2}
+                      value={options.parallel ?? ''}
+                      onChange={(e) =>
+                        edit({ ...options, parallel: (e.target.value as MediaOptions['parallel']) || null })
+                      }
+                    >
+                      <option value="">自动</option>
+                      <option value="tp">张量并行 (TP)</option>
+                      <option value="sp">序列并行 (SP)</option>
+                    </select>
+                  </label>
+                </>
+              )}
+            </div>
+            <p>
+              {!qwen && !world && !magi && devices.length !== 2
+                ? '在资源限制中选择两张显卡后可以指定并行方式。'
+                : ''}
+              分辨率和生成步数由每次请求决定。
+            </p>
+          </>
+        ))}
       <div className="md-preview" aria-live="polite">
-        {plan ? (
+        {args.blocked ? (
+          <p>填写有效参数后自动更新预览。</p>
+        ) : plan ? (
           <>
             <strong>{resourceSummary(plan)}</strong>
             <p>
@@ -287,10 +298,11 @@ export function MediaEditor({
         </button>
         <button
           className="fh-btn primary"
-          disabled={!online || busy || !canSave || !title.trim()}
+          disabled={!online || busy || args.blocked || !canSave || !title.trim()}
           onClick={save}
         >
-          保存启动项
+          {busy ? <LoaderCircle className="fh-spin" /> : <Save />}
+          {create ? '保存启动项' : '保存修改'}
         </button>
       </div>
     </div>
@@ -302,6 +314,7 @@ export default function MediaLibrary({
   disabled,
   refresh,
   open,
+  workbench,
   remove,
 }: {
   data: NonNullable<StudioState['media']>
@@ -309,6 +322,7 @@ export default function MediaLibrary({
   disabled: boolean
   refresh: (v: StudioState) => void
   open: (item: MediaEdit) => void
+  workbench: (model: MediaModel) => void
   remove: (model: MediaModel) => void
 }) {
   const [busy, lock] = useState(false)
@@ -353,7 +367,9 @@ export default function MediaLibrary({
                 : '图片生成与编辑'
               : o.generate_only
                 ? '仅生成视频'
-                : '视频生成与首尾帧动画',
+                : m.engine === 'fastmagi2'
+                  ? '视频生成与首帧动画'
+                  : '视频生成与首尾帧动画',
           o.vae_precision && 'VAE ' + o.vae_precision.toUpperCase(),
           o.parallel?.toUpperCase(),
         ]
@@ -385,8 +401,12 @@ export default function MediaLibrary({
             remove={!live ? () => remove(m) : undefined}
             actions={
               <>
+                <button className={'fh-btn' + (ready ? ' primary' : '')} onClick={() => workbench(m)}>
+                  <PanelsTopLeft />
+                  工作台
+                </button>
                 {agent && (
-                  <a className="fh-btn primary" href="#agents/fastagent">
+                  <a className="fh-btn" href="#agents/fastagent">
                     打开 FastAgent
                     <ArrowUpRight />
                   </a>

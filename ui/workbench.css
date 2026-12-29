@@ -1,0 +1,509 @@
+.fh .vs-container {
+  max-width: 1320px;
+  padding: 26px clamp(18px, 3vw, 42px) 48px;
+}
+.vs {
+  container-type: inline-size;
+  --vs-edge: #dce6e3;
+}
+.vs-top,
+.vs-line,
+.vs-inline,
+.vs-model,
+.vs-deliver,
+.vs-confirm,
+.vs-examples,
+.vs-label,
+.vs-seed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vs-top,
+.vs-line,
+.vs-deliver {
+  justify-content: space-between;
+}
+.vs-top {
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.vs-sections {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 13px;
+  background: #e9efed;
+}
+.vs-sections button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  border-radius: 10px;
+  color: var(--secondary);
+  font-size: 15px;
+  font-weight: 600;
+  padding: 10px clamp(13px, 2cqw, 25px);
+}
+.vs-sections button:hover {
+  color: var(--accent);
+}
+.vs-sections button[aria-pressed='true'] {
+  background: #fff;
+  color: var(--accent);
+  box-shadow: 0 1px 4px #172e2517;
+}
+.vs-world p {
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  max-height: 10em;
+  overflow: auto;
+}
+.vs-directions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.vs-directions .fh-btn {
+  padding: 8px 3px;
+  justify-content: center;
+}
+.vs-directions .fh-btn:nth-last-child(-n + 2) {
+  grid-column: span 2;
+}
+.vs-directions .fh-btn:hover:not(:disabled) {
+  background: var(--tint);
+  color: var(--accent);
+}
+.vs-screen:has(img) {
+  aspect-ratio: auto;
+  min-height: 260px;
+  background: #f1f5f4;
+}
+.vs-screen img {
+  max-height: 55vh;
+}
+.vs-layout,
+.vs-board,
+.vs-pair,
+.vs-tabs,
+.vs-field,
+.vs-form,
+.vs-description {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.vs-layout {
+  grid-template-columns: minmax(330px, 37%) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.vs-panel {
+  min-width: 0;
+  padding: 20px;
+  background: #fff;
+  border: 1px solid var(--vs-edge);
+  border-radius: 16px;
+  box-shadow: 0 2px 5px #14382f04;
+}
+.vs-form,
+.vs-board {
+  grid-template-columns: minmax(0, 1fr);
+}
+.vs-field {
+  gap: 7px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.vs-field > small,
+.vs-advanced > small {
+  line-height: 1.65;
+}
+.vs-state {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+.vs-state::before {
+  display: inline-block;
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #abb7b4;
+  margin-right: 6px;
+}
+.vs-state.ready {
+  color: var(--accent);
+}
+.vs-state.ready::before {
+  background: #149374;
+}
+.vs-model {
+  gap: 5px;
+}
+.vs-model > button,
+.vs-seed > button {
+  flex: none;
+}
+.vs :is(input:not([hidden]), textarea, select) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid #d6e1de;
+  border-radius: 9px;
+  padding: 9px 10px;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--text);
+}
+.vs select {
+  text-overflow: ellipsis;
+}
+.vs textarea {
+  resize: vertical;
+  min-height: 112px;
+  font-size: 14px;
+}
+.vs input:disabled {
+  background: #f4f7f6;
+  color: #657473;
+}
+.vs :is(input, textarea, select):focus-visible {
+  outline: 2px solid #bee7dc;
+  outline-offset: 1px;
+  border-color: #528e81;
+}
+.vs-tabs,
+.vs-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.vs-tabs {
+  padding: 4px;
+  gap: 4px;
+  background: #f0f4f3;
+  border-radius: 11px;
+}
+.vs-tabs button {
+  padding: 7px 4px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.vs-tabs button[aria-pressed='true'] {
+  background: white;
+  color: var(--accent);
+  box-shadow: 0 1px 4px #12383118;
+  font-weight: 600;
+}
+.vs-examples {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.vs-examples button {
+  color: #49625c;
+  font-size: 12px;
+  line-height: 20px;
+  padding: 3px 9px;
+  background: #f3f7f5;
+  border-radius: 7px;
+}
+.vs-examples button:hover,
+.vs-frame .vs-pick:hover {
+  background: var(--tint);
+  color: var(--accent);
+}
+.vs-frame {
+  position: relative;
+  min-width: 0;
+}
+.vs-frame .vs-pick {
+  width: 100%;
+  height: 104px;
+  position: relative;
+  overflow: hidden;
+  flex-direction: column;
+  border: 1px dashed #afc9c1;
+  background: #f6faf9;
+  color: #55796e;
+}
+.vs-pick img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #182928;
+}
+.vs-pick img + span {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  color: white;
+  background: #10201ec9;
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 1px 5px;
+}
+.vs-frame .fh-icon {
+  background: #fff;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.vs-advanced {
+  border-top: 1px solid var(--border);
+  padding-top: 13px;
+}
+.vs-advanced summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 550;
+}
+.vs-advanced summary small {
+  float: right;
+  max-width: 66%;
+  overflow-wrap: anywhere;
+}
+.vs-advanced .vs-pair {
+  margin: 12px 0 7px;
+}
+.vs-seed {
+  gap: 3px;
+}
+.vs .vs-submit.fh-btn {
+  height: 44px;
+  font-size: 14px;
+  justify-content: center;
+}
+.vs-error,
+.vs-hint {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: #994432;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff3ed;
+}
+.vs-hint {
+  background: #eff6f3;
+  color: #47655d;
+}
+.vs-board {
+  scroll-margin: 20px;
+}
+.vs-preview .vs-line {
+  margin-bottom: 15px;
+}
+.vs-screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse at 50% 85%, #214e48, transparent 69%),
+    linear-gradient(150deg, #1e3536, #0e1a20 75%);
+  border-radius: 12px;
+  overflow: hidden;
+  min-height: 245px;
+  aspect-ratio: 16 / 9;
+  color: #effffb;
+  text-align: center;
+  padding: 20px;
+  font-size: 14px;
+}
+.vs-screen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(#caffef09 1px, transparent 1px), linear-gradient(90deg, #caffef09 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events: none;
+}
+.vs-screen > * {
+  position: relative;
+}
+.vs-screen strong {
+  font-size: 16px;
+}
+.vs-screen span {
+  color: #b6cfca;
+  font-size: 13px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  max-height: 92px;
+  overflow: auto;
+}
+.vs-emblem {
+  width: 62px;
+  height: 62px;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  color: #c4f3e2;
+  background: #89dcbe13;
+  border: 1px solid #baffea40;
+}
+.vs .vs-emblem svg.lucide,
+.vs .vs-screen > svg.lucide {
+  width: 29px;
+  height: 29px;
+  stroke-width: 1.6;
+}
+.vs-screen progress {
+  accent-color: #60d4b1;
+  height: 7px;
+  width: min(76%, 300px);
+}
+.vs-screen .vs-cancel {
+  color: #fff;
+  padding: 6px 12px;
+  background: #ffffff12;
+  font-size: 13px;
+}
+.vs-screen .vs-cancel:hover {
+  background: #ffffff24;
+}
+.vs-screen:has(video, img) {
+  padding: 0;
+  background: #091110;
+}
+.vs-screen:has(progress) {
+  min-height: 278px;
+}
+.vs-screen video,
+.vs-screen img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.vs-deliver {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--secondary);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.vs-description {
+  margin-top: 14px;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.vs-description p {
+  color: #354a48;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 110px;
+  overflow-y: auto;
+  margin: 0;
+}
+.vs-inline,
+.vs-confirm {
+  margin-inline: -6px;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.vs-confirm span {
+  margin: 0 auto 0 6px;
+  font-size: 13px;
+  color: #a7392d;
+}
+.vs-gallery > p {
+  margin: 22px 0 10px;
+  text-align: center;
+  font-size: 13px;
+}
+.vs-list {
+  margin: 13px -6px -6px;
+  max-height: 340px;
+  overflow: auto;
+  display: grid;
+  gap: 5px;
+}
+.vs-list button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px;
+  width: 100%;
+  text-align: left;
+  min-width: 0;
+}
+.vs-list button:hover {
+  background: #f5f8f7;
+}
+.vs-list button[aria-pressed='true'] {
+  background: #edf7f3;
+  color: var(--accent);
+}
+.vs-tile {
+  display: grid;
+  place-items: center;
+  height: 38px;
+  width: 38px;
+  background: #dcebe5;
+  border-radius: 8px;
+  color: #367461;
+}
+.vs-caption {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  font-size: 13px;
+}
+.vs-caption b,
+.vs-caption small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vs-label {
+  font-size: 12px;
+  gap: 4px;
+}
+.vs .vs-label svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+@container (max-width: 795px) {
+  .vs-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vs-panel {
+    padding: 16px;
+  }
+  .vs-sections button {
+    font-size: 14px;
+    padding: 9px 12px;
+    gap: 5px;
+  }
+}
+@container (max-width: 400px) {
+  .vs-pair {
+    gap: 6px;
+  }
+  .vs-form select {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+  .vs-sections button {
+    font-size: 13px;
+    padding: 8px;
+    gap: 4px;
+  }
+  .vs-tile {
+    display: none;
+  }
+  .vs-list button {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}

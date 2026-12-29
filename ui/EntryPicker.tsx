@@ -3,6 +3,7 @@ import {
   Box,
   Image as ImageIcon,
   Film,
+  Orbit,
   ChevronRight,
   FolderOpen,
   Download,
@@ -17,6 +18,7 @@ export const modelGroups = [
   { kind: 'text', label: '文本对话', Icon: Box },
   { kind: 'image', label: '图片生成', Icon: ImageIcon },
   { kind: 'video', label: '视频生成', Icon: Film },
+  { kind: 'world', label: '世界模型', Icon: Orbit },
 ] as const
 
 export function useMediaFiles(info: StudioState, enabled = true) {

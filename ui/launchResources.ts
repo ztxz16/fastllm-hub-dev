@@ -1,4 +1,4 @@
-import type { LaunchOptions } from './api'
+import type { LaunchOptions, MediaOptions } from './api'
 
 type Resources = Pick<LaunchOptions, 'devices' | 'gpu_mib' | 'host_mib'>
 
@@ -28,7 +28,7 @@ export function isResourceError(message: string) {
 
 export function nextTitle(base: string, existing: string[]) {
   const trim = (len: number) =>
-    base
+    base.trim()
       .slice(0, len)
       .replace(/[\uD800-\uDBFF]$/, '')
       .trimEnd()
@@ -37,4 +37,20 @@ export function nextTitle(base: string, existing: string[]) {
     const candidate = trim(64 - suffix.length) + suffix
     if (!existing.includes(candidate)) return candidate
   }
+}
+
+// Only show explicit overrides. Auto-selected hardware and plan values stay automatic.
+export function launchFlags(options: LaunchOptions | MediaOptions) {
+  const lines: string[] = []
+  for (const [key, value] of Object.entries(options)) {
+    if (value == null || value === 'auto' || value === 0 || value === false || String(value) === '') continue
+    const flag = key === 'gpu_mib' ? 'gpu-memory' : key === 'host_mib' ? 'host-memory' : key.replaceAll('_', '-')
+    let raw = value === true ? 'on' : String(value)
+    if (typeof value === 'number' && value % 1024 === 0) {
+      if (key.endsWith('_mib')) raw = value / 1024 + 'G'
+      else if (['context', 'chunk', 'resident'].includes(key)) raw = value / 1024 + 'K'
+    }
+    lines.push('--' + flag + ' ' + raw)
+  }
+  return lines.join('\n')
 }

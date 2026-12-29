@@ -169,6 +169,41 @@
   font-weight: 600;
   border-color: currentColor;
 }
+.lp-args {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.fh .lp-args textarea,
+.lp-args pre {
+  display: block;
+  width: 100%;
+  margin: 6px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px;
+  background: #f7faf9;
+  color: var(--text);
+  font: 13px/1.65 Consolas, monospace;
+  white-space: pre-wrap;
+  resize: vertical;
+}
+.fh .lp-args textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.lp-args small {
+  color: var(--secondary);
+  line-height: 1.6;
+}
+.lp-args [role='alert'] button {
+  margin-left: 8px;
+}
+.lp-args summary {
+  cursor: pointer;
+  color: var(--accent);
+}
 .lp-config .lp-limit-summary {
   display: block;
   max-width: 100%;

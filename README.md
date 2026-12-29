@@ -10,7 +10,7 @@ FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无
 
 桌面端使用运行应用的电脑。Web 端使用启动 `fastllm-hub serve` 的服务器。模型、引擎、下载、推理和硬件监控都在运行 Hub 的机器上完成。使用发行包时先看[便携包快速启动](spec/PORTABLE.md)。
 
-Linux 节点的[模型库](spec/MODELS.md)支持 Qwen4 35B A3B、[Muse Glimmer 30B 和 1.5](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview、DeepSeek V4.1 Flash 1214 和[腾讯混元 Hy4.1 Flash](spec/FASTHY4FLASH.md)。选择模型后 Hub 会根据权重格式和显卡匹配独立引擎。
+Linux 节点的[模型库](spec/MODELS.md)支持 Qwen4 35B A3B、[Muse Glimmer 1.5 30B](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview、DeepSeek V4.1 Flash 1214 和[腾讯混元 Hy4.1 Flash](spec/FASTHY4FLASH.md)。选择模型后 Hub 会根据权重格式和显卡匹配独立引擎。
 
 1. 在本机打开桌面应用，或按[无桌面部署](spec/HEADLESS.md)启动 Web 服务并用浏览器打开服务地址。首页为[模型库](spec/MODELS.md)。首次使用可以下载模型，也可以只读导入本地权重。
 2. 点击「新增启动项」，选择模型，按需设置[启动配置和资源限制](spec/LAUNCH_V1.md)，也可[导入分享码](spec/BENCH.md)。保存后从首页启动，就绪后选择「开始对话」或「Agent」。
@@ -61,7 +61,7 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 | FASTLLM_HUB_QWEN4_DIR | 已有 NVFP4 权重目录的绝对路径 |
 | FASTLLM_HUB_QWEN4_FP8_DIR | 已有 FP8 权重目录的绝对路径 |
 | FASTLLM_HUB_FASTQ4_DFLASH_DIR | Qwen4 专用 DFlash2 草稿目录 |
-| FASTLLM_HUB_FASTMUSE / FASTLLM_HUB_FASTMUSE_DIR | fastmuse 程序与可选的 Muse Glimmer 30B FP8 Block 本地权重目录的绝对路径。省略权重目录时可用 `fastllm-hub pull muse` |
+| FASTLLM_HUB_FASTMUSE / FASTLLM_HUB_FASTMUSE_DIR | fastmuse 程序与可选的 Muse Glimmer 本地权重目录的绝对路径。省略权重目录时可用 `fastllm-hub pull muse` 下载 1.5 FP8 |
 | FASTLLM_HUB_FASTMUSE_DFLASH_DIR | 本地 Muse DFlash2 草稿目录或 GGUF 草稿文件，需与主模型版本及格式匹配 |
 | FASTLLM_HUB_FASTNANO / FASTLLM_HUB_FASTNANO_DIR | fastnano 程序与 NemoChonk Nano 95B A7B Preview 原始四分片权重目录的绝对路径 |
 | FASTLLM_HUB_FASTDSV41 / FASTLLM_HUB_FASTDSV41_DIR | fastdsv41 程序与 DeepSeek V4.1 Flash Safetensors 权重目录的绝对路径 |

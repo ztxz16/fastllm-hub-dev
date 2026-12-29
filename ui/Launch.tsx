@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Cpu, LoaderCircle, Play, RotateCw, Save } from 'lucide-react'
+import { Check, Copy, Cpu, LoaderCircle, Play, RefreshCw, Save } from 'lucide-react'
 import {
   call,
   fixedLaunchOptions,
@@ -12,6 +12,8 @@ import {
   type LaunchPlan,
 } from './api'
 import { isResourceError, resourceLimits, resourceSummary } from './launchResources'
+import { useLaunchArgs } from './LaunchArgs'
+import { optionsKey } from './Library'
 import './launch.css'
 import { benchOptions, planChanges, shareCode, type SharedLaunch } from './share'
 
@@ -103,6 +105,7 @@ export function LaunchPanel({
   model,
   shared,
   editing,
+  temporary,
   entryMode = false,
   suggestedTitle,
   online,
@@ -115,6 +118,7 @@ export function LaunchPanel({
 }: {
   model: LocalModel
   editing?: LaunchPreset
+  temporary?: string
   entryMode?: boolean
   suggestedTitle?: string
   online: boolean
@@ -124,21 +128,26 @@ export function LaunchPanel({
   initial?: LaunchOptions
   active?: LocalModel
   disabled: boolean
-  onStart: (choice?: PlanChoice) => void
+  onStart: (choice?: PlanChoice, preset?: string) => void
 }) {
   const storage = 'fastllm-hub.launch.v1.' + model.id
   const [legacy] = useState(() => loadPresets(storage))
   const [pending, setPending] = useState(false)
   const [clipboard, setClipboard] = useState<{ command: string; ok: boolean }>()
-  const [name, setName] = useState(editing?.name || suggestedTitle || (entryMode ? '日常对话' : ''))
+  const suggestedName = editing?.name || suggestedTitle || model.name
+  const [name, setName] = useState(suggestedName)
   const [storageError, warn] = useState('')
   const [saved, markSaved] = useState(false)
-  const [resources, showResources] = useState(openResources)
   const [savedLimits, markLimits] = useState(false)
   const [unit, setUnit] = useState<1024 | 1>(() =>
     [initial?.gpu_mib, initial?.host_mib].some((v) => v && v % 1024) ? 1 : 1024,
   )
   const [options, set] = useState<LaunchOptions>(() => fixedLaunchOptions(initial))
+  const args = useLaunchArgs(model.id, options, (next) => {
+    setUnit([next.gpu_mib, next.host_mib].some((v) => v && v % 1024) ? 1 : 1024)
+    edit(next)
+  }, openResources)
+  const { resources } = args
   const beforeVision = useRef<LaunchOptions | undefined>(undefined)
   const [attempt, refresh] = useState(0)
   const [last, show] = useState<LaunchPreview>()
@@ -181,9 +190,13 @@ export function LaunchPanel({
       supported.length < 2 ||
       (qwen && (options.memory === 'strict' || !!options.resident)))
   const dual = devices.length === 2 || (options.parallel && options.parallel !== 'auto')
-  const precisions = desc?.precision.filter(
-    (p) => !model.quant.startsWith('GGUF') && (model.engine !== 'fastmuse' || model.quant === 'FP8 Block') && (!qwen || (model.quant === 'FP8' ? p === 'fp8' : p !== 'fp8')),
-  )
+  const museGguf = model.engine === 'fastmuse' && model.quant.startsWith('GGUF')
+  const precisions = desc?.precision.filter((p) => {
+    if (museGguf) return p === 'bf16' || p === 'a8'
+    if (model.quant.startsWith('GGUF')) return false
+    if (model.engine === 'fastmuse') return model.quant === 'FP8 Block' && p === 'fp8'
+    return !qwen || (model.quant === 'FP8' ? p === 'fp8' : p !== 'fp8')
+  })
   const methods =
     desc?.speculative.filter((m) => {
       if (m === 'dflash2') return last?.dflash !== false && (qwen || last?.draft_limit !== 0)
@@ -301,23 +314,33 @@ export function LaunchPanel({
     }
     edit(next, false)
   }
-  const suggestedName = profile === 'auto' ? '日常对话' : profiles[profile][0]
+  const updateBeforeStart = index === 0 && !!editing?.name &&
+    (name.trim() !== editing.name || optionsKey(editing.options) !== optionsKey(options))
   async function saveConfig() {
-    if (pending || issue || !online) return
+    if (pending || args.blocked || issue || !online || !name.trim()) return
     setPending(true)
     warn('')
     try {
-      const preset = { id: model.id, name: name.trim() || suggestedName, options }
-      await call('preset.save', { ...preset, previous: editing?.name || undefined })
+      const preset = { id: model.id, name: name.trim(), options }
+      await call('preset.save', { ...preset, previous: editing?.name || undefined, instance: temporary })
       setName(preset.name)
       markSaved(true)
       markLimits(changed)
       onSaved(preset, changed)
+      return preset
     } catch (e) {
       warn(String(e).replace(/^Error: /, ''))
     } finally {
       setPending(false)
     }
+  }
+  async function launch() {
+    if (!preview || args.blocked || pending) return
+    const choice = { plan_id: preview.plan_id, candidate: index }
+    if (updateBeforeStart) {
+      const updated = await saveConfig()
+      if (updated) onStart(choice, updated.name)
+    } else onStart(choice, index === 0 ? editing?.name || undefined : undefined)
   }
   const nameField = (
     <label className="lp-config-name">
@@ -338,11 +361,11 @@ export function LaunchPanel({
   const saveButton = (
     <button
       className={entryMode ? 'fh-btn primary' : 'fh-btn'}
-      disabled={pending || !online || !!issue || index !== 0 || (entryMode && !name.trim())}
-      onClick={saveConfig}
+      disabled={pending || args.blocked || !online || !!issue || index !== 0 || !name.trim()}
+      onClick={() => void saveConfig()}
     >
       {pending ? <LoaderCircle className="fh-spin" /> : <Save />}
-      保存启动项
+      {editing?.name ? '保存修改' : '保存启动项'}
     </button>
   )
   async function copyCommand(line: string) {
@@ -445,7 +468,9 @@ export function LaunchPanel({
       </div>
     )
   }
-  const status = active?.id === model.id ? '重启模型' : active ? '切换并启动' : '启动模型'
+  const status = active?.id === model.id
+    ? updateBeforeStart ? '保存并重启' : '重启模型'
+    : active ? '切换并启动' : '启动模型'
   const mismatch = preview && !preview.plans.length
   const recovery = (
     <>
@@ -455,7 +480,7 @@ export function LaunchPanel({
         </button>
       )}
       {!resources && limitsSummary && (
-        <button className="fh-text" onClick={() => showResources(true)}>
+        <button className="fh-text" onClick={() => args.select('resources')}>
           调整资源限制
         </button>
       )}
@@ -471,25 +496,18 @@ export function LaunchPanel({
       <div className="lp-grid">
         <section className="lp-config">
           {nameField}
-          <div className="lp-picker" role="group" aria-label="配置内容">
-            <button aria-pressed={!resources} onClick={() => showResources(false)}>
-              启动配置
-            </button>
-            <button aria-pressed={resources} onClick={() => showResources(true)}>
-              资源限制
-            </button>
-          </div>
+          {args.picker}
           {showReminder && (
             <div className="lp-reminder" role="status">
               <span>资源限制已更改。{advice}</span>
               {resources && (
-                <button className="fh-text" onClick={() => showResources(false)}>
+                <button className="fh-text" onClick={() => args.select('form')}>
                   调整启动配置
                 </button>
               )}
             </div>
           )}
-          {resources ? (
+          {args.editor || (resources ? (
             <div className="lp-resources">
               <div className="lp-section">
                 <strong>可用显卡</strong>
@@ -562,7 +580,7 @@ export function LaunchPanel({
           ) : (
             <>
               {limitsSummary && (
-                <button className="lp-limit-summary" onClick={() => showResources(true)}>
+                <button className="lp-limit-summary" onClick={() => args.select('resources')}>
                   {limitsSummary}
                 </button>
               )}
@@ -619,6 +637,8 @@ export function LaunchPanel({
               <div className="lp-fields lp-common">
                 {field('prefix_cache', '前缀缓存', ['on', 'off'])}
                 {field('speculative', '推测解码', ['off', ...methods])}
+                {museGguf && (!!precisions?.length || options.precision) &&
+                  field('precision', '激活精度', precisions)}
                 {(canVision || vision || options.vision === 'off') &&
                   field('vision', '图片理解', ['on', 'off'])}
               </div>
@@ -642,7 +662,7 @@ export function LaunchPanel({
                     )}
                   {(!!desc?.kv.length || (options.kv && options.kv !== 'auto')) &&
                     field('kv', 'KV 格式', desc?.kv)}
-                  {(!!precisions?.length || (options.precision && options.precision !== 'auto')) &&
+                  {!museGguf && (!!precisions?.length || (options.precision && options.precision !== 'auto')) &&
                     field('precision', '计算精度', precisions)}
                   {((limits?.resident !== false && !(qwen && (dual || options.memory === 'strict'))) ||
                     !!options.resident) &&
@@ -685,7 +705,7 @@ export function LaunchPanel({
                 </details>
               )}
             </>
-          )}
+          ))}
         </section>
         <section className="lp-preview" aria-live="polite">
           <div className="fh-row">
@@ -700,11 +720,13 @@ export function LaunchPanel({
                 refresh((a) => a + 1)
               }}
             >
-              <RotateCw />
+              <RefreshCw />
               刷新资源
             </button>
           </div>
-          {waiting ? (
+          {args.blocked ? (
+            <div className="lp-message">填写有效参数后自动更新预览。</div>
+          ) : waiting ? (
             <div className="lp-message">
               <LoaderCircle className="fh-spin" />
               {changed ? '正在按新资源限制检查启动配置…' : '正在读取权重信息与可用资源…'}
@@ -717,7 +739,7 @@ export function LaunchPanel({
                   ? '兼容启动无法应用资源限制。请升级引擎，或手动清除限制后再试。'
                   : error}
               </span>
-              {recovery}
+              {!args.editor && recovery}
             </div>
           ) : mismatch ? (
             <div className="lp-message" role="alert">
@@ -731,7 +753,7 @@ export function LaunchPanel({
                     ? '建议缩短上下文、降低并发或恢复自动调参。'
                     : '请调整资源限制或释放更多内存。'}
               </span>
-              {recovery}
+              {!args.editor && recovery}
             </div>
           ) : (
             preview &&
@@ -780,6 +802,7 @@ export function LaunchPanel({
                   <small>
                     系统内存预计 {gib(plan.estimate_mib.host)} / {gib(preview.host_mib)} · 前缀缓存
                     {plan.prefix_cache ? '开启' : '关闭'}
+                    {museGguf && plan.precision !== 'auto' && ' · 激活 ' + label(plan.precision)}
                   </small>
                 </div>
                 {(plan.mode === 'hybrid' ||
@@ -846,7 +869,7 @@ export function LaunchPanel({
                         常驻 KV <b>{tokens(plan.resident)}</b>
                       </span>
                     )}
-                    {plan.precision !== 'auto' && <span>{label(plan.precision)}</span>}
+                    {!museGguf && plan.precision !== 'auto' && <span>{label(plan.precision)}</span>}
                   </div>
                   <small>实际占用随驱动、工作区与缓存变化。</small>
                 </details>
@@ -917,14 +940,14 @@ export function LaunchPanel({
         </small>
         {saveButton}
         {entryMode ? null : error.includes('兼容启动') && !limitsSummary ? (
-          <button className="fh-btn" disabled={disabled || pending} onClick={() => onStart()}>
+          <button className="fh-btn" disabled={disabled || pending || args.blocked} onClick={() => onStart()}>
             兼容启动 · 16K
           </button>
         ) : (
           <button
             className="fh-btn primary"
-            disabled={disabled || pending || !plan}
-            onClick={() => preview && onStart({ plan_id: preview.plan_id, candidate: index })}
+            disabled={disabled || pending || args.blocked || !plan || (updateBeforeStart && !name.trim())}
+            onClick={() => void launch()}
           >
             <Play />
             {status}

@@ -174,19 +174,18 @@
   margin: 3px 0;
 }
 .mm-actions {
-  gap: 14px;
+  gap: 2px 6px;
   flex-wrap: wrap;
   margin-top: 8px;
 }
 .mm-actions a {
+  padding: 6px 9px;
+  overflow-wrap: anywhere;
   color: var(--accent);
   text-decoration: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.mm-actions .mm-delete {
-  color: #a04135;
 }
 .mm-actions a svg {
   width: 13px;

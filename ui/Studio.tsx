@@ -6,8 +6,10 @@ import {
   ArrowUp,
   ArrowLeft,
   Server,
+  Pencil,
   ChevronDown,
   CircleAlert,
+  Unlink,
   Cpu,
   ExternalLink,
   Gauge,
@@ -414,13 +416,14 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const [shared, setShared] = useState<SharedLaunch>()
   const [target, setTarget] = useState<LocalModel>()
   const [editing, setEditing] = useState<LaunchPreset>()
+  const [temporary, setTemporary] = useState<string>()
   const [openResources, setOpenResources] = useState(false)
   const [suggestedTitle, setSuggestedTitle] = useState<string>()
   const [mediaEdit, setMediaEdit] = useState<MediaEdit>()
   const [toRemove, setToRemove] = useState<LaunchPreset | MediaModel>()
   const [replacement, setReplacement] = useState<LaunchEntry>()
   const [planning, setPlanning] = useState<LaunchEntry>()
-  const saved = useLaunchPresets(page === 'library' || page === 'manage', online && !!info)
+  const saved = useLaunchPresets(page === 'library' || page === 'manage' || !!info?.engine.preset, online && !!info)
   const [deleteId, setDeleteId] = useState('')
   const [filter, restrict] = useState<ModelPage>('managed')
   const [pending, lock] = useState(false)
@@ -471,7 +474,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
     info,
     online &&
       ((page === 'manage' && filter === 'all') ||
-        !!downloadCheck ||
+        (downloadCheck?.model.status === 'installed' && !downloadCheck.repair) ||
         panel === 'import' ||
         panel === 'community' ||
         reproducing),
@@ -547,22 +550,37 @@ export function Studio({ blocked }: { blocked: boolean }) {
     go('chat')
     setTimeout(() => input.current?.focus(), 50)
   }
-  function configureLaunch(m: LocalModel, preset?: SharedLaunch, editing?: LaunchPreset, resources = false) {
-    setOpenResources(resources)
-    setShared(preset)
-    setEditing(editing)
+  function entryTitle(model: LocalModel, copy?: LaunchPreset) {
+    return nextTitle(
+      copy ? copy.name + ' 副本' : model.name,
+      saved.presets.filter((p) => p.id === model.id).map((p) => p.name),
+    )
+  }
+  function configureLaunch(m: LocalModel, shared?: SharedLaunch) {
+    const running = !shared && engine?.id === m.id ? engine : undefined
+    const current = running?.preset
+      ? saved.presets.find((p) => p.id === m.id && p.name === running.preset)
+      : undefined
+    setOpenResources(false)
+    setShared(shared)
+    setTemporary(running && !running.preset ? running.instance : undefined)
+    setEditing(
+      current ?? (running?.preset ? { id: m.id, name: running.preset, options: running.options ?? {} } : undefined),
+    )
+    setSuggestedTitle(entryTitle(m))
     setTarget(m)
     setPanel('switch')
   }
   function newEntry(model: LocalModel, copy?: LaunchPreset) {
-    const name = nextTitle(
-      copy ? copy.name + ' 副本' : '日常对话',
-      saved.presets.filter((p) => p.id === model.id).map((p) => p.name),
+    showLaunch(
+      { model, preset: { id: model.id, name: '', options: copy?.options ?? {} } },
+      false,
+      entryTitle(model, copy),
     )
-    showLaunch({ model, preset: { id: model.id, name: '', options: copy?.options ?? {} } }, false, name)
   }
   function showLaunch({ model, preset }: LaunchEntry, resources = false, title?: string) {
-    setSuggestedTitle(title)
+    setTemporary(!preset && engine?.id === model.id && !engine.preset ? engine.instance : undefined)
+    setSuggestedTitle(title ?? entryTitle(model))
     setEditing(preset)
     setOpenResources(resources)
     setShared(undefined)
@@ -650,7 +668,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
   async function control(
     method: 'engine.start' | 'engine.stop' | FileCommand | 'switch',
     m: LocalModel,
-    config: { selection?: PlanChoice; options?: InstallOptions; quick?: LaunchEntry } = {},
+    config: { selection?: PlanChoice; options?: InstallOptions; quick?: LaunchEntry; preset?: string } = {},
   ) {
     if (pending) return
     const { quick, options } = config
@@ -697,7 +715,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
           ? await call(
               method,
               selection
-                ? { id: m.id, ...selection, preset: quick?.preset?.name || undefined }
+                ? { id: m.id, ...selection, preset: quick?.preset?.name || config.preset }
                 : { id: m.id, context: 16384 },
             )
           : method === 'model.install'
@@ -1302,6 +1320,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
                     plan={(model, repair) => checkDownload({ model, repair })}
                     remove={askRemove}
                     launch={(m) => (m.supported ? startEntry({ model: m }) : checkDownload({ model: m }))}
+                    configure={(m) => configureLaunch(m)}
                   />
                 </Suspense>
               ) : (
@@ -1372,16 +1391,17 @@ export function Studio({ blocked }: { blocked: boolean }) {
                             </span>
                             {!engine?.attached && (
                               <button
-                                className="fh-text"
+                                className="fh-action"
                                 disabled={pending || busy}
                                 onClick={() => configureLaunch(active)}
                               >
+                                <Pencil />
                                 调整配置
                               </button>
                             )}
-                            <button className="fh-text" onClick={() => go('chat')}>
+                            <button className="fh-action" onClick={() => go('chat')}>
+                              <MessageSquare />
                               进入对话
-                              <ArrowRight />
                             </button>
                           </div>
                         )}
@@ -1448,7 +1468,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
               ? '修复受管模型'
               : downloadCheck.model.status === 'installed'
                 ? '安装推理引擎'
-                : '确认下载方案'
+                : '确认下载'
           }
           close={() => checkDownload(undefined)}
         >
@@ -1498,7 +1518,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
             <button className="fh-btn" onClick={() => askRemove(undefined)}>
               取消
             </button>
-            <button className="fh-btn primary" disabled={pending} onClick={() => removeWeight(removeModel)}>
+            <button className="fh-btn danger" disabled={pending} onClick={() => removeWeight(removeModel)}>
+              {removeModel.imported ? <Unlink /> : <Trash2 />}
               {removeModel.imported ? '确认取消关联' : '确认删除'}
             </button>
           </div>
@@ -1510,20 +1531,21 @@ export function Studio({ blocked }: { blocked: boolean }) {
         </Modal>
       )}
       {panel === 'deletePreset' && toRemove && (
-        <Modal title="移除启动项？" close={() => setPanel(null)}>
+        <Modal title="删除启动项？" close={() => setPanel(null)}>
           <p>
-            将移除「{'group' in toRemove ? toRemove.title : toRemove.name}」。模型文件和其他启动项都会保留。
+            将删除「{'group' in toRemove ? toRemove.title : toRemove.name}」。模型文件和其他启动项都会保留。
           </p>
           <div className="fh-row">
             <button className="fh-btn" onClick={() => setPanel(null)}>
               取消
             </button>
             <button
-              className="fh-btn primary"
+              className="fh-btn danger"
               disabled={pending || !online}
               onClick={() => deleteConfig(toRemove)}
             >
-              确认移除
+              <Trash2 />
+              确认删除
             </button>
           </div>
         </Modal>
@@ -1640,7 +1662,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
       )}
       {(panel === 'textEdit' || panel === 'switch') && target && (
         <Modal
-          title={panel === 'textEdit' ? (editing?.name ? '编辑启动项' : '新增启动项') : '启动设置'}
+          title={editing?.name ? '编辑启动项' : temporary ? '保存临时启动项' : panel === 'textEdit' ? '新增启动项' : '启动设置'}
           close={() => setPanel(null)}
         >
           <Suspense fallback={<p>正在加载启动配置…</p>}>
@@ -1649,18 +1671,20 @@ export function Studio({ blocked }: { blocked: boolean }) {
               shared={shared}
               openResources={openResources}
               editing={editing}
+              temporary={temporary}
               entryMode={panel === 'textEdit'}
-              suggestedTitle={panel === 'textEdit' ? suggestedTitle : undefined}
+              suggestedTitle={suggestedTitle}
               online={online && !pending}
               onSaved={(p) => {
                 saved.update(p, editing?.name)
-                if (panel === 'textEdit') {
-                  if (editing?.name && engine?.preset === editing.name && engine.id === p.id && info) {
-                    ++seq.current
-                    setInfo({ ...info, engine: { ...engine, preset: p.name } })
-                  }
-                  go('library')
-                } else setEditing(p)
+                if (info && engine?.id === p.id &&
+                    ((editing?.name && engine.preset === editing.name) || (temporary && engine.instance === temporary))) {
+                  ++seq.current
+                  setInfo({ ...info, engine: { ...engine, preset: p.name } })
+                }
+                setTemporary(undefined)
+                if (panel === 'textEdit') go('library')
+                else setEditing(p)
               }}
               initial={
                 editing?.options ??
@@ -1670,8 +1694,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
               model={target}
               active={active}
               disabled={busy || pending || preparing || loading || !online}
-              onStart={(choice) =>
-                control(choice || !active ? 'engine.start' : 'switch', target, { selection: choice })
+              onStart={(choice, preset) =>
+                control(choice || !active ? 'engine.start' : 'switch', target, { selection: choice, preset })
               }
             />
           </Suspense>

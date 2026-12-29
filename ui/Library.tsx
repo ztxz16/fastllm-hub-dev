@@ -5,13 +5,15 @@ import {
   Box,
   Check,
   Copy,
-  Film,
+  Download,
+  Film, Orbit,
   Image as ImageIcon,
   Plus,
   Trash2,
   FolderCog,
   LoaderCircle,
   MessageSquare,
+  Pencil,
   Settings2,
   SlidersHorizontal,
   Play,
@@ -85,7 +87,7 @@ function summary(o: LaunchOptions) {
     .join(' · ')
 }
 
-function optionsKey(options: LaunchOptions) {
+export function optionsKey(options: LaunchOptions) {
   return JSON.stringify(Object.entries(fixedLaunchOptions(options)).sort(([a], [b]) => a.localeCompare(b)))
 }
 
@@ -108,7 +110,7 @@ export function EntryCard({
 }: {
   title: string
   model: string
-  group?: 'text' | 'image' | 'video'
+  group?: 'text' | 'image' | 'video' | 'world'
   status?: string
   summary: string
   limits: string
@@ -120,7 +122,7 @@ export function EntryCard({
   disabled: boolean
   changed?: boolean
 }) {
-  const Icon = group === 'image' ? ImageIcon : group === 'video' ? Film : Box
+  const Icon = group === 'image' ? ImageIcon : group === 'video' ? Film : group === 'world' ? Orbit : Box
   const live = status !== 'idle'
   return (
     <section className={'lib-model lib-item' + (live ? ' current' : '')} aria-label={title}>
@@ -139,7 +141,7 @@ export function EntryCard({
             )}
             {changed && <span className="li-next">更改将在下次启动生效</span>}
           </div>
-          <p>{model}</p>
+          {title !== model && <p>{model}</p>}
         </div>
         <div className="li-actions">{actions}</div>
       </div>
@@ -159,27 +161,39 @@ export function EntryCard({
               <small>{limits || '自动选卡 · 显存和内存自动'}</small>
             </span>
           </button>
-          <div className="li-tools">
+          <div className="li-tools" role="group" aria-label={title + ' 的操作'}>
+            <button
+              className="fh-action"
+              title="编辑启动项"
+              aria-label={'编辑启动项 ' + title}
+              disabled={disabled}
+              onClick={() => edit(false)}
+            >
+              <Pencil />
+              编辑
+            </button>
             {copy && (
               <button
-                className="fh-icon"
+                className="fh-action"
                 aria-label={'复制启动项 ' + title}
                 title="复制为新启动项"
                 disabled={disabled}
                 onClick={copy}
               >
                 <Copy />
+                复制
               </button>
             )}
             {remove && (
               <button
-                className="fh-icon"
-                aria-label={'移除启动项 ' + title}
-                title="移除启动项"
+                className="fh-action danger"
+                aria-label={'删除启动项 ' + title}
+                title="删除启动项，保留模型文件"
                 disabled={disabled}
                 onClick={remove}
               >
                 <Trash2 />
+                删除
               </button>
             )}
           </div>
@@ -306,13 +320,8 @@ export function LibraryHome({
             ]
               .filter(Boolean)
               .join(' · ')
-          const title = p?.name ?? (attached ? '本机推理服务' : '临时启动')
-          const editItem = p
-            ? item
-            : {
-                model: m,
-                preset: { id: m.id, name: '', options: engine.options ?? { context: engine.context } },
-              }
+          const title = p?.name ?? m.name
+          const state = attached ? '本机推理服务' : p ? '当前运行' : '临时启动'
           return (
             <EntryCard
               key={JSON.stringify([m.id, p?.name])}
@@ -322,9 +331,9 @@ export function LibraryHome({
               changed={changed}
               summary={summary(p?.options ?? engine.options ?? {})}
               limits={limits}
-              note={actual ? '当前运行 · ' + actual : !m.supported ? '安装匹配的引擎后即可启动。' : undefined}
+              note={actual ? state + ' · ' + actual : !m.supported ? '安装匹配的引擎后即可启动。' : undefined}
               disabled={disabled}
-              edit={attached ? undefined : (resources) => configure(editItem, resources)}
+              edit={attached ? undefined : (resources) => configure(item, resources)}
               copy={p && !attached ? () => copy(item) : undefined}
               remove={p && !live ? () => remove(p) : undefined}
               actions={
@@ -353,6 +362,7 @@ export function LibraryHome({
                   </>
                 ) : !m.supported ? (
                   <button className="fh-btn primary" disabled={disabled} onClick={() => install(m)}>
+                    <Download />
                     安装引擎
                   </button>
                 ) : (
@@ -375,10 +385,12 @@ export function RunningModels({
   info,
   close,
   library,
+  children,
 }: {
   info: StudioState
   close: () => void
   library: () => void
+  children?: ReactNode
 }) {
   const active = info.engine.status === 'ready' && info.models.find((m) => m.id === info.engine.id)
   return (
@@ -399,6 +411,7 @@ export function RunningModels({
             : '模型正在启动或停止，请稍候。'}
         </p>
       )}
+      {active && children}
       <button className="fh-choice" onClick={library}>
         <Box />
         {active ? '前往模型库切换模型' : '前往模型库'}

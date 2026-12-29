@@ -9,6 +9,13 @@ import {
   Info,
   Plus,
   Search,
+  ShieldCheck,
+  Trash2,
+  Unlink,
+  Wrench,
+  Copy,
+  Play,
+  RotateCcw,
   ExternalLink,
   HardDrive,
   Gauge,
@@ -161,6 +168,7 @@ export default function ModelManager({
   media,
   plan,
   launch,
+  configure,
   control,
   disabled,
   remove,
@@ -255,6 +263,7 @@ export default function ModelManager({
       if (!m.supported)
         return (
           <button className="fh-btn" disabled={disabled} onClick={() => plan(m)}>
+            <Download />
             安装引擎
           </button>
         )
@@ -268,6 +277,7 @@ export default function ModelManager({
     if (m.status === 'invalid')
       return m.managed ? (
         <button className="fh-btn" disabled={disabled || m.in_use} onClick={() => plan(m, true)}>
+          <Wrench />
           修复
         </button>
       ) : (
@@ -275,7 +285,7 @@ export default function ModelManager({
       )
     return (
       <button className="fh-btn primary" disabled={disabled || !m.revision} onClick={() => plan(m)}>
-        <Download />
+        {m.status === 'failed' ? <RotateCcw /> : m.bytes ? <Play /> : <Download />}
         {m.status === 'failed' ? '重试' : m.bytes ? '继续下载' : '下载'}
       </button>
     )
@@ -328,7 +338,8 @@ export default function ModelManager({
             {m.error && <p className="fh-error">{m.error}</p>}
             <div className="mm-actions">
               {text && localMedia(text) && (
-                <button className="fh-text" disabled={disabled} onClick={() => plan(text)}>
+                <button className="fh-action" disabled={disabled} onClick={() => plan(text)}>
+                  <Copy />
                   另存一份到模型库
                 </button>
               )}
@@ -338,17 +349,20 @@ export default function ModelManager({
                 </a>
               )}
               {idle && text.revision && (text.status === 'installed' || text.managed) && (
-                <button className="fh-text" disabled={disabled} onClick={() => control('model.verify', text)}>
+                <button className="fh-action" disabled={disabled} onClick={() => control('model.verify', text)}>
+                  <ShieldCheck />
                   校验文件
                 </button>
               )}
               {idle && text.imported && (
-                <button className="fh-text" disabled={disabled} onClick={() => remove(text)}>
+                <button className="fh-action danger" disabled={disabled} onClick={() => remove(text)}>
+                  <Unlink />
                   取消关联
                 </button>
               )}
               {idle && text.managed && (
-                <button className="fh-text mm-delete" disabled={disabled} onClick={() => remove(text)}>
+                <button className="fh-action danger" disabled={disabled} onClick={() => remove(text)}>
+                  <Trash2 />
                   移除模型
                 </button>
               )}
@@ -458,6 +472,7 @@ export default function ModelManager({
               plan={plan}
               remove={remove}
               launch={launch}
+              configure={configure}
             />
           )
         : modelGroups.map(({ kind, label, Icon }) => {
@@ -483,8 +498,9 @@ export default function ModelManager({
             {missing.map((p) => (
               <div className="mm-missing" key={JSON.stringify([p.id, p.name])}>
                 {p.name}
-                <button className="fh-text" disabled={disabled} onClick={() => forget(p)}>
-                  移除启动项
+                <button className="fh-action danger" disabled={disabled} onClick={() => forget(p)}>
+                  <Trash2 />
+                  删除启动项
                 </button>
               </div>
             ))}

@@ -228,7 +228,7 @@ export function ShareImport({
                     )}
                     {canDownload && (
                       <button className="fh-btn" disabled={busy} onClick={() => download(m, !!needsDraft)}>
-                        查看其他安装方案
+                        仅下载权重
                       </button>
                     )}
                     {installed && needsDraft && canDraft && draft && (

@@ -1,14 +1,6 @@
-import { useEffect, useState } from 'react'
-import { ArrowUp, CheckCheck, Download, Pause, Play, RotateCcw } from 'lucide-react'
-import {
-  call,
-  pollVisible,
-  type LocalModel,
-  type StudioState,
-  type InstallOptions,
-  type SetupOptions,
-  type Advice,
-} from './api'
+import { useState } from 'react'
+import { ArrowUp, Check, Download, Pause, Play, RotateCcw, Settings2, Trash2, Wrench, X } from 'lucide-react'
+import type { LocalModel, StudioState, InstallOptions, SetupOptions, Advice } from './api'
 import './downloads.css'
 
 export type FileCommand =
@@ -132,29 +124,14 @@ export function InstallPlan({
   const draft = info.drafts?.find((x) => x.id === model.draft_id)
   const draftName = model.engine === 'fastdsv41' ? 'DSpark' : 'DFlash2'
   const media = !!model.category && model.category !== 'text'
-  const fileOnly = media || model.download_only || model.draft
+  // Only an explicit engine install or shared launch can start a setup job.
+  const setup = (installed || !!shared) && !media && !model.download_only && !model.draft && !repair
   const guided =
+    setup &&
     info.guided &&
-    !fileOnly &&
-    !repair &&
     info.engine.status === 'idle' &&
     (!info.setup || info.setup.stage === 'failed')
   const [withDraft, toggle] = useState(!!includeDraft)
-  const [check, set] = useState<{ warning?: string | null }>()
-  useEffect(() => {
-    if (repair || guided || fileOnly) return
-    return pollVisible(
-      (signal) => call('model.preflight', { id: model.id }, signal),
-      (v) => {
-        if (v.checking) return 350
-        set(v)
-      },
-      (e) => {
-        set({ warning: '当前无法检查引擎，仍可仅下载权重。' + String(e) })
-        return false
-      },
-    )
-  }, [model.id, repair, guided, fileOnly])
   const inventory = [...info.models, ...(info.assets ?? []), ...(info.drafts ?? [])]
   const m = inventory.find((x) => x.id === model.id && x.revision === model.revision)
   if (
@@ -191,7 +168,7 @@ export function InstallPlan({
       (!!info.locations?.length && (!location || !other)))
   const fit = guided ? advice?.models?.[m.id] : undefined
   const pkg = fit?.level === 'blocked' ? undefined : fit?.package
-  const warning = guided ? advice?.error || (fit?.level === 'blocked' ? fit.reason : '') : check?.warning
+  const warning = guided && (advice?.error || (fit?.level === 'blocked' ? fit.reason : ''))
   const waiting = inventory.some(activeDownload)
   const canSetup = guided && advice?.ticket && fit && fit.level !== 'blocked' && (m.supported || !!pkg)
   const options = { storage: transfer ? location?.id : undefined, draft_revision: bundle?.revision }
@@ -202,7 +179,7 @@ export function InstallPlan({
         <small>{m.local ? '只读导入 · 保留原目录' : m.repo + ' · ' + m.revision?.slice(0, 8)}</small>
       </div>
       <dl>
-        {!fileOnly && (
+        {setup && (
           <>
             <dt>运行环境</dt>
             <dd>
@@ -301,25 +278,23 @@ export function InstallPlan({
       </dl>
       {repair ? (
         <p>逐文件校验，发现损坏时从 ModelScope 补齐。修复完成前无法启动，可能需要额外的单个分片空间。</p>
-      ) : fileOnly ? (
+      ) : !setup ? (
         <p>
           {m.download_only
             ? '仅下载权重，当前版本的 Hub 不支持直接启动此格式。'
-            : media
-              ? '下载完成后，可在「新增启动项」中选择此模型。'
-              : '配套模块，随对应的主模型使用。'}
+            : m.draft
+              ? '配套模块，随对应的主模型使用。'
+              : '下载完成后，可在「新增启动项」中选择此模型。'}
         </p>
       ) : (
         <>
-          {!shared && (
+          {!shared && guided && (
             <p className={warning || fit?.level === 'review' ? 'dl-warn' : ''}>
               {warning ||
                 (fit
                   ? fit.reason +
                     (fit.host_mib ? ' · 建议可用主存约 ' + (fit.host_mib / 1024).toFixed(1) + ' GiB' : '')
-                  : (guided ? !advice : !check)
-                    ? '正在检查引擎与显卡…'
-                    : '环境初筛通过，启动时会重新规划显存与并发。')}
+                  : '正在检查引擎与显卡…')}
             </p>
           )}
           {canSetup ? (
@@ -329,13 +304,9 @@ export function InstallPlan({
               {shared ? '仅在启动方案与分享参数一致时启动。' : 'Hub 将自动规划并启动，无合适方案时保留文件。'}
               {bundle ? '将启用 ' + draftName + '。' : ''}
             </small>
-          ) : (
-            <small>
-              {installed
-                ? '请在「运行管理」中检查并安装兼容引擎。'
-                : '仅从 ModelScope 下载权重，不会自动切换模型。'}
-            </small>
-          )}
+          ) : installed && guided && (warning || fit) ? (
+            <small>请在「运行管理」中检查并安装兼容引擎。</small>
+          ) : null}
           {pkg && waiting && <small>请先暂停其他下载，再安装引擎。</small>}
           {installed && !guided && <small>请先结束当前模型或准备任务，再安装另一个引擎。</small>}
         </>
@@ -346,15 +317,15 @@ export function InstallPlan({
         <button className="fh-btn" onClick={close}>
           取消
         </button>
-        {!m.supported && (warning || installed) && (
+        {setup && !m.supported && (warning || installed) && (
           <button className="fh-btn" onClick={runtime}>
             运行管理
           </button>
         )}
         {!installed && confirm && (
           <button
-            className={guided || warning ? 'fh-btn' : 'fh-btn primary'}
-            disabled={disabled || short || offline || (!repair && !guided && !fileOnly && !check)}
+            className="fh-btn primary"
+            disabled={disabled || short || offline}
             onClick={() =>
               confirm(repair ? 'model.repair' : info.downloads ? 'model.install' : 'model.download', m, {
                 storage: location?.id,
@@ -363,15 +334,7 @@ export function InstallPlan({
             }
           >
             <Download />
-            {repair
-              ? '确认修复'
-              : warning || canSetup || guided
-                ? '仅下载权重'
-                : waiting
-                  ? '加入队列'
-                  : m.bytes
-                    ? '继续下载'
-                    : '开始下载'}
+            {repair ? '确认修复' : waiting ? '加入队列' : m.bytes ? '继续下载' : '开始下载'}
           </button>
         )}
         {canSetup && (
@@ -385,11 +348,9 @@ export function InstallPlan({
               ? transfer || pkg
                 ? '补齐并按分享配置运行'
                 : '按分享配置运行'
-              : installed
-                ? pkg
-                  ? '安装引擎并启动'
-                  : '自动启动'
-                : '安装并开始对话'}
+              : pkg
+                ? '安装引擎并启动'
+                : '自动启动'}
           </button>
         )}
       </div>
@@ -405,6 +366,7 @@ export function Downloads({
   plan,
   remove,
   launch,
+  configure,
 }: {
   items: LocalModel[]
   info: StudioState
@@ -413,6 +375,7 @@ export function Downloads({
   plan: (m: LocalModel, repair?: boolean) => void
   remove: (m: LocalModel) => void
   launch: (m: LocalModel) => void
+  configure: (m: LocalModel) => void
 }) {
   return (
     <div className="dl-list">
@@ -433,7 +396,7 @@ export function Downloads({
                 </div>
                 {(s === 'done' || s === 'failed') && (
                   <span className={'dl-status ' + s}>
-                    {s === 'done' && <CheckCheck />}
+                    {s === 'done' && <Check />}
                     {states[s]}
                   </span>
                 )}
@@ -463,12 +426,14 @@ export function Downloads({
                 {(s === 'paused' || s === 'failed') && (
                   <>
                     {op === 'download' && m.bytes > 0 && (
-                      <button className="fh-btn" disabled={busy} onClick={() => remove(m)}>
+                      <button className="fh-btn danger" disabled={busy} onClick={() => remove(m)}>
+                        <Trash2 />
                         清理未完成文件
                       </button>
                     )}
                     {op === 'verify' && m.managed && s === 'failed' && (
                       <button className="fh-btn" disabled={busy} onClick={() => plan(m, true)}>
+                        <Wrench />
                         修复
                       </button>
                     )}
@@ -477,7 +442,7 @@ export function Downloads({
                       disabled={busy}
                       onClick={() => (op === 'download' ? plan(m) : control('model.resume', m))}
                     >
-                      <RotateCcw />
+                      {s === 'failed' ? <RotateCcw /> : <Play />}
                       {s === 'failed' ? '重试' : '继续'}
                       {label[op]}
                     </button>
@@ -485,6 +450,7 @@ export function Downloads({
                 )}
                 {m.task && ['queued', 'paused', 'failed', 'done'].includes(s) && (
                   <button className="fh-btn" disabled={busy} onClick={() => control('model.cancel', m)}>
+                    {s === 'done' ? <Trash2 /> : <X />}
                     {s === 'done' ? '清除记录' : '取消任务，保留文件'}
                   </button>
                 )}
@@ -495,10 +461,17 @@ export function Downloads({
                   m.status === 'installed' &&
                   !info.engine.id &&
                   info.engine.status === 'idle' && (
-                    <button className="fh-btn primary" disabled={busy} onClick={() => launch(m)}>
-                      <Play />
-                      {m.supported ? '启动' : '安装引擎'}
-                    </button>
+                    <>
+                      {m.supported && (
+                        <button className="fh-btn" disabled={busy} onClick={() => configure(m)}>
+                          <Settings2 /> 配置启动
+                        </button>
+                      )}
+                      <button className="fh-btn primary" disabled={busy} onClick={() => launch(m)}>
+                        {m.supported ? <Play /> : <Download />}
+                        {m.supported ? '自动启动' : '安装引擎'}
+                      </button>
+                    </>
                   )}
               </div>
             </section>

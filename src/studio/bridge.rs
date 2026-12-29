@@ -1,6 +1,6 @@
 //! Loopback-only model adapter for managed Agent processes.
 //! The path, upstream port and protocol are assigned by the server.
-use super::{err, gateway, metrics::Traffic};
+use super::{engine::Endpoint, err, gateway, metrics::Traffic};
 use crate::catalog::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -41,6 +41,13 @@ impl Drop for Bridge {
 }
 
 pub(super) type Preview = Arc<Mutex<String>>;
+#[derive(Default)]
+pub(super) struct BridgeOptions {
+    pub files: bool,
+    pub native: bool,
+    pub reasoning_effort: Option<String>,
+}
+
 impl Bridge {
     pub fn protocol(id: &str) -> Result<&'static str> {
         match id {
@@ -51,18 +58,17 @@ impl Bridge {
         }
     }
     pub fn launch(
-        port: u16,
+        endpoint: Endpoint,
         past: Vec<Turn>,
         preview: Option<Preview>,
         traffic: Traffic,
         gate: Option<gateway::Slot>,
-        files: bool,
-        native: bool,
+        options: BridgeOptions,
     ) -> Result<Self> {
         let api = Self::protocol(&traffic.source)?;
         let server = Server::http(("127.0.0.1", 0)).map_err(err)?;
         let prefix = format!("/{}", uuid::Uuid::new_v4());
-        let endpoint = format!("http://{}{}", server.server_addr(), prefix);
+        let url = format!("http://{}{}", server.server_addr(), prefix);
         let path = format!("{prefix}/v1/{api}");
         let stop = Arc::new(AtomicBool::new(false));
         let done = stop.clone();
@@ -91,12 +97,12 @@ impl Bridge {
                         }
                         let _ = forward(
                             req,
-                            port,
+                            endpoint,
                             &past,
                             preview.as_ref(),
                             &done,
                             &traffic,
-                            (files, native),
+                            &options,
                         );
                     }
                     Ok(None) => (),
@@ -104,12 +110,38 @@ impl Bridge {
                 }
             }
         });
-        Ok(Self { endpoint, stop })
+        Ok(Self {
+            endpoint: url,
+            stop,
+        })
     }
 }
 
-fn adapt(body: &mut Value, api: &str, past: &[Turn], files: bool) -> Result<()> {
+fn adapt(
+    body: &mut Value,
+    api: &str,
+    past: &[Turn],
+    files: bool,
+    effort: Option<&str>,
+) -> Result<()> {
     let object = body.as_object_mut().ok_or("请求格式错误")?;
+    // Override the CLI only for this task, including resumed turns and tool follow-ups.
+    if let Some(value) = effort {
+        match api {
+            "responses" => {
+                object.remove("reasoning_effort");
+                let reasoning = object.entry("reasoning").or_insert(json!({}));
+                if !reasoning.is_object() {
+                    *reasoning = json!({});
+                }
+                reasoning["effort"] = json!(value);
+            }
+            "chat/completions" => {
+                object.insert("reasoning_effort".into(), json!(value));
+            }
+            _ => return Err("该接口不支持设置思考强度".into()),
+        }
+    }
     // A project only enables the file tools implemented by its own adapter.
     if let Some(mut tools) = object.remove("tools") {
         if let Some(list) = tools.as_array_mut().filter(|_| files) {
@@ -228,12 +260,12 @@ fn delta(v: &Value) -> Option<&str> {
 }
 fn forward(
     mut req: Request,
-    port: u16,
+    endpoint: Endpoint,
     past: &[Turn],
     preview: Option<&Preview>,
     stop: &AtomicBool,
     traffic: &Traffic,
-    (files, native): (bool, bool),
+    options: &BridgeOptions,
 ) -> Result<()> {
     let api = Bridge::protocol(&traffic.source)?;
     let mut body: Value = serde_json::from_reader(req.as_reader()).map_err(err)?;
@@ -246,25 +278,61 @@ fn forward(
             body["max_tokens"] = json!(n.min(u64::from(traffic.context)))
         }
     } else {
-        adapt(&mut body, api, past, files)?;
+        adapt(
+            &mut body,
+            api,
+            past,
+            options.files,
+            options.reasoning_effort.as_deref(),
+        )?;
     }
     if stop.load(Ordering::Relaxed) {
         return Ok(());
     }
-    gateway::forward(req, (api, native), port, body, traffic, None, |v| {
-        if let (Some(preview), Some(text)) = (preview, delta(v)) {
-            let mut s = preview.lock().unwrap();
-            if s.len() + text.len() <= 128000 {
-                s.push_str(text)
+    gateway::forward(
+        req,
+        (api, options.native),
+        endpoint,
+        body,
+        traffic,
+        None,
+        |v| {
+            if let (Some(preview), Some(text)) = (preview, delta(v)) {
+                let mut s = preview.lock().unwrap();
+                if s.len() + text.len() <= 128000 {
+                    s.push_str(text)
+                }
             }
-        }
-        !stop.load(Ordering::Relaxed)
-    })
+            !stop.load(Ordering::Relaxed)
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn agent_effort_survives_native_and_translated_requests() {
+        let mut codex = json!({"input":[{"role":"user","content":"go"}],
+            "reasoning":{"effort":"high","summary":"auto"}});
+        adapt(&mut codex, "responses", &[], false, None).unwrap();
+        assert_eq!(codex["reasoning"]["effort"], "high");
+        adapt(&mut codex, "responses", &[], true, Some("none")).unwrap();
+        assert_eq!(
+            codex["reasoning"],
+            json!({"effort":"none","summary":"auto"})
+        );
+        assert_eq!(
+            crate::protocol::to_chat("responses", &codex).unwrap()["reasoning_effort"],
+            "none"
+        );
+        let mut open = json!({"messages":[{"role":"user","content":"go"}]});
+        adapt(&mut open, "chat/completions", &[], false, None).unwrap();
+        assert!(open.get("reasoning_effort").is_none());
+        adapt(&mut open, "chat/completions", &[], true, Some("medium")).unwrap();
+        assert_eq!(open["reasoning_effort"], "medium");
+    }
+
     #[test]
     fn inserts_prior_turns_after_cli_setup_and_omits_tool_declarations() {
         for (api, key) in [
@@ -281,6 +349,7 @@ mod tests {
                     assistant: "answer".into(),
                 }],
                 false,
+                None,
             )
             .unwrap();
             assert!(b.get("tools").is_none());
@@ -292,7 +361,7 @@ mod tests {
             };
             assert_eq!(b[limit], 4096);
             b[limit] = json!(512);
-            adapt(&mut b, api, &[], false).unwrap();
+            adapt(&mut b, api, &[], false, None).unwrap();
             assert_eq!(b[limit], 512);
             assert_eq!(b[key][0]["content"], "setup");
             assert_eq!(b[key][2]["role"], "assistant");
@@ -307,7 +376,7 @@ mod tests {
             {"role":"user","content":[{"text":"<environment_context>cwd"}]},
             {"role":"user","content":[{"text":"<environment_context>example"}]}
         ]});
-        adapt(&mut b, "responses", &[], false).unwrap();
+        adapt(&mut b, "responses", &[], false, None).unwrap();
         assert_eq!(b["input"].as_array().unwrap().len(), 2);
         assert_eq!(
             b["input"][1]["content"][0]["text"],
@@ -333,7 +402,7 @@ mod tests {
                 "tools":[{"type":"namespace","name":"read_file"},{"name":"bash"},{"function":{"name":"bash"}},tool],
                 "tool_choice":"required"});
             let mut read_only = body.clone();
-            adapt(&mut body, api, &[], true).unwrap();
+            adapt(&mut body, api, &[], true, None).unwrap();
             assert_eq!(body["tools"].as_array().unwrap().len(), 1);
             if api == "chat/completions" {
                 assert_eq!(body["tools"][0]["function"]["name"], "edit");
@@ -341,7 +410,7 @@ mod tests {
                 assert_eq!(body["tools"], json!([tool]));
             }
             assert!(body.get("tool_choice").is_none());
-            adapt(&mut read_only, api, &[], false).unwrap();
+            adapt(&mut read_only, api, &[], false, None).unwrap();
             assert!(read_only.get("tools").is_none());
         }
     }

@@ -89,6 +89,8 @@ pub struct Part {
 mod bundles;
 #[path = "gguf.rs"]
 mod gguf;
+#[path = "sampling.rs"]
+mod sampling;
 #[path = "reuse.rs"]
 mod reuse;
 pub(super) use reuse::Reuse;

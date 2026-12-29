@@ -1,6 +1,5 @@
 use super::{
     err,
-    metrics::History,
     native::{Capabilities, Probe, ROUTES},
     ChildGuard,
 };
@@ -11,7 +10,7 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -34,17 +33,43 @@ pub struct Launch {
     pub log: PathBuf,
     pub plan: Option<super::planner::Selected>,
 }
+#[derive(Clone, Copy, Default)]
+pub struct Endpoint {
+    pub port: u16,
+    // Attached services manage their own defaults.
+    pub top_k: Option<u32>,
+}
 pub struct Engine {
     pub caps: Option<Capabilities>,
+    pub reasoning_efforts: &'static [&'static str],
     pub native: Probe,
     pub child: Option<ChildGuard>,
     pub _weights: Vec<File>,
-    pub port: u16,
+    pub endpoint: Endpoint,
     pub launch: Launch,
     pub instance: uuid::Uuid,
     pub loaded_ms: u64,
     pub device: String,
     pub kv: Option<serde_json::Value>,
+}
+
+// Advertise only distinct choices. Omission always preserves the engine default.
+pub(super) fn reasoning_efforts(kind: &str, path: Option<&Path>) -> &'static [&'static str] {
+    match kind {
+        "fastmuse" => &["none", "low", "medium", "high"],
+        "fastnano" => &["low", "high", "max"],
+        "fastdsv41" => &["none", "low", "high", "max"],
+        "fasthy4flash" => &["none", "high"],
+        "fastq4" => match path {
+            // Q4 maps medium to high with tiktoken and high to xhigh with HF.
+            Some(p) if p.is_file() || p.join("tiktoken.model").is_file() => {
+                &["none", "low", "high", "xhigh"]
+            }
+            Some(_) => &["none", "low", "medium", "xhigh"],
+            None => &["none", "low", "high"],
+        },
+        _ => &[],
+    }
 }
 
 pub(super) fn client(seconds: u64) -> ureq::Agent {
@@ -58,6 +83,13 @@ pub(super) fn client(seconds: u64) -> ureq::Agent {
         .into()
 }
 impl Engine {
+    pub fn validate_effort(&self, effort: Option<&str>) -> Result<()> {
+        if effort.is_some_and(|value| !self.reasoning_efforts.contains(&value)) {
+            return Err("当前模型不支持所选思考强度，请重新选择或使用默认值".into());
+        }
+        Ok(())
+    }
+
     pub fn supports(&self, route: &str) -> bool {
         self.native_protocol(route)
             || (crate::protocol::translates(route) && self.native_protocol("chat/completions"))
@@ -75,6 +107,7 @@ impl Launch {
         cancel: Arc<AtomicBool>,
         weights: Vec<File>,
         progress: Arc<Mutex<super::startup::Progress>>,
+        top_k: u32,
     ) -> Result<Engine> {
         let started = Instant::now();
         if cancel.load(Ordering::Relaxed) {
@@ -241,11 +274,15 @@ impl Launch {
                 }
                 return Ok(Engine {
                     instance: uuid::Uuid::new_v4(),
+                    reasoning_efforts: reasoning_efforts(&self.kind, Some(&self.path)),
                     caps,
                     native,
                     child: Some(child),
                     _weights: weights,
-                    port,
+                    endpoint: Endpoint {
+                        port,
+                        top_k: Some(top_k),
+                    },
                     device,
                     kv: fs::read_to_string(&self.log)
                         .ok()
@@ -270,12 +307,14 @@ pub struct Generate {
     pub id: String,
     pub messages: Vec<Message>,
     pub temperature: f32,
+    pub top_k: Option<u32>,
+    pub reasoning_effort: Option<String>,
     pub max_tokens: u32,
 }
 impl Generate {
     pub fn validate(&self) -> Result<()> {
         if !(0.0..=2.0).contains(&self.temperature)
-            || !(1..=4096).contains(&self.max_tokens)
+            || !(1..=65536).contains(&self.max_tokens)
             || self.messages.is_empty()
             || self.messages.len() > 80
             || self.messages.last().is_none_or(|m| m.role != "user")
@@ -289,10 +328,25 @@ impl Generate {
         }
         Ok(())
     }
+
+    // The engines that validate prompt + max_tokens before prefill need
+    // space for the chat template as well. Only reduce the requested ceiling.
+    pub fn fit_context(&mut self, context: u32) {
+        let reserve = 64
+            + self
+                .messages
+                .iter()
+                .map(|m| m.content.len() as u32 + 16)
+                .sum::<u32>();
+        self.max_tokens = self
+            .max_tokens
+            .min(context.saturating_sub(reserve).max(context / 8).max(1));
+    }
 }
 
 #[derive(Default, Serialize, Clone)]
 pub struct Output {
+    pub queued: bool,
     pub text: String,
     pub reasoning: String,
     pub tokens: u64,
@@ -335,74 +389,28 @@ impl Output {
         }
     }
 }
-pub struct Generation {
-    pub source: &'static str,
-    pub key: String,
-    pub data: Arc<Mutex<Output>>,
-    pub cancel: Arc<AtomicBool>,
-}
-impl Generation {
-    pub fn new(
-        permit: super::gateway::Permit,
-        request: Generate,
-        port: u16,
-        history: Arc<Mutex<History>>,
-        context: u32,
-        source: &'static str,
-    ) -> Self {
-        let data = Arc::new(Mutex::new(Output::default()));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let dst = data.clone();
-        let stop = cancel.clone();
-        thread::spawn(move || {
-            let started = Instant::now();
-            let model = request.id.clone();
-            let result = stream(request, port, &dst, &stop, started);
-            let mut out = dst.lock().unwrap();
-            out.elapsed = started.elapsed().as_millis() as u64;
-            if !stop.load(Ordering::Relaxed) {
-                out.error = result.err();
-            }
-            history
-                .lock()
-                .unwrap()
-                .record(model, source.into(), context, &out);
-            drop(permit);
-            out.done = true;
-        });
-        Self {
-            source,
-            key: uuid::Uuid::new_v4().to_string(),
-            data,
-            cancel,
-        }
-    }
-    pub fn stop(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
-        let mut o = self.data.lock().unwrap();
-        if !o.done {
-            o.done = true;
-            o.finish = "cancelled".into()
-        }
-    }
-}
-fn stream(
+pub(super) fn stream(
     req: Generate,
     port: u16,
-    output: &Mutex<Output>,
-    cancel: &AtomicBool,
+    progress: &super::chat::Progress,
     started: Instant,
 ) -> Result<()> {
-    let body = json!({"model":req.id,"messages":req.messages,"temperature":req.temperature,"max_tokens":req.max_tokens,"stream":true,"stream_options":{"include_usage":true}});
-    let request = client(600)
+    let mut body = json!({"model":req.id,"messages":req.messages,"temperature":req.temperature,"max_tokens":req.max_tokens,"stream":true,"stream_options":{"include_usage":true}});
+    if let Some(k) = req.top_k {
+        body["top_k"] = json!(k);
+    }
+    if let Some(effort) = req.reasoning_effort {
+        body["reasoning_effort"] = json!(effort);
+    }
+    let request = client(3600)
         .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
         .header("Content-Type", "application/json");
     let mut resp = request
         .send(body.to_string().as_bytes())
         .map_err(|e| format!("模型请求失败：{e}。请尝试缩短对话或调整上下文。"))?;
-    let reader = BufReader::new(resp.body_mut().as_reader().take(8 * 1024 * 1024));
+    let reader = BufReader::new(resp.body_mut().as_reader().take(64 * 1024 * 1024));
     for line in reader.lines() {
-        if cancel.load(Ordering::Relaxed) {
+        if progress.cancelled.load(Ordering::Relaxed) {
             return Ok(());
         }
         let line = line.map_err(err)?;
@@ -416,16 +424,17 @@ fn stream(
         if let Some(e) = item.get("error") {
             return Err(e["message"].as_str().unwrap_or("推理失败").into());
         }
-        let mut o = output.lock().unwrap();
+        let mut o = progress.output.lock().unwrap();
         if o.done {
             return Ok(());
         }
         o.add(&item, started.elapsed().as_micros() as u64);
-        if o.text.len() + o.reasoning.len() > 200_000 {
+        progress.changed.notify_one();
+        if o.text.len() + o.reasoning.len() > 1024 * 1024 {
             return Err("回复已达到显示上限".into());
         }
     }
-    let out = output.lock().unwrap();
+    let out = progress.output.lock().unwrap();
     if out.text.is_empty() && out.reasoning.is_empty() {
         return Err("模型没有返回内容，请重试".into());
     }

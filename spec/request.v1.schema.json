@@ -772,10 +772,18 @@
               "minimum": 0,
               "maximum": 2
             },
+            "top_k": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "reasoning_effort": {
+              "$ref": "#/definitions/reasoningEffort"
+            },
             "max_tokens": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 4096
+              "maximum": 65536
             }
           }
         }
@@ -952,6 +960,9 @@
               "maxLength": 32768,
               "pattern": "\\S"
             },
+            "reasoning_effort": {
+              "$ref": "#/definitions/reasoningEffort"
+            },
             "workspace": {
               "type": "string",
               "minLength": 1,
@@ -987,6 +998,10 @@
               "type": "string",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
+          },
+          "not": {
+            "required": ["reasoning_effort"],
+            "properties": { "agent": { "const": "dsh" } }
           },
           "if": {
             "required": [
@@ -1414,6 +1429,7 @@
     }
   ],
   "definitions": {
+    "reasoningEffort": { "enum": ["none", "low", "medium", "high", "xhigh", "max"] },
     "workEdge":{"type":"integer","minimum":64,"maximum":4096,"multipleOf":16},
     "workFrame":{"type":"string","maxLength":4194304,"pattern":"^(?:/9j/|iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$"},
     "workId":{"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},

@@ -268,7 +268,7 @@ impl Agents {
             ),
         )?;
         let bridge = Bridge::launch(
-            e.port,
+            e.endpoint,
             vec![],
             None,
             Traffic {
@@ -279,8 +279,11 @@ impl Agents {
                 source: "dsh".into(),
             },
             Some(self.slot.clone()),
-            runtime.is_some(),
-            e.native_protocol("messages"),
+            BridgeOptions {
+                files: runtime.is_some(),
+                native: e.native_protocol("messages"),
+                ..Default::default()
+            },
         )?;
         let mut cmd = if let Some(dir) = runtime {
             let pkg = Path::new("agents/dsh").join(&open.version);
@@ -425,7 +428,7 @@ impl Agents {
         let id = uuid::Uuid::new_v4().to_string();
         let prefix = format!("/_fastagent/{id}");
         let bridge = Bridge::launch(
-            e.port,
+            e.endpoint,
             vec![],
             None,
             Traffic {
@@ -436,8 +439,11 @@ impl Agents {
                 source: "fastagent".into(),
             },
             Some(self.slot.clone()),
-            true,
-            e.native_protocol("messages"),
+            BridgeOptions {
+                files: true,
+                native: e.native_protocol("messages"),
+                ..Default::default()
+            },
         )?;
         let mut cmd = command(&root, RUNNER, &data)?;
         if let Some(rt) = workspace::runtime(&root) {

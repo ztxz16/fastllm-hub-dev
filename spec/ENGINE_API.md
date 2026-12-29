@@ -29,6 +29,18 @@ curl -N -H "Authorization: Bearer $FASTLLM_HUB_API_KEY" -H 'Content-Type: applic
 
 请求使用 JSON 和 Content-Length，网关限制 8 MiB，引擎另有自身限制。当前引擎通过[Engine API v1](ENGINE_V1.md)声明可用路径，具体字段以引擎实现为准。缺少模型 ID 时补入当前模型，指定其他模型返回 404。未启用返回 403，密钥不符返回 401，模型未就绪返回 503。Agent、聊天、性能测试和外部 API 共享模型的并发容量，满载时返回 429 与 Retry-After。流开始后仍可能收到错误事件。网关按协议转发有效载荷，Agent 专有的工具限制仅在内部适配器上执行。
 
+## 内置对话
+
+对话页默认最多生成 16,384 个 token，含思考过程。用户可以在对话设置中选择最高 65,536 个 token。实际可用长度受上下文和输入消息影响。生成上限只适用于内置对话，外部调用方可按引擎接口指定长度。
+
+同一模型的对话、Agent 和 API 共享并发额度。内置对话超出额度后按发送顺序排队，最多等待 16 条。每个请求有独立的任务 ID，通过 `chat.cancel` 只停止对应任务。Web 端使用 `/api/chat` 提交对话，使用 `/api/chat/stream` 读取逐行 JSON。中间帧只包含新增内容和排队状态，最后一帧为完整结果。`chat.read` 仍可按任务 ID 读取快照。
+
+## 文本生成的 top_k
+
+Hub 启动模型时读取一次主模型的采样配置。内置对话、推理 API 和 Agent 请求显式指定的 `top_k` 优先，`0` 表示不做 Top-K 截断。省略时依次读取 GGUF 的 `general.sampling.top_k`、模型目录的 `generation_config.json` 和 `config.json`。均无有效值时使用 `20`。草稿模型的参数不参与选择。
+
+`studio.state` 中的 `engine.top_k` 显示运行中模型的默认值。外部挂载的服务沿用自身默认值。内置基准测试继续使用固定的测速参数。
+
 ## 引擎接入范围
 
 五个引擎均有本地启动适配器。网关优先使用引擎声明的原生路径。缺少的文本路径由 [fastllm-protocol](../protocol/README.md) 通过 Chat Completions 转换。未加载时 ready=false，protocols 列出网关可识别的协议。max_concurrent_requests 为当前网关并发上限，最多 128。尚未就绪时为 0，旧引擎无法报告能力时为 1。engine_max_concurrent_requests 表示底层服务能力。api.state 的 active、capacity 表示当前已用和可用总槽位，busy 表示有在途请求。配置步骤见 [Launch v1](LAUNCH_V1.md)。

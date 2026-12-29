@@ -65,6 +65,11 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 | model.install | id、revision，可选 storage、draft_revision | 按已确认的清单版本入队。storage 仅校对预期位置，位置变化时需重新确认，draft_revision 指定配套的 DFlash2 版本 |
 | model.repair | id、revision | 修复 Hub 管理的主模型或草稿 |
 | model.catalog | 空 | 获取发布目录的模型和草稿摘要，不受本地权重关联影响。`category` 为用途，`series` 为分组名，`module` 为推测模块名，`download_only` 标记仅提供下载的版本。主模型的 `draft_id` 指向配套草稿，多个精度可共用同一草稿 |
+| workbench.generate | id、prompt、width、height、steps，可选 seed、first、last、frames、seconds、fps | id 为媒体启动项。H3 视频传 frames，MAGI-2 传 seconds 和 fps，图片与世界模型省略时长。上传图片通过同源 `POST /api/workbench` 提交，限 9 MiB，仅接受此方法 |
+| workbench.list | 空对象 | 获取工作台任务及活动场景 world，cursor 为最新完成的片段 ID |
+| workbench.move、workbench.release | id、cursor，move 还需 action | 仅操作当前启动项的最新场景。历史片段不能恢复场景 |
+| workbench.read | id、offset | 读取作品分块，返回总字节数和 Base64 数据，每次最多读取 512 KiB |
+| workbench.cancel、workbench.remove | id | 取消生成或删除已结束的记录及作品 |
 | storage.places | 空 | 返回可选的服务器数据位置 roots。每项含 id、path 和 registered |
 | storage.browse、storage.choose | id、parts | 在服务器提供的位置内选择模型。parts 是子目录名数组，根目录传空数组。browse 返回 folders 和 files，choose 可在末尾追加 GGUF 文件名，返回 id 和 state 或媒体配置的 media |
 | storage.library | id、parts、可选 create | 使用选定的文件夹作为模型库。create 为 true 时先在该位置新建 FastLLM-Models，已有同名目录时拒绝覆盖 |
@@ -85,10 +90,12 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 | engine.plan.read | id 为 plan_id | 查询预览，返回 planning 或 ready，完成后含 plans 和对应的 [commands](CLI_V1.md) |
 | engine.start | id、plan_id、candidate 或兼容的 id、context | 当前状态，等待 engine.status 为 ready 再生成 |
 | engine.stop | id | 停止引擎或取消正在进行的加载 |
-| chat.send | id、messages、temperature、max_tokens | 本次生成的独立 id |
+| chat.send | id、messages、temperature、max_tokens，可选 top_k、reasoning_effort | 本次生成的独立 id |
 | chat.read、chat.cancel | 生成 id | 累计文本、耗时、结束原因、done 和错误信息 |
 
-消息数组最多 80 条，system 仅可放在首条，最后一条必须为 user。生成过程中轮询 chat.read，done 为 true 后停止读取。客户端自行保存历史，每次发送时带上需要的上下文。同一服务只保留最近一次生成的输出。
+消息数组最多 80 条，system 仅可放在首条，最后一条必须为 user。按生成 id 读取或取消各次请求，done 为 true 后停止读取。客户端自行保存历史，每次发送时带上需要的上下文。
+
+模型就绪后，`studio.state` 返回的 `engine.reasoning_efforts` 列出当前模型可选的思考强度。省略 `reasoning_effort` 时沿用模型默认行为，`none` 表示关闭思考。选项只影响本次生成，不修改启动配置。
 
 ## Agent 工作台
 
@@ -104,8 +111,10 @@ Invoke-FastLLMHubPreview '{"version":1,"request_id":"e1","method":"events.list",
 | agent.web.close | id | 关闭匹配的工作区并返回 Agent 状态 |
 | agent.install | agent、version | 异步安装任务 id。仅接受内置版本 |
 | agent.select | agent、version | 切换后的 Agent 状态，可选择旧版本 |
-| agent.run | agent、version、model、prompt、可选的 workspace、history 或 Codex thread | 异步任务 id。可传 workspaces 中的项目名，仅支持 Codex 和 OpenCode。省略时只读。必须匹配当前版本和正在运行的模型 |
+| agent.run | agent、version、model、prompt，可选 workspace、history、Codex thread、reasoning_effort | 异步任务 id。可传 workspaces 中的项目名，仅支持 Codex 和 OpenCode。省略时只读。必须匹配当前版本和正在运行的模型 |
 | agent.read、agent.cancel | id | 任务状态、标题、版本、模型、结果 text、错误、耗时 elapsed（毫秒）与输出 tokens |
+
+Codex 和 OpenCode 支持按任务指定 `reasoning_effort`，可选值来自 `studio.state` 的 `engine.reasoning_efforts`。省略时沿用 Agent 和模型的默认行为。设置仅对当前任务内的模型请求生效，包括工具调用后的继续生成。
 
 例如，在已激活相应版本并启动模型的节点调用
 

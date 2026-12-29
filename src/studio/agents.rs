@@ -11,8 +11,8 @@ mod media_tools;
 #[path = "workspace.rs"]
 mod workspace;
 use super::{
-    bridge::{Bridge, Turn},
-    engine::Engine,
+    bridge::{Bridge, BridgeOptions, Turn},
+    engine::{Endpoint, Engine},
     err,
     metrics::now,
     parse,
@@ -74,6 +74,7 @@ struct Run {
     version: String,
     model: String,
     prompt: String,
+    reasoning_effort: Option<String>,
     thread: Option<String>,
     workspace: Option<String>,
     #[serde(default)]
@@ -384,7 +385,7 @@ impl Agents {
         }
         let mut project = None;
         let mut resume = None;
-        let (adapter, version, prompt, model, port, context, past, native) = match method {
+        let (adapter, version, prompt, model, endpoint, context, past, bridge) = match method {
             "agent.install" | "agent.select" => {
                 let s = parse::<Selection>(p)?;
                 let a = self.adapter(&s.agent)?;
@@ -412,10 +413,10 @@ impl Agents {
                     s.version,
                     String::new(),
                     String::new(),
-                    0,
+                    Endpoint::default(),
                     0,
                     Vec::new(),
-                    true,
+                    BridgeOptions::default(),
                 )
             }
             "agent.run" => {
@@ -463,6 +464,11 @@ impl Agents {
                 let e = engine
                     .filter(|e| e.launch.id == run.model)
                     .ok_or("请先启动所选模型")?;
+                if run.reasoning_effort.is_some() && !matches!(a.id.as_str(), "codex" | "opencode")
+                {
+                    return Err("该 Agent 不支持设置思考强度".into());
+                }
+                e.validate_effort(run.reasoning_effort.as_deref())?;
                 let route = Bridge::protocol(&a.id)?;
                 if !e.supports(route) {
                     return Err(format!(
@@ -478,10 +484,14 @@ impl Agents {
                     run.version,
                     run.prompt,
                     run.model,
-                    e.port,
+                    e.endpoint,
                     e.launch.context,
                     run.history,
-                    e.native_protocol(route),
+                    BridgeOptions {
+                        files: project.is_some(),
+                        native: e.native_protocol(route),
+                        reasoning_effort: run.reasoning_effort,
+                    },
                 )
             }
             _ => return Err("参数无效".into()),
@@ -538,14 +548,13 @@ impl Agents {
         let totals = super::metrics::Totals::default();
         let job = Job {
             project,
-            native,
             totals: totals.clone(),
             metrics,
             root,
             adapter,
             version,
             model,
-            port,
+            endpoint,
             context,
             report: report.clone(),
             stop: stop.clone(),
@@ -555,7 +564,7 @@ impl Agents {
             let result = if install {
                 job.install()
             } else {
-                job.run(prompt, past, stream, resume)
+                job.run(prompt, past, stream, resume, bridge)
             };
             drop(permit);
             let mut r = job.report.lock().unwrap();
@@ -594,7 +603,6 @@ impl Drop for Agents {
 }
 
 struct Job {
-    native: bool,
     project: Option<PathBuf>,
     totals: super::metrics::Totals,
     metrics: super::metrics::Shared,
@@ -602,7 +610,7 @@ struct Job {
     adapter: Adapter,
     version: String,
     model: String,
-    port: u16,
+    endpoint: Endpoint,
     context: u32,
     report: Arc<Mutex<Report>>,
     stop: Arc<AtomicBool>,
@@ -673,6 +681,7 @@ impl Job {
         mut past: Vec<Turn>,
         preview: Option<super::bridge::Preview>,
         resume: Option<String>,
+        options: BridgeOptions,
     ) -> Result<()> {
         if self.adapter.id == "codex" && !past.is_empty() {
             // An imported or forked conversation must be present on later native turns as well.
@@ -694,7 +703,7 @@ impl Job {
         private_dir(&home, RUNNER, 0o700)?;
         let mut cmd = command(&self.root, RUNNER, &home)?;
         let bridge = Bridge::launch(
-            self.port,
+            self.endpoint,
             past,
             preview,
             super::metrics::Traffic {
@@ -705,8 +714,7 @@ impl Job {
                 source: self.adapter.id.clone(),
             },
             None,
-            self.project.is_some(),
-            self.native,
+            options,
         )?;
         let endpoint = &bridge.endpoint;
         let bin = self.adapter.bin(&dir);

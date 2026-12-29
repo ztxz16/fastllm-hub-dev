@@ -4,6 +4,8 @@ pub mod acceptance;
 mod agents;
 pub use agents::browser_setup;
 mod bridge;
+mod chat;
+pub use chat::ChatStream;
 mod doctor;
 mod downloads;
 mod engine;
@@ -29,7 +31,7 @@ use crate::{
     control::{Request, Service},
     PROTOCOL,
 };
-use engine::{Engine, Generate, Generation, Launch};
+use engine::{Engine, Generate, Launch};
 use metrics::History;
 use models::Model;
 use serde::{de::DeserializeOwned, Deserialize};
@@ -235,7 +237,7 @@ pub struct Studio {
     engine: Option<Engine>,
     running_preset: Option<String>,
     engine_error: Option<String>,
-    chat: Option<Generation>,
+    chats: chat::Chats,
 }
 impl Studio {
     pub fn new() -> Result<Self> {
@@ -278,7 +280,7 @@ impl Studio {
             engine: None,
             running_preset: None,
             engine_error: None,
-            chat: None,
+            chats: Default::default(),
         })
     }
     /// A directory can only be mounted by a local program that owns the Studio.
@@ -332,9 +334,10 @@ impl Studio {
         self.running_preset = None;
         self.engine = Some(Engine {
             instance: uuid::Uuid::new_v4(),
+            reasoning_efforts: engine::reasoning_efforts(&launch.kind, None),
             caps: Some(caps),
             native,
-            port,
+            endpoint: engine::Endpoint { port, top_k: None },
             launch,
             child: None,
             _weights: vec![],
@@ -346,6 +349,9 @@ impl Studio {
     }
     pub fn has_agents(&self) -> bool {
         self.agents.enabled()
+    }
+    pub fn chat_stream(&self, id: &str) -> Result<ChatStream> {
+        self.chats.subscribe(id)
     }
     pub fn surface_route(&self) -> surface::Route {
         self.agents.route.clone()
@@ -429,6 +435,10 @@ impl Studio {
                 self.engine_error = Some("引擎进程已退出，请重新启动。".into());
             }
         }
+        if self.chats.pending() {
+            self.chats
+                .dispatch(self.engine.as_ref(), &self.gateway.slot, &self.history);
+        }
     }
     fn visible_model(&self, m: &Model) -> bool {
         m.listed()
@@ -497,7 +507,7 @@ impl Studio {
                 list.retain(|m| m["id"] != e.launch.id);
                 list.push(json!({
                     "id":e.launch.id, "name":e.launch.id, "engine":e.launch.kind,
-                    "file":format!("127.0.0.1:{}",e.port), "intro":"已连接本机推理服务。断开连接后，外部进程会继续运行。",
+                    "file":format!("127.0.0.1:{}",e.endpoint.port), "intro":"已连接本机推理服务。断开连接后，外部进程会继续运行。",
                     "status":"installed", "local":true, "supported":true,
                     "quant":"外部服务", "repo":"", "size":0, "bytes":0
                 }));
@@ -506,7 +516,8 @@ impl Studio {
                 "id":e.launch.id,"preset":self.running_preset,"status":"ready","build":e.launch.build,"image_input":e.caps.as_ref().is_some_and(|c|c.image_input),
                 "command":e.launch.plan.as_ref().and_then(|p|launch::command(&e.launch.id,&p.options,&p.plan).ok()),
                 "protocols":self.protocols(),"native_protocols":e.caps.as_ref().map(|c|&c.protocols),
-                "context":e.launch.context,"plan":e.launch.plan.as_ref().map(|p|&p.plan),
+                "reasoning_efforts":e.reasoning_efforts,
+                "context":e.launch.context,"top_k":e.endpoint.top_k,"plan":e.launch.plan.as_ref().map(|p|&p.plan),
                 "options":e.launch.plan.as_ref().map(|p|&p.options),
                 "concurrency":self.gateway.slot.capacity(),"prefix_cache":e.caps.as_ref().map(|c|c.prefix_cache),
                 "instance":e.instance.to_string(),"setup_token":e.launch.setup_token,"gpus":e.launch.plan.as_ref().map(|p|&p.devices),"pid":self.pid(),"attached":e.child.is_none(),"device":e.device,"loaded_ms":e.loaded_ms
@@ -564,6 +575,9 @@ impl Studio {
         self.engine.as_ref()?.child.as_ref().map(|ch| ch.0.id())
     }
     fn stop_idle(&mut self) -> Result<()> {
+        if self.chats.pending() {
+            return Err("仍有排队中的对话，请先取消或等待完成".into());
+        }
         if self.agents.studio_busy() {
             return Err("FastAgent 正在执行任务".into());
         }
@@ -688,26 +702,20 @@ impl Studio {
             cancel,
             started: Instant::now(),
             progress: progress.clone(),
-            handle: thread::spawn(move || launch.start(c, weights, progress)),
+            handle: thread::spawn(move || {
+                let top_k = model.sampling_top_k(&path);
+                launch.start(c, weights, progress, top_k)
+            }),
         });
         Ok(())
     }
     fn metrics(&mut self) -> Value {
-        let phase = self.chat.as_ref().and_then(|g| {
-            let o = g.data.lock().unwrap();
-            if o.done {
-                None
-            } else if o.first_us > 0 {
-                Some("decode")
-            } else {
-                Some("prefill")
-            }
-        });
-        let mut view = self.history.lock().unwrap().view(phase);
+        let live = self.chats.phase();
+        let mut view = self.history.lock().unwrap().view(live.map(|v| v.0));
         view["hardware"] = self.hardware.view();
         view["schema"] = json!(1);
-        if let Some(g) = self.chat.as_ref().filter(|_| phase.is_some()) {
-            view["source"] = json!(g.source)
+        if let Some((_, source)) = live {
+            view["source"] = json!(source)
         }
         view["busy_rejections"] = json!(self.gateway.rejected());
         view["engine"] = Value::Null;
@@ -715,7 +723,7 @@ impl Studio {
         view["native_at"] = Value::Null;
         if let Some(e) = &mut self.engine {
             if let Some(caps) = &e.caps {
-                view["native_at"] = json!(e.native.refresh(e.port, caps));
+                view["native_at"] = json!(e.native.refresh(e.endpoint.port, caps));
                 view["native"] = e.native.current().cloned().unwrap_or_default();
             }
             view["engine"] = json!({"id":e.launch.kind,"model":e.launch.id,"context":e.launch.context,
@@ -966,7 +974,7 @@ impl Studio {
             }
             "chat.send" | "bench.run" => {
                 let bench = method == "bench.run";
-                let p: Generate = if bench {
+                let mut p: Generate = if bench {
                     let BenchRequest { id, instance } = parse(params)?;
                     if let Some(expected) = instance {
                         if self
@@ -984,6 +992,8 @@ impl Studio {
                             content: crate::bench::prompt(),
                         }],
                         temperature: crate::bench::TEMPERATURE,
+                        top_k: None,
+                        reasoning_effort: None,
                         max_tokens: crate::bench::MAX_TOKENS,
                     }
                 } else {
@@ -998,37 +1008,19 @@ impl Studio {
                 if !engine.supports("chat/completions") {
                     return Err("该引擎不支持聊天".into());
                 }
-                if self
-                    .chat
-                    .as_ref()
-                    .is_some_and(|c| !c.data.lock().unwrap().done)
-                {
-                    return Err("当前模型正在生成回复，请稍后再试".into());
+                if !bench {
+                    engine.validate_effort(p.reasoning_effort.as_deref())?;
+                    p.top_k = p.top_k.or(engine.endpoint.top_k);
+                    p.fit_context(engine.launch.context);
                 }
-                let permit = self.gateway.slot.acquire().ok_or("模型忙，请稍后重试")?;
-                let chat = Generation::new(
-                    permit,
-                    p,
-                    engine.port,
-                    self.history.clone(),
-                    engine.launch.context,
-                    if bench { "benchmark" } else { "chat" },
-                );
-                let key = chat.key.clone();
-                self.chat = Some(chat);
+                let key = self
+                    .chats
+                    .submit(p, engine, &self.gateway.slot, &self.history, bench)?;
                 return Ok(json!({"id":key}));
             }
             "chat.read" | "chat.cancel" => {
                 let id = parse::<Id>(params)?.id;
-                let c = self
-                    .chat
-                    .as_ref()
-                    .filter(|c| c.key == id)
-                    .ok_or("生成会话已经结束")?;
-                if method == "chat.cancel" {
-                    c.stop()
-                }
-                return Ok(json!(c.data.lock().unwrap().clone()));
+                return self.chats.read(&id, method == "chat.cancel");
             }
             _ => return Err("unsupported_method".into()),
         }
@@ -1078,9 +1070,7 @@ impl Studio {
 }
 impl Drop for Studio {
     fn drop(&mut self) {
-        if let Some(c) = &self.chat {
-            c.stop()
-        }
+        self.chats = Default::default();
         self.agents.close_web();
         self.engine.take();
         if let Some(t) = self.downloads.active.take() {

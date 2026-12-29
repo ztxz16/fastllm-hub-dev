@@ -356,7 +356,7 @@ impl Studio {
             self.gateway.rejected += 1;
             return reject(req, 429, "Model busy");
         };
-        let port = engine.port;
+        let endpoint = engine.endpoint;
         let traffic = Traffic {
             totals: None,
             history: self.history.clone(),
@@ -393,7 +393,7 @@ impl Studio {
             let _ = forward(
                 req,
                 (&api, native),
-                port,
+                endpoint,
                 body,
                 &traffic,
                 Some(slot),
@@ -405,7 +405,7 @@ impl Studio {
 pub(super) fn forward(
     req: Request,
     (api, native): (&str, bool),
-    port: u16,
+    endpoint: super::engine::Endpoint,
     mut body: Value,
     traffic: &Traffic,
     slot: Option<Permit>,
@@ -444,6 +444,12 @@ pub(super) fn forward(
         }
         "chat/completions"
     };
+    let port = endpoint.port;
+    if crate::protocol::ROUTES.contains(&upstream) && body.get("top_k").is_none() {
+        if let Some(k) = endpoint.top_k {
+            body["top_k"] = json!(k);
+        }
+    }
     let meter = traffic.begin(api, stream);
     let response = client(600)
         .post(format!("http://127.0.0.1:{port}/v1/{upstream}"))

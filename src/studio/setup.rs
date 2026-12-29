@@ -33,7 +33,7 @@ fn estimate(m: &Model, cards: &[u32], host: u32, hybrid: bool, dual: bool) -> Va
         "fastq4-fp8" => (19 * mib, 31 * mib, 4 * mib, 3 * mib, 8 * mib),
         "fastnano" => (0, 52 * mib, 5 * mib, 3 * mib, 11 * mib),
         "muse-30b-w8a8" => {
-            return json!({"level":"review","reason":"仅支持两张 SM75 显卡，需要双向 P2P 连接。"})
+            return json!({"level":"review","reason":"仅支持 SM75 双卡。无法直连时可通过主存中转。"})
         }
         _ if m.kind() == "fastmuse" => (0, 0, 3 * mib, 1280, 1536),
         _ if m.kind() == "fastq4" && m.format() == Some("gguf") => {
@@ -121,7 +121,7 @@ fn assess(m: &Model, desc: &Value, devices: &[planner::Gpu], host: u32) -> Resul
             .count()
             < 2
     {
-        return Err("此版本需要两张支持双向 P2P 的 SM75 显卡。".into());
+        return Err("此版本需要两张 SM75 显卡。".into());
     }
     let (cards, capacity) = planner::capacity(desc, devices, host)?;
     // HY supports hybrid execution even though it has no manual per-expert controls.

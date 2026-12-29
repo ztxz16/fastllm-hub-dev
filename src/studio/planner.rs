@@ -642,9 +642,7 @@ fn plan(
             || opts.devices.len() == 1
             || opts.parallel.as_deref() == Some("pp"))
     {
-        return Err(
-            "Muse W8A8 仅支持两张 SM75 显卡组成 TP，且需要双向 P2P。请改选其他精度。".into(),
-        );
+        return Err("Muse W8A8 仅支持两张 SM75 显卡组成 TP。请改选其他精度。".into());
     }
     let auto = opts.devices.is_empty();
     let forced_parallel = opts.parallel.as_deref().is_some_and(|p| p != "auto");

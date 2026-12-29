@@ -28,5 +28,5 @@ fastllm-hub run muse --context 16K --concurrency 2
 | [Engine API v1](ENGINE_V1.md) | 支持健康检查、模型列表、能力查询、Chat Completions JSON 和 SSE。Hub 在 Chat 上提供文本 Completions、Responses 和 Messages 转换 |
 | Agent | OpenCode 可通过 Chat Completions 对话。Codex、DeepSeek Harness 与 FastAgent 通过 Hub 转换接口访问，工具能力取决于引擎及模型 |
 | Metrics v1 | 请求、用量、KV、前缀、推测、批量解码回放、预填充回放行数及耗时。图计数仅覆盖整步 CUDA Graph |
-| 设备 | 普通文本模型使用单卡。W8A8 仅支持 SM75 双卡 TP，需双向 P2P。CPU、多模态和更长草稿使用原生接口。 |
+| 设备 | 普通文本模型使用单卡。W8A8 仅支持 SM75 双卡 TP。引擎可在双向 P2P 不可用时使用单向访问或锁页主存中转。CPU、多模态和更长草稿使用原生接口。 |
 | [发布 v1](RELEASE.md) | 已接入 fixture 频道用于检查依赖与复用计划。生产对象需基于实际发布提交重新打包、校验运行库与许可证并签发 |

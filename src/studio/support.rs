@@ -26,19 +26,19 @@ pub(super) fn verified_build(kind: &str, path: &Path) -> bool {
         "fastq4" => {
             matches_file(
                 path,
-                "a121f7e721b1937d11844cb0bb1763ed0cdd982bf19fda46fdcb3d0fca07464c",
+                "99e194d4e071bf004e8aee56225f1ffd7f74fc6ead69da7d25e6610818062545",
             ) && matches_file(
                 &path.with_file_name("libfastq4core.so"),
-                "cd9dd91dd5630580c1dd1ae7fa1562f2fd346858f728e7e2d6e6f9b99e5be38f",
+                "cd451ad5068f92934376657fca96b7fdde831a52e967728208c3988181845ebf",
             )
         }
         "fastmuse" => matches_file(
             path,
-            "b4cf53a541b94a4563f039446409efd4f193d0d82ca5ded3f7131078a1a95bc5",
+            "433d41d3bf8e65cbb5b65b8692d174ea3e972e7e3ad8b3a8a485e398696a0088",
         ),
         "fastnano" => matches_file(
             path,
-            "0647300087f3dddfc1c317e56fc9ba8a2fabd94942f95baa2856c2bd60aefe0e",
+            "e14c15a30cbe162aa3c31a26dd1cf8dd1af8d918a1f3325c1c9a1032b99fb7a0",
         ),
         _ => false,
     }

@@ -8,7 +8,6 @@ import {
   ChevronRight,
   CircleAlert,
   CodeXml,
-  Copy,
   Download,
   FileCode2,
   FileText,
@@ -40,9 +39,10 @@ import {
   FileDiff,
   FileDown,
   MessageSquare,
-  CheckCheck,
   GitFork,
 } from 'lucide-react'
+import { CopyButton } from './CopyButton'
+import { ReasoningSelect } from './ReasoningSelect'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import { call, pollVisible, type AgentId, type AgentState, type StudioState, type AgentReport } from './api'
@@ -158,7 +158,7 @@ function useNode() {
       (s) => {
         set(s)
         disconnect(false)
-        return s.current || (s.web && !s.web.path) ? 450 : 2400
+        return s.current || s.webs?.some((w) => !w.path) || (s.web && !s.web.path) ? 450 : 2400
       },
       () => disconnect(true),
     )
@@ -233,7 +233,7 @@ function Versions({ node, close, only }: { node: NodeState; close: () => void; o
                       a.enabled === false ||
                       (!v.installed && a.can_install === false) ||
                       node.offline ||
-                      state.web?.busy
+                      (state.webs?.some((w) => w.busy) ?? state.web?.busy)
                     }
                     onClick={() => action(v.installed ? 'select' : 'install', a.id, v.version)}
                   >
@@ -343,7 +343,7 @@ const mediaTools: Record<string, string> = {
   'image.generate': '文生图',
   'image.edit': '图片编辑',
   'video.generate': '文生视频',
-  'video.animate': '首尾帧动画',
+  'video.animate': '图生视频',
   'world.create': '创建世界',
   'world.move': '连续移动',
 }
@@ -515,34 +515,6 @@ export function AgentHome() {
     </div>
   )
 }
-function CopyButton({ text }: { text: string }) {
-  const [state, set] = useState('')
-  return (
-    <button
-      className="ag-copy"
-      title="复制"
-      aria-label="复制"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text)
-          set('已复制')
-        } catch {
-          set('请手动复制')
-        }
-        setTimeout(() => set(''), 1500)
-      }}
-    >
-      {state ? (
-        <>
-          <CheckCheck />
-          {state}
-        </>
-      ) : (
-        <Copy />
-      )}
-    </button>
-  )
-}
 function Answer({ text }: { text: string }) {
   return (
     <div className="fh-markdown ag-answer">
@@ -564,7 +536,7 @@ function Answer({ text }: { text: string }) {
               <code>
                 <span className="ag-line ag-code-head">
                   {lang || 'text'}
-                  <CopyButton text={raw} />
+                  <CopyButton value={raw} />
                 </span>
                 {raw
                   .trimEnd()
@@ -593,7 +565,7 @@ function Answer({ text }: { text: string }) {
     </div>
   )
 }
-const examples = [
+const harnessExamples = [
   { label: '审阅代码', icon: CodeXml, text: '审阅所附代码，按优先级列出潜在问题并给出修改建议。' },
   {
     label: '制定计划',
@@ -652,9 +624,9 @@ function AgentStudio({ id, info, go, classic }: Props & { classic: () => void })
   const node = useNode()
   const { state, offline, refresh } = node
   const type = id === 'fastagent' ? 'fastagent' : 'dsh'
-  const other = state?.web && (state.web.agent ?? 'dsh') !== type ? state.web : null
-  const web = other ? null : state?.web
-  const src = web ? harnessSource(state) : ''
+  const web = state?.webs?.find((w) => w.agent === type) ??
+    ((state?.web?.agent ?? 'dsh') === type ? state?.web : null)
+  const src = web ? harnessSource({ web, surface_port: state?.surface_port }) : ''
   const [versions, show] = useState(false)
   const [modelsOpen, showModels] = useState(false)
   const [error, fail] = useState('')
@@ -675,15 +647,13 @@ function AgentStudio({ id, info, go, classic }: Props & { classic: () => void })
           ? '请先安装 ' + names[type] + '。'
           : selection?.enabled === false
             ? '缺少 Harness 运行组件，请检查安装包。'
-            : other
-              ? '当前正在使用 ' + names[other.agent ?? 'dsh'] + '。切换前请先关闭该工作区。'
-              : !model || status !== 'ready'
-                ? '请先启动模型。'
-                : (context ?? 0) < 4096 || (protocols && !protocols.includes('messages'))
-                  ? '请选择支持 Messages 且上下文至少为 4096 的模型。'
-                  : state.current
-                    ? '正在等待当前任务结束…'
-                    : ''
+            : !model || status !== 'ready'
+              ? '请先启动模型。'
+              : (context ?? 0) < 4096 || (protocols && !protocols.includes('messages'))
+                ? '请选择支持 Messages 且上下文至少为 4096 的模型。'
+                : state.current
+                  ? '正在等待当前任务结束…'
+                  : ''
   async function toggle() {
     if (!model || !version || pending) return
     attempted.current = key
@@ -761,16 +731,7 @@ function AgentStudio({ id, info, go, classic }: Props & { classic: () => void })
             !pending &&
             !offline &&
             !web &&
-            (other ? (
-              <button
-                className="fh-btn primary"
-                onClick={() => {
-                  location.hash = url(other.agent ?? 'dsh')
-                }}
-              >
-                返回 {names[other.agent ?? 'dsh']}
-              </button>
-            ) : !version ? (
+            (!version ? (
               <button className="fh-btn primary" onClick={() => show(true)}>
                 管理版本
               </button>
@@ -870,6 +831,8 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
   const [live, display] = useState<Result>()
   const active = info.models.find((m) => m.id === info.engine.id)
   const ready = info.engine.status === 'ready'
+  const efforts = ready && (id === 'codex' || id === 'opencode') ? info.engine.reasoning_efforts ?? [] : []
+  const effort = efforts.find((value) => active && value === book.efforts?.[active.id])
   const local = book.threads.find((t) => running(t.steps.at(-1)))
   const jobId = local?.steps.at(-1)?.job
   const sending = !!jobId || !!state?.current || pending
@@ -1042,6 +1005,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
         version: agent.current,
         model: active.id,
         prompt: text,
+        reasoning_effort: effort,
         workspace: workspace || undefined,
         ...(nativeThread ? { thread: nativeThread } : { history: turns }),
       })
@@ -1112,6 +1076,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
   function removeProject() {
     folders.delete(id + '/' + project)
     save((b) => ({
+      ...b,
       projects: b.projects.filter((p) => p !== project),
       threads: b.threads.map((t) => (t.project === project ? { ...t, project: '' } : t)),
     }))
@@ -1556,21 +1521,22 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
               </button>
             </div>
             {composer}
-            <div className="ag-suggestions">
-              {examples.map((x) => (
-                <button
-                  key={x.label}
-                  onClick={() => {
-                    write({ prompt: x.text })
-                    field.current?.focus()
-                  }}
-                >
-                  <x.icon />
-                  {x.label}
-                  {id === 'codex' && <ArrowUp className="suggestion-arrow" />}
-                </button>
-              ))}
-            </div>
+            {id === 'dsh' && (
+              <div className="ag-suggestions">
+                {harnessExamples.map((x) => (
+                  <button
+                    key={x.label}
+                    onClick={() => {
+                      write({ prompt: x.text })
+                      field.current?.focus()
+                    }}
+                  >
+                    <x.icon />
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <>
@@ -1596,8 +1562,8 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
                         <div>{step.prompt}</div>
                       </div>
                       <div className="ag-question-actions">
-                        <CopyButton text={step.prompt} />
                         <button
+                          className="fh-icon"
                           title="编辑为新消息"
                           aria-label="编辑为新消息"
                           onClick={() => {
@@ -1607,6 +1573,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
                         >
                           <Pencil />
                         </button>
+                        <CopyButton value={step.prompt} />
                       </div>
                       <div className={'ag-by' + (processing ? ' working' : '')}>
                         <Mark id={id} />
@@ -1651,9 +1618,10 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
                               <Counts patches={changes.get(step.job)!} />
                             </button>
                           )}
-                          {answer && <CopyButton text={answer} />}
+                          {answer && <CopyButton value={answer} />}
                           {step.status === 'done' && (
                             <button
+                              className="fh-icon"
                               title="从这里创建分支"
                               aria-label="从这里创建分支"
                               onClick={() => fork(thread, i)}
@@ -1663,6 +1631,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
                           )}
                           {i === thread.steps.length - 1 && (
                             <button
+                              className="fh-icon"
                               title="复用这条提问"
                               aria-label="复用这条提问"
                               onClick={() => {
@@ -1749,7 +1718,8 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
             </button>
           )}
           {project && (
-            <button className="fh-text" onClick={() => change('remove')}>
+            <button className="fh-action danger" onClick={() => change('remove')}>
+              <Trash2 />
               移除项目分组
             </button>
           )}
@@ -1871,7 +1841,19 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
       )}
       {panel === 'model' && (
         <Modal title="选择模型" close={() => change()}>
-          <RunningModels info={info} close={() => change()} library={() => go('library')} />
+          <RunningModels info={info} close={() => change()} library={() => go('library')}>
+            {active && efforts.length > 0 && (
+              <label className="ag-line ag-effort">
+                思考强度
+                <ReasoningSelect
+                  agent
+                  choices={efforts}
+                  value={effort}
+                  onChange={(value) => save((b) => ({ ...b, efforts: { ...b.efforts, [active.id]: value } }))}
+                />
+              </label>
+            )}
+          </RunningModels>
         </Modal>
       )}
       {panel === 'access' && (
@@ -2044,6 +2026,7 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
               if (threadId === target.id) open()
             }}
           >
+            <Trash2 />
             确认删除
           </button>
         </Modal>
@@ -2051,7 +2034,8 @@ function ChatWorkspace({ id, threadId, go, info, chatBusy, native }: Props & { n
       {panel === 'remove' && (
         <Modal title="移除项目分组" close={() => change()}>
           <p>会话将移至未分组。本机文件不会被修改。</p>
-          <button className="fh-btn" onClick={removeProject}>
+          <button className="fh-btn danger" onClick={removeProject}>
+            <Trash2 />
             确认移除
           </button>
         </Modal>

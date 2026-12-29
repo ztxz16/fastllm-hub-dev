@@ -272,16 +272,10 @@
   gap: 8px;
   font-weight: 450;
 }
-.ag-app button:not(.ag-send, .ag-start, .primary):hover,
+.ag-app button:not(.ag-send, .ag-start, .primary, .fh-icon, .fh-action, .danger):hover:not(:disabled),
 .ag-app button[aria-pressed='true'] {
   color: #181a1c;
   background: #0e15210d;
-}
-.ag-app .fh-icon {
-  color: #62666b;
-  min-width: 30px;
-  padding: 6px;
-  height: 30px;
 }
 .ag-side {
   width: 258px;
@@ -414,13 +408,6 @@
 .ag-thread small {
   font-size: 11px;
   color: #909299;
-}
-.ag-thread .fh-icon {
-  min-width: 25px;
-  padding: 4px;
-}
-.ag-thread .fh-icon svg {
-  width: 15px;
 }
 .ag-side-bottom {
   padding-top: 8px;
@@ -575,6 +562,20 @@
 .ag-app .ag-engine {
   font-size: 12px;
 }
+.ag-modal .ag-effort {
+  margin: 0 12px 6px;
+  padding: 0 0 16px 29px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.ag-effort select {
+  min-width: 116px;
+  padding: 7px 10px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
 .ag-app .ag-send,
 .ag-app .ag-start {
   background: #202124;
@@ -684,19 +685,6 @@
 .ag-question-actions:hover,
 .ag-question-actions:focus-within {
   opacity: 1;
-}
-.ag-app .ag-question-actions button,
-.ag-step-tools button,
-.ag-copy {
-  padding: 6px;
-  font-size: 12px;
-  border-radius: 6px;
-}
-.ag-question-actions svg.lucide,
-.ag-step-tools svg.lucide,
-.ag-copy svg.lucide {
-  height: 15px;
-  width: 15px;
 }
 .ag-by {
   gap: 9px;

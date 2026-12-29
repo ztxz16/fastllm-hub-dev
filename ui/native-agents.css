@@ -120,8 +120,7 @@
   font-size: 16px;
   color: #757571;
 }
-.codex .ag-intro .ag-compose-wrap,
-.codex .ag-intro .ag-suggestions {
+.codex .ag-intro .ag-compose-wrap {
   width: min(calc(100% - 40px), 700px);
 }
 .codex .ag-composer {
@@ -135,30 +134,6 @@
   border-color: #bcbcb7;
   box-shadow: 0 4px 18px #2222140f;
 }
-.codex .ag-suggestions {
-  display: grid;
-  gap: 1px;
-  padding: 0;
-  margin: 20px 0 0;
-}
-.codex .ag-suggestions button {
-  border: 0;
-  border-radius: 10px;
-  justify-content: flex-start;
-  text-align: left;
-  gap: 12px;
-  padding: 11px 14px;
-  font-size: 14px;
-  color: #585853;
-}
-.codex .ag-suggestions .suggestion-arrow {
-  margin-left: auto;
-  transform: rotate(45deg);
-  opacity: 0;
-}
-.codex .ag-suggestions button:is(:focus-visible, :hover) .suggestion-arrow {
-  opacity: 1;
-}
 .codex .ag-by :is(.ag-logo, strong) {
   display: none;
 }
@@ -169,14 +144,7 @@
   color: #50504c;
 }
 @media (max-width: 540px) {
-  .codex .ag-intro .ag-compose-wrap,
-  .codex .ag-intro .ag-suggestions {
+  .codex .ag-intro .ag-compose-wrap {
     width: calc(100% - 24px);
-  }
-  .codex .ag-suggestions {
-    margin-top: 10px;
-  }
-  .codex .ag-suggestions button {
-    padding: 9px;
   }
 }

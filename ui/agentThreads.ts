@@ -1,4 +1,4 @@
-import type { AgentId, AgentReport, AgentState, AgentTurn } from './api'
+import type { AgentId, AgentReport, AgentState, AgentTurn, ReasoningEffort } from './api'
 
 export const ids: AgentId[] = ['fastagent', 'codex', 'dsh', 'opencode']
 export const names = { fastagent: 'FastAgent', codex: 'Codex', dsh: 'DeepSeek Harness', opencode: 'OpenCode' }
@@ -51,7 +51,7 @@ export type Thread = {
   at: number
   steps: Step[]
 }
-export type Book = { projects: string[]; threads: Thread[] }
+export type Book = { projects: string[]; threads: Thread[]; efforts?: Record<string, ReasoningEffort | undefined> }
 export type Result = AgentReport & { text: string }
 export const running = (s?: Step | Result) => s?.status === 'running' || s?.status === 'cancelling'
 export const size = (s: string) => new TextEncoder().encode(s).length

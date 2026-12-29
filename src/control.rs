@@ -9,6 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub const MAX_REQUEST: usize = 64 * 1024;
+pub const MAX_CHAT_REQUEST: usize = 1024 * 1024;
+// Two bounded JPEG keyframes or one PNG. Ordinary RPCs retain their original size limit.
+pub const MAX_WORKBENCH_REQUEST: usize = 9 * 1024 * 1024;
 pub fn timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

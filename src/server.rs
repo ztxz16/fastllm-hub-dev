@@ -1,10 +1,10 @@
 //! Loopback-only server for the embedded UI and the v1 control plane.
 use fastllm_hub::{
     catalog::Result,
-    control::{Request, MAX_REQUEST},
+    control::{Request, MAX_CHAT_REQUEST, MAX_REQUEST, MAX_WORKBENCH_REQUEST},
     studio::Studio,
 };
-use std::io::Read;
+use std::io::{Read, Write};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use tiny_http::{Header, Method, Response, Server};
@@ -198,6 +198,16 @@ fn listen(
             studio.handle_http(req);
             continue;
         }
+        let workbench = req.url() == "/api/workbench";
+        let chat = req.url() == "/api/chat";
+        let streaming = req.url() == "/api/chat/stream";
+        let limit = if workbench {
+            MAX_WORKBENCH_REQUEST
+        } else if chat {
+            MAX_CHAT_REQUEST
+        } else {
+            MAX_REQUEST
+        };
         let plain = |text: &str, status: u16| Response::from_string(text).with_status_code(status);
         let mut response = if !ok {
             plain("Only the local origin is accepted", 403)
@@ -207,24 +217,54 @@ fn listen(
                     .with_header(Header::from_bytes("Content-Type", ty).unwrap()),
                 None => plain("Not found (build with --features web for UI)", 404),
             }
-        } else if req.url() != "/api/v1" || req.method() != &Method::Post {
+        } else if (!workbench && !chat && !streaming && req.url() != "/api/v1")
+            || req.method() != &Method::Post
+        {
             plain("Not found", 404)
         } else if header("X-FastLLM-Hub") != Some("1")
             || header("Content-Type") != Some("application/json")
         {
             // Stale pages may retry without reading the response body.
             plain("", 415)
-        } else if req.body_length().is_none_or(|n| n > MAX_REQUEST) {
+        } else if req.body_length().is_none_or(|n| n > limit) {
             plain("Payload too large or missing length", 413)
         } else {
             let mut body = vec![];
             let parsed = req
                 .as_reader()
-                .take(MAX_REQUEST as u64 + 1)
+                .take(limit as u64 + 1)
                 .read_to_end(&mut body)
                 .ok()
-                .and_then(|_| serde_json::from_slice::<Request>(&body).ok());
+                .and_then(|_| serde_json::from_slice::<Request>(&body).ok())
+                .filter(|msg| !workbench || msg.method == "workbench.generate")
+                .filter(|msg| !chat || msg.method == "chat.send");
             match parsed {
+                Some(msg) if streaming => {
+                    let subscription = msg.params["id"]
+                        .as_str()
+                        .filter(|_| {
+                            msg.version == fastllm_hub::PROTOCOL && msg.method == "chat.read"
+                        })
+                        .and_then(|id| studio.chat_stream(id).ok());
+                    if let Some(stream) = subscription {
+                        std::thread::spawn(move || {
+                            let mut out = req.into_writer();
+                            if out.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n").is_err() {
+                                return;
+                            }
+                            stream.forward(|frame| {
+                                let data = frame.to_string();
+                                write!(out, "{:x}\r\n{data}\n\r\n", data.len() + 1)
+                                    .and_then(|_| out.flush())
+                                    .is_ok()
+                            });
+                            let _ = out.write_all(b"0\r\n\r\n");
+                            let _ = out.flush();
+                        });
+                        continue;
+                    }
+                    plain("Unknown or active subscription", 409)
+                }
                 Some(msg) => {
                     let reply = studio.reply(msg);
                     Response::from_string(reply.to_string()).with_header(
@@ -234,7 +274,7 @@ fn listen(
                 None => plain("Invalid request", 400),
             }
         };
-        let policy = "default-src 'self'; connect-src 'self' https://fastllm.com.cn/bench/api/v1/; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+        let policy = "default-src 'self'; connect-src 'self' https://fastllm.com.cn/bench/api/v1/; img-src 'self' blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
         for (k, v) in [
             ("Cache-Control", "no-store"),
             ("X-Content-Type-Options", "nosniff"),

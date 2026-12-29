@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use fastllm_hub::{
-    control::{Request, MAX_REQUEST},
+    control::{Request, MAX_CHAT_REQUEST, MAX_REQUEST, MAX_WORKBENCH_REQUEST},
     studio::{surface::Surface, Studio},
 };
 use serde_json::Value;
@@ -21,7 +21,12 @@ fn rpc(
     app: tauri::AppHandle,
 ) -> Result<Value, String> {
     let body = message.to_string();
-    if body.len() > MAX_REQUEST {
+    let limit = match message["method"].as_str() {
+        Some("workbench.generate") => MAX_WORKBENCH_REQUEST,
+        Some("chat.send") => MAX_CHAT_REQUEST,
+        _ => MAX_REQUEST,
+    };
+    if body.len() > limit {
         return Err("request_too_large".into());
     }
     let req: Request = serde_json::from_value(message).map_err(|e| e.to_string())?;
@@ -46,6 +51,20 @@ fn rpc(
         );
     }
     Ok(reply)
+}
+#[tauri::command(async)]
+fn chat_stream(
+    id: String,
+    events: tauri::ipc::Channel<Value>,
+    state: tauri::State<'_, Workspace>,
+) -> Result<(), String> {
+    let stream = state
+        .studio
+        .lock()
+        .map_err(|_| "unavailable")?
+        .chat_stream(&id)?;
+    std::thread::spawn(move || stream.forward(|frame| events.send(frame).is_ok()));
+    Ok(())
 }
 #[tauri::command]
 fn choose_model_path(window: tauri::WebviewWindow, gguf: bool) -> Result<Option<String>, String> {
@@ -136,6 +155,36 @@ fn model_folder(
         studio.set_library(folder)
     }
 }
+#[tauri::command(async)]
+fn save_work(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Workspace>,
+    id: String,
+) -> Result<String, String> {
+    use tauri::Manager;
+    if window.label() != "main" {
+        return Err("无权下载作品".into());
+    }
+    let (mut source, ext) = state
+        .studio
+        .lock()
+        .map_err(|_| "unavailable")?
+        .open_work(&id)?;
+    let name = format!("fastllm-{id}.{ext}");
+    let path = window
+        .path()
+        .download_dir()
+        .map_err(|e| e.to_string())?
+        .join(&name);
+    let mut dest = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
+    if let Err(e) = std::io::copy(&mut source, &mut dest) {
+        drop(dest);
+        let _ = std::fs::remove_file(path);
+        return Err(e.to_string());
+    }
+    Ok(name)
+}
+
 #[tauri::command]
 fn save_benchmark(
     window: tauri::WebviewWindow,
@@ -217,6 +266,8 @@ fn main() {
         .manage(Workspace { studio, surface })
         .invoke_handler(tauri::generate_handler![
             rpc,
+            chat_stream,
+            save_work,
             save_benchmark,
             model_folder,
             choose_model_path

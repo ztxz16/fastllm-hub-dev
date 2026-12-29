@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
 
 export type Target = { os: string; arch: string; backend: string; sm: number; driver: number; cpu: string }
 export type Device = { target: Target; protocol: number; installed: Record<string, string> }
@@ -378,6 +378,7 @@ export type StudioState = {
     options?: LaunchOptions
     protocols?: string[]
     native_protocols?: string[] | null
+    reasoning_efforts?: ReasoningEffort[]
     attached?: boolean
     command?: string | null
     image_input?: boolean
@@ -388,6 +389,7 @@ export type StudioState = {
     pid?: number | null
     device?: string
     loaded_ms?: number
+    top_k?: number | null
     elapsed?: number
     stage?: 'preparing' | 'weights' | 'experts' | 'warmup' | 'checking'
     stage_percent?: number | null
@@ -403,8 +405,10 @@ export type StudioState = {
   version: string
   error?: string
 }
+export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type ChatMessage = { role: 'user' | 'assistant' | 'system'; content: string }
 export type Answer = {
+  queued?: boolean
   text: string
   reasoning: string
   done: boolean
@@ -630,6 +634,7 @@ type Routes = {
     AgentChoice & {
       model: string
       prompt: string
+      reasoning_effort?: ReasoningEffort
       history?: AgentTurn[]
       thread?: string
       workspace?: string
@@ -688,7 +693,14 @@ type Routes = {
   ]
   'engine.stop': [{ id: string }, StudioState]
   'chat.send': [
-    { id: string; messages: ChatMessage[]; temperature: number; max_tokens: number },
+    {
+      id: string
+      messages: ChatMessage[]
+      temperature: number
+      top_k?: number
+      max_tokens: number
+      reasoning_effort?: ReasoningEffort
+    },
     { id: string },
   ]
   'chat.read': [{ id: string }, Answer]
@@ -729,7 +741,8 @@ export async function call<K extends keyof Routes>(
   let reply: Reply<Routes[K][1]>
   if (isTauri()) reply = await invoke('rpc', { message })
   else {
-    const res = await fetch('/api/v1', {
+    const route = method === 'workbench.generate' ? '/api/workbench' : method === 'chat.send' ? '/api/chat' : '/api/v1'
+    const res = await fetch(route, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-FastLLM-Hub': '1' },
       body: JSON.stringify(message),
@@ -742,7 +755,7 @@ export async function call<K extends keyof Routes>(
       } catch {
         // An aborted connection must not mask the original HTTP status.
       }
-      if (res.status === 413) throw Error('对话过长，请缩短消息或新建对话。')
+      if (res.status === 413) throw Error(method === 'workbench.generate' ? '图片过大，请换用小图。' : '对话过长，请缩短消息或新建对话。')
       if (res.status === 415) mismatch('服务拒绝了请求格式 (HTTP 415)')
       throw Error('HTTP ' + res.status)
     }
@@ -753,6 +766,77 @@ export async function call<K extends keyof Routes>(
   if (reply.error) throw Error(reply.error)
   return reply.result
 }
+
+type ChatFrame = Answer | { done: false; text: string; reasoning: string; queued: boolean }
+type UpdateChat = (frame: ChatFrame, replace: boolean) => void
+let connections = 0
+
+async function webStream(id: string, update: UpdateChat) {
+  const response = await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-FastLLM-Hub': '1' },
+    body: JSON.stringify({ version: 1, request_id: crypto.randomUUID(), method: 'chat.read', params: { id } }),
+  })
+  if (!response.ok || !response.body) {
+    await response.body?.cancel()
+    throw Error('无法订阅对话')
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending = ''
+  let first = true
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) throw Error('流式连接已断开')
+      pending += value
+      let end: number
+      while ((end = pending.indexOf('\n')) >= 0) {
+        const frame = JSON.parse(pending.slice(0, end)) as ChatFrame
+        pending = pending.slice(end + 1)
+        if (frame.done) return frame
+        // The initial frame includes all content before the subscription.
+        update(frame, first)
+        first = false
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+}
+
+export async function watchChat(id: string, update: UpdateChat): Promise<Answer> {
+  if (isTauri()) {
+    return new Promise<Answer>((resolve, reject) => {
+      const events = new Channel<ChatFrame>()
+      events.onmessage = (frame) => {
+        if (frame.done) resolve(frame)
+        else update(frame, false)
+      }
+      invoke('chat_stream', { id, events }).catch(reject)
+    })
+  }
+  // Leave HTTP/1.1 connections available for navigation and cancellation.
+  let attempts = 0
+  for (;;) {
+    if (connections < 3 && attempts < 2) {
+      connections++
+      try {
+        return await webStream(id, update)
+      } catch {
+        // Recover the original job. Never submit the prompt twice.
+        attempts++
+      } finally {
+        connections--
+      }
+    }
+    const snapshot = await call('chat.read', { id })
+    if (snapshot.done) return snapshot
+    update(snapshot, true)
+    await new Promise((resolve) => setTimeout(resolve, document.hidden ? 1500 : 250))
+  }
+}
+
 
 // Only for idempotent reads. A numeric result schedules the next read, void finishes it.
 export function pollVisible<T>(

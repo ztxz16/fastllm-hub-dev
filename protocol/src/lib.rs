@@ -243,6 +243,7 @@ pub fn to_chat(api: &str, v: &Value) -> Result<Value> {
         "stop",
         "presence_penalty",
         "frequency_penalty",
+        "repetition_penalty",
         "parallel_tool_calls",
     ] {
         if !v[k].is_null() {

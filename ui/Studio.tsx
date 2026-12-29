@@ -1,14 +1,13 @@
-import { lazy, Suspense, useEffect, useState, useRef, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useState, useRef, type ReactNode } from 'react'
+import { chatDefaults, loadSettings, useChats, useReply, type ChatJob, type Turn, type Conversation } from './chat'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
   ArrowUp,
   ArrowLeft,
   Server,
-  Check,
   ChevronDown,
   CircleAlert,
-  Copy,
   Cpu,
   ExternalLink,
   Gauge,
@@ -21,7 +20,7 @@ import {
   PanelsTopLeft,
   Maximize2,
   Minimize2,
-  RefreshCcw,
+  RefreshCw,
   Settings2,
   Stethoscope,
   Square,
@@ -34,15 +33,16 @@ import {
   Box,
   Blocks,
   ArrowRight,
-  RotateCw,
+  RotateCcw,
 } from 'lucide-react'
+import { CopyButton } from './CopyButton'
+import { ReasoningSelect } from './ReasoningSelect'
 import {
   call,
   pollVisible,
   type StudioState,
   type LocalModel,
-  type Answer,
-  type ChatMessage,
+  type ReasoningEffort,
   type InstallOptions,
   type SetupOptions,
   type PlanChoice,
@@ -97,8 +97,6 @@ function currentPage(): Page {
       return 'library'
   }
 }
-type Turn = ChatMessage & { model?: string; output?: Answer }
-type Conversation = { id: string; title: string; turns: Turn[]; updated: number }
 const format = (n: number) =>
   n > 1073741824 ? (n / 1073741824).toFixed(2) + ' GiB' : (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MiB'
 const duration = (ms: number) => (ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' 秒')
@@ -200,34 +198,6 @@ function Wave() {
     </svg>
   )
 }
-function CopyText({ text }: { text: string }) {
-  const [state, set] = useState('')
-  return (
-    <button
-      title="复制"
-      aria-label="复制"
-      className="fh-icon"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text)
-          set('已复制')
-        } catch {
-          set('请手动复制')
-        }
-        setTimeout(() => set(''), 1700)
-      }}
-    >
-      {state ? (
-        <>
-          <Check />
-          {state}
-        </>
-      ) : (
-        <Copy />
-      )}
-    </button>
-  )
-}
 function ModelMark() {
   return (
     <svg className="fh-mark" viewBox="0 0 40 40" aria-hidden="true">
@@ -281,7 +251,77 @@ function Modal({
     </div>
   )
 }
-function ChatTurn({ turn, inflight, retry }: { turn: Turn; inflight: boolean; retry?: () => void }) {
+const MarkdownBody = memo(function MarkdownBody({ text }: { text: string }) {
+  return (
+    <Markdown
+      remarkPlugins={[gfm]}
+      components={{
+        img: ({ alt }) => <span>{alt}</span>,
+        a: ({ href, children }) =>
+          href?.startsWith('https://') ? (
+            <a href={href} rel="noreferrer" target="_blank">{children}</a>
+          ) : (
+            <span>{children}</span>
+          ),
+      }}
+    >
+      {text}
+    </Markdown>
+  )
+})
+
+// Keep completed paragraphs stable while the current paragraph is growing.
+// Render the full document together on completion for cross-block Markdown.
+function StreamingBody({ text }: { text: string }) {
+  const blocks: ReactNode[] = []
+  let start = 0
+  let fence = ''
+  for (const match of text.matchAll(/^ {0,3}(`{3,}|~{3,})[^\n]*|\n\n+/gm)) {
+    const marker = match[1]
+    if (marker) {
+      if (!fence) fence = marker
+      else if (marker.startsWith(fence) && match[0].trim() === marker) fence = ''
+    } else if (!fence) {
+      const end = match.index! + match[0].length
+      blocks.push(<MarkdownBody key={start} text={text.slice(start, end)} />)
+      start = end
+    }
+  }
+  return (
+    <div className="fh-markdown">
+      {blocks}
+      <div className="fh-stream-text">{text.slice(start)}</div>
+    </div>
+  )
+}
+
+function StreamingTurn({ turn, job }: { turn: Turn; job: ChatJob }) {
+  const { text, reasoning } = useReply(job.reply)
+  return (
+    <div className="fh-reply">
+      <div className="fh-author">
+        <Logo small />
+        {turn.model}
+        <span className="fh-muted">{job.queued ? '排队中' : reasoning && !text ? '思考中' : '生成中'}</span>
+      </div>
+      {reasoning && (
+        <details className="fh-reason" open={!text}>
+          <summary>思考过程</summary>
+          {reasoning}
+        </details>
+      )}
+      {job.queued ? (
+        <div className="fh-queued">已排队，模型空闲后会自动开始。你可以切换到其他对话。</div>
+      ) : text ? (
+        <StreamingBody text={text} />
+      ) : !reasoning && (
+        <div className="fh-typing"><i /><i /><i /></div>
+      )}
+    </div>
+  )
+}
+
+const ChatTurn = memo(function ChatTurn({ turn, retry }: { turn: Turn; retry?: () => void }) {
   const a = turn.output
   if (turn.role === 'user')
     return (
@@ -294,7 +334,6 @@ function ChatTurn({ turn, inflight, retry }: { turn: Turn; inflight: boolean; re
       <div className="fh-author">
         <Logo small />
         {turn.model}
-        {inflight && <span className="fh-muted">生成中</span>}
       </div>
       {a?.reasoning && (
         <details className="fh-reason">
@@ -303,55 +342,31 @@ function ChatTurn({ turn, inflight, retry }: { turn: Turn; inflight: boolean; re
         </details>
       )}
       <div className="fh-markdown">
-        <Markdown
-          remarkPlugins={[gfm]}
-          components={{
-            img: ({ alt }) => <span>{alt}</span>,
-            a: ({ href, children }) =>
-              href?.startsWith('https://') ? (
-                <a href={href} rel="noreferrer" target="_blank">
-                  {children}
-                </a>
-              ) : (
-                <span>{children}</span>
-              ),
-          }}
-        >
-          {turn.content}
-        </Markdown>
-        {inflight && !turn.content && (
-          <div className="fh-typing">
-            <i />
-            <i />
-            <i />
-          </div>
+        <MarkdownBody text={turn.content} />
+      </div>
+      <div className="fh-controls">
+        {turn.content && <CopyButton value={turn.content} />}
+        {retry && (
+          <button className="fh-icon" title="重新生成" aria-label="重新生成" onClick={retry}>
+            <RefreshCw />
+          </button>
+        )}
+        {a && (
+          <small>
+            {a.finish === 'cancelled' ? '已停止 · ' : a.finish === 'length' ? '已达输出上限 · ' : ''}
+            {a.tokens > 0 ? a.tokens + ' tokens · ' : ''}
+            {duration(a.elapsed)}
+            {a.first_us && a.last_us && a.tokens > 1 && a.last_us > a.first_us
+              ? ' · ' + (((a.tokens - 1) * 1e6) / (a.last_us - a.first_us)).toFixed(1) + ' tok/s'
+              : ''}
+            {a.first_us ? ' · 首字 ' + duration(a.first_us / 1000) : ''}
+          </small>
         )}
       </div>
-      {!inflight && (
-        <div className="fh-controls">
-          {turn.content && <CopyText text={turn.content} />}
-          {retry && (
-            <button className="fh-icon" title="重新生成" aria-label="重新生成" onClick={retry}>
-              <RefreshCcw />
-            </button>
-          )}
-          {a && (
-            <small>
-              {a.finish === 'cancelled' ? '已停止 · ' : a.finish === 'length' ? '已达输出上限 · ' : ''}
-              {a.tokens > 0 ? a.tokens + ' tokens · ' : ''}
-              {duration(a.elapsed)}
-              {a.first_us && a.last_us && a.tokens > 1 && a.last_us > a.first_us
-                ? ' · ' + (((a.tokens - 1) * 1e6) / (a.last_us - a.first_us)).toFixed(1) + ' tok/s'
-                : ''}
-              {a.first_us ? ' · 首字 ' + duration(a.first_us / 1000) : ''}
-            </small>
-          )}
-        </div>
-      )}
       {a?.error && <div className="fh-error">{a.error}</div>}
     </div>
   )
-}
+})
 export function Studio({ blocked }: { blocked: boolean }) {
   const [page, setPage] = useState<Page>(currentPage)
   const [info, setInfo] = useState<StudioState>()
@@ -410,7 +425,6 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const [filter, restrict] = useState<ModelPage>('managed')
   const [pending, lock] = useState(false)
   const [error, alert] = useState('')
-  const [draft, write] = useState('')
   const [route, routeTo] = useState(agentRoute)
   useEffect(() => {
     const sync = () => {
@@ -423,13 +437,12 @@ export function Studio({ blocked }: { blocked: boolean }) {
     window.addEventListener('hashchange', sync)
     return () => window.removeEventListener('hashchange', sync)
   }, [])
-  const [conversations, store] = useState<Conversation[]>(() => read('chats', []))
-  const [current, select] = useState('')
-  const [busy, generate] = useState(false)
-  const [key, setKey] = useState('')
-  const [settings, configure] = useState(() =>
-    read('options', { temperature: 0.65, max_tokens: 768, system: '' }),
-  )
+  const { conversations, current, chat, select, draft, write, jobs, send: submit, remove: deleteChat } =
+    useChats(() => read<Conversation[]>('chats', []), alert)
+  const currentJob = jobs[current]
+  const jobCount = Object.keys(jobs).length
+  const busy = jobCount > 0
+  const [settings, configure] = useState(() => loadSettings(read('options', chatDefaults)))
   const input = useRef<HTMLTextAreaElement>(null)
   const feed = useRef<HTMLDivElement>(null)
   const pin = useRef(true)
@@ -438,6 +451,11 @@ export function Studio({ blocked }: { blocked: boolean }) {
     engine = info?.engine
   const active = list.find((m) => m.id === engine?.id)
   const model = active
+  const efforts = engine?.reasoning_efforts ?? []
+  const effort = efforts.find((value) => model && value === settings.efforts[model.id])
+  function setEffort(value?: ReasoningEffort) {
+    if (model) configure({ ...settings, efforts: { ...settings.efforts, [model.id]: value } })
+  }
   const installed = list.filter((m) => m.status === 'installed')
   const unavailable = saved.presets.filter((p) => !installed.some((m) => m.id === p.id))
   const inventory = [...list, ...(info?.assets ?? []), ...(info?.drafts ?? [])]
@@ -462,7 +480,6 @@ export function Studio({ blocked }: { blocked: boolean }) {
     loading = engine?.status === 'loading' || engine?.status === 'stopping'
   const canChat =
     online && ready && !replay.pending && !!model && (engine?.protocols?.includes('chat/completions') ?? true)
-  const chat = conversations.find((c) => c.id === current)
   const turns = chat?.turns ?? []
   function updateMedia(next: StudioState) {
     ++seq.current
@@ -525,9 +542,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
     alert('')
   }
   function newChat() {
-    if (busy) return
     select('')
-    write('')
     pin.current = true
     go('chat')
     setTimeout(() => input.current?.focus(), 50)
@@ -614,16 +629,16 @@ export function Studio({ blocked }: { blocked: boolean }) {
       alert('设置无法保存到当前浏览器。')
     }
   }, [settings])
-  useEffect(() => {
-    if (!busy)
-      try {
-        localStorage.setItem('fastllm-hub.chats', JSON.stringify(conversations))
-      } catch {
-        alert('本地存储空间不足，本次对话尚未保存。')
-      }
-  }, [conversations, busy])
-  useEffect(() => {
-    if (pin.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
+  useLayoutEffect(() => {
+    const box = feed.current
+    if (!box?.firstElementChild) return
+    const follow = () => {
+      if (pin.current) box.scrollTop = box.scrollHeight
+    }
+    follow()
+    const observer = new ResizeObserver(follow)
+    observer.observe(box.firstElementChild)
+    return () => observer.disconnect()
   }, [chat, page])
   useEffect(() => {
     const box = input.current
@@ -761,85 +776,11 @@ export function Studio({ blocked }: { blocked: boolean }) {
       lock(false)
     }
   }
-  async function send(retry = false) {
-    if (!canChat || !model || busy) return
-    const text = retry ? turns.at(-2)?.content : draft.trim()
-    if (!text) return
-    const base = retry ? turns.slice(0, -2) : turns
-    const row: Turn = { role: 'user', content: text }
-    const previous = base.filter((m) => m.content.trim()).map(({ role, content }) => ({ role, content }))
-    const messages: ChatMessage[] = [...previous.slice(-40), row]
-    if (settings.system.trim()) messages.unshift({ role: 'system', content: settings.system.trim() })
-    const id = chat?.id ?? crypto.randomUUID()
-    const title = chat?.title ?? text.slice(0, 36)
-    const update = (answer?: Answer) =>
-      store((old) => [
-        {
-          id,
-          title,
-          updated: Date.now(),
-          turns: [
-            ...base,
-            row,
-            { role: 'assistant' as const, content: answer?.text ?? '', model: model.name, output: answer },
-          ],
-        },
-        ...old.filter((c) => c.id !== id),
-      ])
-    generate(true)
+  function send(retry = false) {
+    if (!canChat || !model || currentJob) return
     pin.current = true
     alert('')
-    let accepted = false
-    try {
-      const result = await call('chat.send', {
-        id: model.id,
-        messages,
-        temperature: settings.temperature,
-        max_tokens: Math.min(settings.max_tokens, engine?.context ?? 4096),
-      })
-      accepted = true
-      setKey(result.id)
-      select(id)
-      update()
-      if (!retry) write('')
-      for (;;) {
-        const answer = await call('chat.read', { id: result.id })
-        update(answer)
-        if (answer.done) break
-        await delay(65)
-      }
-    } catch (e) {
-      alert(String(e).replace(/^Error: /, ''))
-      if (accepted)
-        store((cs) =>
-          cs.map((c) =>
-            c.id !== id
-              ? c
-              : {
-                  ...c,
-                  turns: c.turns.slice(0, -1).concat({
-                    role: 'assistant',
-                    content: c.turns.at(-1)?.content ?? '',
-                    model: model.name,
-                    output: {
-                      text: '',
-                      reasoning: '',
-                      done: true,
-                      tokens: 0,
-                      elapsed: 0,
-                      first_ms: 0,
-                      finish: '',
-                      error: '连接中断，请重新生成。',
-                    },
-                  }),
-                },
-          ),
-        )
-    } finally {
-      generate(false)
-      setKey('')
-      setTimeout(() => input.current?.focus(), 30)
-    }
+    void submit(model, settings, retry, effort)
   }
   const label = ready ? '运行中' : loading ? '正在启动' : '未启动'
   const status = (
@@ -849,7 +790,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
     </span>
   )
   const modelMenu = (
-    <button disabled={busy} aria-label="选择模型" className="fh-select" onClick={() => setPanel('models')}>
+    <button aria-label="选择模型" className="fh-select" onClick={() => setPanel('models')}>
       <ModelMark />
       {ready ? model?.name : '选择模型'}
       <ChevronDown />
@@ -879,12 +820,13 @@ export function Studio({ blocked }: { blocked: boolean }) {
           </button>
           <div className="fh-controls">
             <span className="fh-hint">{draft.length ? draft.length + ' 字' : 'Shift + Enter 换行'}</span>
-            {busy ? (
+            {currentJob ? (
               <button
                 className="fh-send"
-                aria-label="停止生成"
-                disabled={!key}
-                onClick={() => call('chat.cancel', { id: key }).catch((e) => alert(String(e)))}
+                aria-label={currentJob.queued ? '取消排队' : '停止生成'}
+                title={currentJob.queued ? '取消排队' : '停止生成'}
+                disabled={!currentJob.key}
+                onClick={() => call('chat.cancel', { id: currentJob.key }).catch((e) => alert(String(e)))}
               >
                 <Square fill="currentColor" />
               </button>
@@ -903,7 +845,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
       </div>
       <div className="fh-note">
         {canChat
-          ? model.engine + ' 推理 · 对话保存在此客户端'
+          ? '最大并发 ' + (engine?.concurrency ?? 1) + ' · 对话保存在此客户端'
           : preparing || loading
             ? '模型就绪后即可发送消息'
             : '请在模型库启动支持对话的模型'}
@@ -916,7 +858,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
   if (page === 'agents' && route && info) {
     return (
       <Suspense fallback={<p>正在加载 Agent 工作区…</p>}>
-        <Agents key={route.id} id={route.id} threadId={route.thread} go={go} info={info} chatBusy={busy} />
+        <Agents key={route.id} id={route.id} threadId={route.thread} go={go} info={info}
+          chatBusy={jobCount >= (engine?.concurrency ?? 1)} />
       </Suspense>
     )
   }
@@ -965,7 +908,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
             </button>
           ))}
         </div>
-        <button className="fh-new" disabled={busy} onClick={newChat}>
+        <button className="fh-new" onClick={newChat}>
           <MessageSquarePlus />
           新建对话
         </button>
@@ -979,20 +922,24 @@ export function Studio({ blocked }: { blocked: boolean }) {
               >
                 <button
                   title={c.title}
-                  disabled={busy && current !== c.id}
                   onClick={() => {
                     select(c.id)
                     pin.current = true
-                    write('')
                     go('chat')
                   }}
                 >
                   {c.title}
                 </button>
+                {jobs[c.id] && (
+                  <span className={'fh-thread-state' + (jobs[c.id].queued ? ' queued' : '')}>
+                    {jobs[c.id].queued ? '排队中' : '生成中'}
+                  </span>
+                )}
                 <button
-                  className="fh-icon"
+                  className="fh-icon danger"
+                  title="删除对话"
                   aria-label={'删除 ' + c.title}
-                  disabled={busy}
+                  disabled={!!jobs[c.id]}
                   onClick={() => {
                     setDeleteId(c.id)
                     setPanel('delete')
@@ -1120,7 +1067,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
               </button>
             )}
             {page === 'chat' && (
-              <button className="fh-icon" aria-label="参数设置" onClick={() => setPanel('options')}>
+              <button className="fh-icon" aria-label="对话设置" title="对话设置" onClick={() => setPanel('options')}>
                 <Settings2 />
               </button>
             )}
@@ -1223,13 +1170,14 @@ export function Studio({ blocked }: { blocked: boolean }) {
                   pin.current = b.scrollHeight - b.scrollTop - b.clientHeight < 90
                 }}
               >
-                <div className="fh-turns">
-                  {turns.map((t, i) => (
+                <div className="fh-turns" key={current}>
+                  {turns.map((t, i) => currentJob && i === turns.length - 1 ? (
+                    <StreamingTurn key={i} turn={t} job={currentJob} />
+                  ) : (
                     <ChatTurn
                       key={i}
                       turn={t}
-                      inflight={busy && i === turns.length - 1}
-                      retry={!busy && canChat && i === turns.length - 1 ? () => send(true) : undefined}
+                      retry={!currentJob && canChat && i === turns.length - 1 ? () => send(true) : undefined}
                     />
                   ))}
                 </div>
@@ -1366,10 +1314,6 @@ export function Studio({ blocked }: { blocked: boolean }) {
                     <button className="fh-btn" onClick={() => setPanel('doctor')}>
                       <Stethoscope />
                       环境诊断
-                    </button>
-                    <button className="fh-btn" onClick={() => setPanel('options')}>
-                      <Settings2 />
-                      运行参数
                     </button>
                   </div>
                   <div className="fh-card fh-run">
@@ -1743,18 +1687,24 @@ export function Studio({ blocked }: { blocked: boolean }) {
             <button
               className="fh-btn danger"
               onClick={() => {
-                store((cs) => cs.filter((c) => c.id !== deleteId))
-                if (current === deleteId) select('')
+                deleteChat(deleteId)
                 setPanel(null)
               }}
             >
+              <Trash2 />
               确认删除
             </button>
           </div>
         </Modal>
       )}
       {panel === 'options' && (
-        <Modal title="对话与运行参数" close={() => setPanel(null)}>
+        <Modal title="对话设置" close={() => setPanel(null)}>
+          {model && efforts.length > 0 && (
+            <label>
+              思考强度
+              <ReasoningSelect choices={efforts} value={effort} onChange={setEffort} />
+            </label>
+          )}
           <label>
             系统提示词
             <textarea
@@ -1782,31 +1732,23 @@ export function Studio({ blocked }: { blocked: boolean }) {
               value={settings.max_tokens}
               onChange={(e) => configure({ ...settings, max_tokens: +e.target.value })}
             >
-              {[128, 256, 512, 768, 1024, 2048, 4096].map((t) => (
+              {[128, 256, 512, 768, 1024, 2048, 4096, 8192, 16384, 32768, 65536].map((t) => (
                 <option key={t} value={t}>
-                  {t} tokens
+                  {t.toLocaleString()} tokens{t === chatDefaults.max_tokens ? '（默认）' : ''}
                 </option>
               ))}
             </select>
+            <small>包含思考过程。Hub 会根据上下文长度为输入和历史消息预留空间。</small>
           </label>
-          {model?.status === 'installed' &&
-            model.supported &&
-            !(engine?.attached && engine.id === model.id) && (
-              <button
-                className="fh-btn"
-                disabled={pending || busy || loading}
-                onClick={() => configureLaunch(model)}
-              >
-                配置模型启动参数
-              </button>
-            )}
-
           <div className="fh-row">
             <button
               className="fh-text"
-              onClick={() => configure({ temperature: 0.65, max_tokens: 768, system: '' })}
+              onClick={() => configure({
+                ...chatDefaults,
+                efforts: model ? { ...settings.efforts, [model.id]: undefined } : settings.efforts,
+              })}
             >
-              <RotateCw />
+              <RotateCcw />
               恢复默认
             </button>
             <button className="fh-btn primary" onClick={() => setPanel(null)}>

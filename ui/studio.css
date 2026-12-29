@@ -262,6 +262,22 @@
 .fh-thread .fh-icon {
   opacity: 0;
 }
+.fh-thread-state {
+  flex-shrink: 0;
+  margin-left: 6px;
+  color: var(--accent);
+  font-size: 11px;
+}
+.fh-thread-state.queued, .fh-queued {
+  color: var(--secondary);
+}
+.fh-queued {
+  margin-top: 10px;
+  font-size: 14px;
+}
+.fh-stream-text {
+  white-space: pre-wrap;
+}
 .fh-thread:hover .fh-icon,
 .fh-thread .fh-icon:focus-visible {
   opacity: 1;

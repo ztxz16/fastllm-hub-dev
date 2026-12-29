@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Check, Copy, Download, FileDiff, X } from 'lucide-react'
+import { Download, FileDiff, X } from 'lucide-react'
+import { CopyButton } from './CopyButton'
 import { type Patch } from './agentThreads'
 
 export function Counts({ patches }: { patches: Patch[] }) {
@@ -12,7 +12,6 @@ export function Counts({ patches }: { patches: Patch[] }) {
 }
 
 export function AgentReview({ patches, close }: { patches: Patch[]; close: () => void }) {
-  const [copied, set] = useState('')
   const raw = patches.map((f) => f.raw).join('')
   function download() {
     const a = document.createElement('a')
@@ -64,21 +63,7 @@ export function AgentReview({ patches, close }: { patches: Patch[]; close: () =>
         </details>
       ))}
       <div className="ag-line">
-        <button
-          className="fh-btn"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(raw)
-              set('已复制')
-            } catch {
-              set('请手动复制')
-            }
-            setTimeout(() => set(''), 1500)
-          }}
-        >
-          {copied ? <Check /> : <Copy />}
-          {copied || '复制补丁'}
-        </button>
+        <CopyButton value={raw} className="fh-btn" label="复制补丁" />
         <button className="fh-btn primary" onClick={download}>
           <Download />
           下载补丁

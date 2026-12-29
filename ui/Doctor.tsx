@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CircleAlert, CircleCheck, CircleX, Download, RefreshCcw } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleX, Download, RefreshCw } from 'lucide-react'
 import { call, pollVisible, type Diagnostic, type LocalModel } from './api'
 import { saveReport } from './saveReport'
 
@@ -92,7 +92,7 @@ export default function Doctor({ models, initial }: { models: LocalModel[]; init
       <small>仅检查运行环境，不下载或加载权重。报告已排除路径、对话、密钥和原始日志。</small>
       <footer>
         <button className="fh-btn" disabled={busy} onClick={() => check(id)}>
-          <RefreshCcw />
+          <RefreshCw />
           重新检查
         </button>
         {report && (

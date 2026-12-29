@@ -1,27 +1,10 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { useState, useEffect } from 'react'
-import { Check, Copy, KeyRound, Terminal, Activity, Server, RefreshCw, ArrowUpRight } from 'lucide-react'
+import { KeyRound, Terminal, Activity, Server, RefreshCw, ArrowUpRight } from 'lucide-react'
+import { CopyButton } from './CopyButton'
 import { call, pollVisible, type StudioState, type ServiceState, type Sample } from './api'
 import './service.css'
 
-function CopyButton({ value, label = '复制' }: { value: () => Promise<string> | string; label?: string }) {
-  const [result, set] = useState('')
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(await value())
-      set('已复制')
-    } catch {
-      set('复制失败')
-    }
-    setTimeout(() => set(''), 1900)
-  }
-  return (
-    <button className="svc-copy" onClick={copy}>
-      {result === '已复制' ? <Check /> : <Copy />}
-      {result || label}
-    </button>
-  )
-}
 const names: Record<string, string> = {
   'chat/completions': 'Chat Completions',
   'images/generations': '图像生成',
@@ -144,15 +127,15 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
         <div className="svc-line">
           <label>Base URL</label>
           <code>{base ? base + '/v1' : '开启后显示'}</code>
-          {base && <CopyButton value={() => base + '/v1'} />}
+          {base && <CopyButton label="复制" value={base + '/v1'} />}
         </div>
         <div className="svc-line">
           <label>模型 ID</label>
           <code>{ready ? model : '尚未启动'}</code>
           {ready ? (
-            <CopyButton value={() => model!} />
+            <CopyButton label="复制" value={model!} />
           ) : (
-            <button className="svc-copy" onClick={() => go('runtime')}>
+            <button className="fh-action" onClick={() => go('runtime')}>
               启动模型
               <ArrowUpRight />
             </button>
@@ -164,7 +147,7 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
           {state?.enabled && (
             <div className="svc-cluster">
               <CopyButton label="复制密钥" value={async () => (await call('api.key', null)).key} />
-              <button className="svc-copy" onClick={() => confirm(!warn)}>
+              <button className="fh-action" onClick={() => confirm(!warn)}>
                 <RefreshCw />
                 重置
               </button>
@@ -208,7 +191,7 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
                 info.engine.native_protocols &&
                 (info.engine.native_protocols.includes(endpoint) ? ' · 引擎原生' : ' · Hub 转换')}
             </span>
-            <CopyButton label="复制命令" value={() => sample} />
+            <CopyButton label="复制命令" value={sample} />
           </div>
           <pre>{sample}</pre>
         </div>
@@ -228,7 +211,7 @@ Invoke-RestMethod -Method Post -Uri '${url}' -Headers $headers -ContentType 'app
             <Activity />
             最近调用
           </h2>
-          <button className="svc-copy" onClick={() => go('dashboard')}>
+          <button className="fh-action" onClick={() => go('dashboard')}>
             查看仪表盘
             <ArrowUpRight />
           </button>

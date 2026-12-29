@@ -7,7 +7,6 @@
 .svc-head,
 .svc-title,
 .svc-line,
-.svc-copy,
 .svc-cluster,
 .svc-code > div,
 .svc h2,
@@ -39,23 +38,8 @@
   margin: 0;
 }
 .svc h2 svg,
-.svc .svc-copy,
 .svc b {
   color: #067861;
-}
-.svc .svc-copy {
-  font-size: 13px;
-  white-space: nowrap;
-  padding: 5px 6px;
-  border-radius: 6px;
-  gap: 4px;
-}
-.svc-copy:hover {
-  background: #edf6f4;
-}
-.svc .svc-copy svg {
-  width: 15px;
-  height: 15px;
 }
 .svc-title > span,
 .svc select {
@@ -115,10 +99,11 @@
   border-bottom: 1px solid #2c4544;
   padding-bottom: 6px;
 }
-.svc-code .svc-copy {
+.svc-code .fh-action {
   color: #c6e7de;
 }
-.svc-code .svc-copy:hover {
+.svc-code .fh-action:hover:not(:disabled) {
+  color: #fff;
   background: #ffffff11;
 }
 .svc-code pre {

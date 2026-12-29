@@ -75,14 +75,30 @@
 .fh-row > * {
   min-width: 0;
 }
-.fh .fh-icon {
-  padding: 7px;
+.fh .fh-icon,
+.fh .fh-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-width: 32px;
-  height: 32px;
-  color: #667674;
+  min-height: 32px;
+  padding: 6px;
+  border-radius: 8px;
+  color: #536864;
+  line-height: 20px;
+  white-space: nowrap;
   font-size: 12px;
 }
-.fh .fh-icon:hover,
+.fh .fh-action {
+  padding-inline: 9px;
+  font-size: 13px;
+}
+.fh :is(.fh-action, .fh-icon) svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.fh :is(.fh-icon, .fh-action):hover:not(:disabled),
 .fh .fh-select:hover,
 .fh .fh-adjust:hover,
 .fh .fh-choice:hover,
@@ -120,8 +136,20 @@
   background: #005645;
   color: white;
 }
-.fh .danger {
+.fh .fh-btn.danger,
+.fh .ag-option.danger {
   color: #af3f28;
+}
+.fh .fh-btn.danger {
+  border-color: #efcdc6;
+}
+.fh button.danger:is(:hover, :focus-visible):not(:disabled) {
+  color: #aa3427;
+  border-color: #edbfb7;
+  background: #fff1ee;
+}
+.fh button.danger:focus-visible {
+  outline-color: #d67f70;
 }
 .fh .fh-text {
   color: var(--accent);

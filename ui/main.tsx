@@ -7,9 +7,8 @@ import {
   Bot,
   Box,
   Check,
-  CheckCircle2,
   ChevronDown,
-  Clipboard,
+  Copy,
   Clock3,
   Cpu,
   Download,
@@ -329,7 +328,7 @@ function Manager({ data, runtimes }: { data: Snapshot; runtimes: boolean }) {
                 <strong>{mb(full)}</strong>
               </div>
               <button className="primary" disabled={!plan} onClick={copy}>
-                {copied ? <CheckCircle2 /> : <Clipboard />}
+                {copied ? <Check /> : <Copy />}
                 {copied ? '已复制 JSON' : '复制更新计划'}
               </button>
             </section>

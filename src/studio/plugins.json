@@ -18,6 +18,12 @@
     "capabilities": ["video.generate", "video.animate"]
   },
   {
+    "engine": "fastmagi2",
+    "name": "FastMAGI2",
+    "model": "MAGI-2 NVFP4",
+    "capabilities": ["video.generate", "video.animate"]
+  },
+  {
     "engine": "fastnomas",
     "name": "FastNomas",
     "model": "HY-NOMAS",

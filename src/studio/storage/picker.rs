@@ -229,7 +229,11 @@ impl Studio {
     fn open_selection(&mut self, path: &Path) -> Result<Value> {
         if path.is_dir()
             && (path.join("model_index.json").is_file()
-                || path.join("base_model/model_index.json").is_file())
+                || path.join("base_model/model_index.json").is_file()
+                || path.join("base/audio_latent_stats.safetensors").is_file()
+                || path
+                    .join("DiT/distilled/diffusion_pytorch_model_ema_0_995.safetensors")
+                    .is_file())
         {
             return Ok(json!({"media":self.inspect_media(path)?}));
         }

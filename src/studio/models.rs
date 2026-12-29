@@ -17,7 +17,13 @@ use std::{
     time::Duration,
 };
 
-pub(super) const MEDIA_ENGINES: [&str; 4] = ["fastqwenimage", "fasth3image", "fasth3", "fastnomas"];
+pub(super) const MEDIA_ENGINES: [&str; 5] = [
+    "fastqwenimage",
+    "fasth3image",
+    "fasth3",
+    "fastnomas",
+    "fastmagi2",
+];
 pub(super) const ENGINES: [&str; 5] = [
     "fastq4",
     "fastnano",

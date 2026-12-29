@@ -37,6 +37,8 @@ enum Kind {
     Pika,
     #[serde(rename = "hy-nomas")]
     Nomas,
+    #[serde(rename = "magi2")]
+    Magi,
 }
 impl Kind {
     fn engine(self) -> &'static str {
@@ -44,6 +46,7 @@ impl Kind {
             Self::Qwen => "fastqwenimage",
             Self::H3Image => "fasth3image",
             Self::Nomas => "fastnomas",
+            Self::Magi => "fastmagi2",
             _ => "fasth3",
         }
     }
@@ -54,6 +57,7 @@ impl Kind {
             Self::H3 => "MiniMax-H3",
             Self::Pika => "Pika-H3-Flex",
             Self::Nomas => "HY-NOMAS",
+            Self::Magi => "MAGI-2 NVFP4",
         }
     }
     fn group(self) -> &'static str {
@@ -73,10 +77,10 @@ impl Kind {
         matches!(self, Self::H3Image | Self::H3 | Self::Pika)
     }
     fn host_default(self) -> u32 {
-        if self == Self::Qwen {
-            4096
-        } else {
-            16384
+        match self {
+            Self::Magi => 272 * 1024,
+            Self::Qwen => 4096,
+            _ => 16384,
         }
     }
     fn target(self) -> u32 {
@@ -153,6 +157,28 @@ fn identify(path: &Path) -> Option<Kind> {
         && has_weights(&path.join("text_encoder"))
     {
         return Some(Kind::Nomas);
+    }
+    if path.join("base/model-00001-of-00041.safetensors").is_file()
+        && [
+            "base/model.safetensors.index.json",
+            "base/audio_latent_stats.safetensors",
+            "text_encoder/model.safetensors.index.json",
+            "text_encoder/tokenizer.json",
+            "text_encoder/model.safetensors-00001-of-00011.safetensors",
+            "vae/Wan2.2_VAE.pth",
+            "turbo_vae/model.safetensors",
+            "ear_vae/pretrained_weight/ear_vae_44k.pyt",
+        ]
+        .iter()
+        .all(|name| {
+            path.join(name)
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+        })
+        && has_weights(&path.join("base"))
+        && has_weights(&path.join("text_encoder"))
+    {
+        return Some(Kind::Magi);
     }
     let pika = path.join("base_model").is_dir()
         && ["ref2va", "fl2va"].iter().all(|d| {
@@ -258,10 +284,8 @@ impl Entry {
     fn title(&self) -> &str {
         if !self.title.is_empty() {
             &self.title
-        } else if self.kind.group() == "image" {
-            "图片生成"
         } else {
-            "视频生成"
+            self.kind.name()
         }
     }
     fn inspect(path: &Path) -> Option<Self> {
@@ -348,7 +372,12 @@ fn plan_with(
         return Err("请选择一到两张不同的显卡。".into());
     }
     let chosen = if opts.devices.is_empty() {
-        vec![cards.first().cloned().ok_or("没有可用的显卡")?]
+        vec![cards
+            .iter()
+            .find(|g| kind != Kind::Magi || g.sm >= 80)
+            .or_else(|| cards.first())
+            .cloned()
+            .ok_or("没有可用的显卡")?]
     } else {
         opts.devices
             .iter()
@@ -361,14 +390,25 @@ fn plan_with(
             })
             .collect::<Result<Vec<_>>>()?
     };
+    if kind == Kind::Magi && chosen.iter().any(|g| g.sm < 80) {
+        return Err("MAGI-2 需要 SM80 或更新的 NVIDIA 显卡。".into());
+    }
     let available = chosen.iter().map(capacity).min().unwrap_or(0);
     let gpu = if opts.gpu_mib == 0 {
-        kind.target().min(available)
+        if kind == Kind::Magi {
+            available
+        } else {
+            kind.target().min(available)
+        }
     } else {
         opts.gpu_mib
     };
     let host = if opts.host_mib == 0 {
-        kind.host_default().min(system)
+        if kind == Kind::Magi {
+            kind.host_default().min(system.saturating_sub(16 * 1024))
+        } else {
+            kind.host_default().min(system)
+        }
     } else {
         opts.host_mib
     };
@@ -388,7 +428,9 @@ fn plan_with(
         ));
     }
     // These servers choose residency from free memory and have no budget flag.
-    if !kind.supports_budget() && gpu < kind.target().min(available) {
+    if (kind == Kind::Magi && gpu < available)
+        || (!kind.supports_budget() && gpu < kind.target().min(available))
+    {
         return Err(format!(
             "{} 会按空闲显存选择常驻权重，无法强制使用更低预算。请使用自动预留。",
             kind.name()
@@ -441,7 +483,7 @@ impl Service {
         let Ok(health) = get("/health") else {
             return Ok(false);
         };
-        if health["status"] != "ready" {
+        if health["status"] != "ready" && !(self.kind == Kind::Magi && health["status"] == "ok") {
             if health["status"] == "error" || health["error"].is_string() {
                 return Err("媒体服务初始化失败，请检查权重和显存。".into());
             }
@@ -497,14 +539,7 @@ fn launch(home: &Path, program: PathBuf, e: &Entry, plan: &Plan) -> Result<Task<
         .collect::<Vec<_>>()
         .join(",");
     cmd.env("CUDA_VISIBLE_DEVICES", visible)
-        .args([
-            "--host",
-            "127.0.0.1",
-            "--port",
-            &port.to_string(),
-            "--devices",
-            if plan.cards.len() == 2 { "0,1" } else { "0" },
-        ])
+        .args(["--host", "127.0.0.1", "--port", &port.to_string()])
         .arg("--model")
         .arg(&e.path)
         .arg("--api-key-file")
@@ -512,8 +547,27 @@ fn launch(home: &Path, program: PathBuf, e: &Entry, plan: &Plan) -> Result<Task<
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(err)?)
         .stderr(log);
-    if e.kind != Kind::Nomas {
-        cmd.arg("--output").arg(&scratch.0);
+    if e.kind == Kind::Magi {
+        cmd.arg("--output-dir").arg(&scratch.0).args([
+            "--device",
+            "0",
+            "--expert-gpus",
+            &plan.cards.len().to_string(),
+            "--cpu-heads",
+            "auto",
+        ]);
+        if e.options.host_mib != 0 {
+            // The engine limits the expert cache, not process RSS.
+            cmd.args([
+                "--ssd-cache",
+                &(plan.host.saturating_sub(2048) / 1024).to_string(),
+            ]);
+        }
+    } else {
+        cmd.args(["--devices", if plan.cards.len() == 2 { "0,1" } else { "0" }]);
+        if e.kind != Kind::Nomas {
+            cmd.arg("--output").arg(&scratch.0);
+        }
     }
     if e.kind.supports_budget() {
         cmd.args([
@@ -1019,7 +1073,14 @@ mod tests {
             assert!(parse::<Request>(json!({"id":"a","options":{},(key):"x"})).is_err());
         }
         let catalog: Vec<Value> = serde_json::from_str(include_str!("plugins.json")).unwrap();
-        for kind in [Kind::Qwen, Kind::H3Image, Kind::H3, Kind::Pika, Kind::Nomas] {
+        for kind in [
+            Kind::Qwen,
+            Kind::H3Image,
+            Kind::H3,
+            Kind::Pika,
+            Kind::Nomas,
+            Kind::Magi,
+        ] {
             let plugin = catalog
                 .iter()
                 .find(|m| m["engine"] == kind.engine())
@@ -1028,6 +1089,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn magi_requires_both_shard_sets_and_audio_vae() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let _scratch = Scratch(root.clone());
+        for name in [
+            "base/model.safetensors.index.json",
+            "base/audio_latent_stats.safetensors",
+            "text_encoder/model.safetensors.index.json",
+            "text_encoder/tokenizer.json",
+            "turbo_vae/model.safetensors",
+            "vae/Wan2.2_VAE.pth",
+            "ear_vae/pretrained_weight/ear_vae_44k.pyt",
+        ] {
+            let file = root.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "data").unwrap();
+        }
+        for i in 1..=41 {
+            fs::write(
+                root.join(format!("base/model-{i:05}-of-00041.safetensors")),
+                "data",
+            )
+            .unwrap();
+        }
+        for i in 1..=11 {
+            assert_eq!(identify(&root), None);
+            fs::write(
+                root.join(format!(
+                    "text_encoder/model.safetensors-{i:05}-of-00011.safetensors"
+                )),
+                "data",
+            )
+            .unwrap();
+        }
+        assert_eq!(identify(&root), Some(Kind::Magi));
+        fs::remove_file(root.join("base/model-00013-of-00041.safetensors")).unwrap();
+        assert_eq!(identify(&root), None);
+    }
     #[test]
     fn nomas_requires_world_checkpoint_and_complete_text_encoder() {
         let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
@@ -1125,6 +1224,7 @@ mod tests {
         fs::create_dir(folder.join("processor")).unwrap();
         fs::write(folder.join("processor/tokenizer.json"), "{}").unwrap();
         let e = Entry::inspect(&folder).unwrap();
+        assert_eq!(e.title(), e.kind.name());
         let mut manager = Manager::default();
         manager.store(&root, &e.id, Some(e.clone())).unwrap();
         let mut copy = e.clone();

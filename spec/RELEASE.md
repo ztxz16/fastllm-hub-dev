@@ -169,7 +169,7 @@ node tools/build-platform.mjs windows stable C:\trusted\stable.pub
 
 Linux 构建机需安装 musl 目标及对应 C 编译器。配方使用 application 类型和 x86_64、baseline、cpu 目标，把 Linux 的 `fastllm-hub`、Windows 的 `fastllm-hub.exe` 与 `fastllm-hub-desktop.exe` 各作为独立组件。稳定频道同时提供两个平台入口。在 `agentArchives` 数组列出与 Hub 版本匹配的 FastAgent Linux 原包路径。脚本从更新对象还原 CLI 和桌面入口，生成带说明及声明的 ZIP 与 tar.gz。清单可选字段 `downloads` 保存具名下载的长度和 SHA-256，镜像按签名内容校验并存入 Git LFS。
 
-Linux 绿色包在 Linux x86_64 上组装。设置 `linuxPortable.sms` 为 `[70,75,80,86,89,120]`，每个目标生成独立的 `fastllm-hub-linux-x86_64-sm<SM>.tar.gz`，共用一份签名清单。保留单目标 `linuxPortable.sm` 的无后缀文件名，两种设置互斥。每个目标都需要对应的 baseline CUDA 文本和媒体引擎。FastDSV41 只在 SM120 包中启用。混元非 SM120 的独立构建需要通过 `entries` 提供，须单独核对其启动描述和实际内核。
+Linux 绿色包在 Linux x86_64 上组装。设置 `linuxPortable.sms` 为 `[70,75,80,86,89,120]`，每个目标生成独立的 `fastllm-hub-linux-x86_64-sm<SM>.tar.gz`，共用一份签名清单。保留单目标 `linuxPortable.sm` 的无后缀文件名，两种设置互斥。每个目标都需要对应的 baseline CUDA 文本和媒体引擎。FastDSV41 只在 SM120 包中启用。FastMAGI2 仅随 SM80 及以上目标组装，需要配套 CUDA 库、libcrypto 和支持 libx264 与 AAC 的 FFmpeg。分发前核对引擎 NOTICE、模型协议及编解码依赖的许可。混元非 SM120 的独立构建需要通过 `entries` 提供，须单独核对其启动描述和实际内核。
 
 共享库通过 `requires` 指向 runtime。SM70 单独使用 CUDA 12，其余目标可使用同一套 CUDA 13 对象。包内只保存一份共享库。Linux 更新中心会在同一文件系统内复用摘要相同的只读运行库，无法建立硬链接时独立安装。缺少必需的引擎、共享库、Agent 或摘要不符时停止组装。单个更新对象仍受 v1 限制，每个独立安装包必须小于 2 GiB。
 
@@ -200,7 +200,7 @@ GitHub 和 ModelScope 的仓库权限各自管理。发布机的写入权限与�
 Linux 引擎发布时使用 `-DFASTLLM_PORTABLE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`，避免将构建机的本机 CPU 选项用于所有通用源文件。保留专用指令集的独立编译单元。FastNano 的常规 Linux 目标已不使用 native 调优。Windows 单独核对所选目标的最低指令集。构建 Rust 产物时可用 `--remap-path-prefix` 映射用户目录与 Cargo 缓存路径。将以下命令中的目录替换为实际克隆位置。
 
 ```sh
-node tools/inventory.mjs .local/review ../fastllm-runtime ../fastq4 ../fastnano ../fastmuse ../fastdsv41 ../fasthy4flash ../fastagent ../fastplugin ../fastqwenimage ../fasth3image ../fasth3 ../fastnomas
+node tools/inventory.mjs .local/review ../fastllm-runtime ../fastq4 ../fastnano ../fastmuse ../fastdsv41 ../fasthy4flash ../fastagent ../fastplugin ../fastqwenimage ../fasth3image ../fasth3 ../fastnomas ../fastmagi2
 ```
 
 输出为依赖和许可审阅清单，涵盖锁文件中的开发、可选依赖及仓库声明。最终分发范围与许可证文本需按实际二进制核对。

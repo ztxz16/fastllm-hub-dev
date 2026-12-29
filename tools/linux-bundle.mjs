@@ -145,7 +145,9 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
     // The DeepSeek Hub launch protocol is currently implemented only for SM120.
     ...(options.sm === 120 ? ['fastdsv41'] : []),
     'fasthy4flash',
-    ...json('src/studio/plugins.json').map((p) => p.engine),
+    ...json('src/studio/plugins.json')
+      .filter((p) => p.engine !== 'fastmagi2' || options.sm >= 80)
+      .map((p) => p.engine),
   ]
   const root = directory(join(folder, 'engines'))
   const shared = directory(join(root, 'lib'))

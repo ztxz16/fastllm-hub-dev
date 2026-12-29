@@ -547,6 +547,8 @@ export type ReleaseAction = 'check' | 'install' | 'rollback' | 'pin' | 'unpin'
 type Generation = { id: string; version: string; source: string }
 export type ReleaseState = {
   configured: boolean
+  hub?: string
+  portable?: 'stable' | 'preview' | null
   channel?: string
   expires?: number | null
   sequence?: number
@@ -565,6 +567,7 @@ export type ReleaseState = {
   }[]
   result?: {
     origin?: string
+    portable?: { name: string; version: string; newer: boolean; sha256: string; bytes: number }
     available?: (Generation & {
       name: string
       kind: string

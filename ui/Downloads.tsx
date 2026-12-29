@@ -324,7 +324,7 @@ export function InstallPlan({
           )}
           {canSetup ? (
             <small>
-              {pkg ? '先安装已签名清单中的引擎和运行库。' : ''}
+              {pkg ? '先安装匹配的引擎和运行库。' : ''}
               {installed ? '直接复用已有主模型。' : '优先校验本地文件，缺失或损坏时从 ModelScope 下载。'}
               {shared ? '仅在启动方案与分享参数一致时启动。' : 'Hub 将自动规划并启动，无合适方案时保留文件。'}
               {bundle ? '将启用 ' + draftName + '。' : ''}

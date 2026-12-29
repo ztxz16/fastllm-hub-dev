@@ -15,7 +15,7 @@ export function Updates({ idle }: { idle: boolean }) {
       (v) => {
         set(v)
         report('')
-        if (v.result?.available) list(v.result)
+        if (v.result?.available || v.result?.portable) list(v.result)
         if (v.busy) return 700
       },
       (e) => report(String(e)),
@@ -38,9 +38,28 @@ export function Updates({ idle }: { idle: boolean }) {
   return (
     <div className="fh-releases">
       {!s?.configured ? (
-        <small>
-          {s ? '请在运行 Hub 的机器上用 fastllm-hub update init stable <公钥文件> 启用 GitHub 和 ModelScope 更新。' : '读取发布配置…'}
-        </small>
+        s ? (
+          <>
+            <div className="fh-row">
+              <b>FastLLM Hub {s.hub && 'v' + s.hub}{s.portable === 'preview' && ' · 预览版'}</b>
+              {s.portable && <button className="fh-btn" disabled={busy} onClick={() => action('check')}>
+                {busy ? '检查中…' : '检查更新'}
+              </button>}
+            </div>
+            {feed?.portable && (
+              <>
+                <b>{feed.portable.newer ? '可更新至 v' + feed.portable.version : '当前已是最新版本'}</b>
+                <small>{feed.portable.name} · {(feed.portable.bytes / 1048576).toFixed(1)} MiB</small>
+                <small style={{ overflowWrap: 'anywhere' }}>SHA-256　{feed.portable.sha256}</small>
+              </>
+            )}
+            <small>下载与本机匹配的绿色包，退出 Hub 后解压到新目录。请保留原目录中的 Agent 数据。</small>
+            <div className="fh-row">
+              <a href={s.portable === 'preview' ? 'https://github.com/ztxz16/fastllm-hub/releases/tag/hub-preview' : 'https://github.com/ztxz16/fastllm-hub/releases/latest'} target="_blank" rel="noreferrer">GitHub 下载</a>
+              <a href="https://www.modelscope.cn/models/huangyuyang/fastllm-hub/files" target="_blank" rel="noreferrer">ModelScope 镜像</a>
+            </div>
+          </>
+        ) : <small>读取发布配置…</small>
       ) : (
         <>
           <div className="fh-row">

@@ -1,4 +1,4 @@
-// Assemble a self-contained, signed feed. Does not upload files or create tags.
+// Assemble portable archives or a signed component feed. No uploads or tags.
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { fileDigest as digest } from './linux-bundle.mjs'
@@ -26,6 +26,13 @@ if (!file || !path || extra.length || (flag && !['--rehearse', '--if-due'].inclu
 const output = resolve(path),
   cfg = json(file),
   rehearsal = flag === '--rehearse'
+const portable = cfg.distribution === 'portable'
+assert.ok(cfg.distribution === undefined || portable, 'unknown distribution mode')
+if (portable) {
+  assert.ok(!cfg.publicKey && !cfg.testSeed && !cfg.previous && !cfg.renewOnly &&
+    !process.env.FASTLLM_SIGNING_SEED_FILE, 'portable packages do not use component signing settings')
+  assert.ok(cfg.linuxPortable, 'portable distribution requires the Linux bundle recipe')
+}
 const bin = resolve(
   process.env.FASTLLM_HUB_SERVER ||
     'target/release/fastllm-hub' + (process.platform === 'win32' ? '.exe' : ''),
@@ -62,14 +69,18 @@ if (flag === '--if-due') {
   }
 }
 if (!rehearsal) {
-  assert.ok(
+  if (!portable) assert.ok(
     cfg.publicKey && process.env.FASTLLM_SIGNING_SEED_FILE,
     'provide a pinned public key and an external signing seed file',
   )
-  assert.ok(
-    cfg.reviewedNotices && statSync(cfg.reviewedNotices).isFile() && readFileSync(cfg.reviewedNotices, 'utf8').trim(),
-    'attach reviewed third-party notices',
-  )
+  assert.ok(cfg.reviewedNotices && lstatSync(cfg.reviewedNotices).isFile(), 'attach reviewed third-party notices')
+  const notices = readFileSync(cfg.reviewedNotices, 'utf8')
+  assert.ok(notices.trim(), 'empty third-party notices')
+  assert.ok(!/^(?:INTERNAL ONLY\. )?UNREVIEWED\b/im.test(notices), 'notices still marked as a draft')
+  if (portable && notices.includes('THIRD_PARTY_SOURCES.tar.gz')) {
+    assert.ok(cfg.correspondingSource && lstatSync(cfg.correspondingSource).isFile() &&
+      statSync(cfg.correspondingSource).size > 0, 'attach the source archive referenced by the notices')
+  }
   assert.equal(
     execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
     '',
@@ -88,11 +99,14 @@ if (!rehearsal) {
 }
 assert.ok(!existsSync(output), 'select an empty new destination')
 const temp = mkdtempSync(join(tmpdir(), 'fastllm-pack-'))
-const catalog = join(output, 'catalog.json'),
+const catalog = join(portable ? temp : output, 'catalog.json'),
   signature = join(output, 'catalog.sig')
-const seed = rehearsal ? (cfg.testSeed ? resolve(cfg.testSeed) : join(temp, 'seed')) : resolve(process.env.FASTLLM_SIGNING_SEED_FILE)
+const seed = portable ? null : rehearsal
+  ? (cfg.testSeed ? resolve(cfg.testSeed) : join(temp, 'seed'))
+  : resolve(process.env.FASTLLM_SIGNING_SEED_FILE)
+const work = portable ? temp : output
 try {
-  if (rehearsal && !cfg.testSeed) writeFileSync(seed, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
+  if (seed && rehearsal && !cfg.testSeed) writeFileSync(seed, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
   if (!rehearsal) assert.ok(!cfg.testSeed)
   mkdirSync(output, { recursive: true })
   const packages = []
@@ -122,7 +136,7 @@ try {
         if (kind !== 'models' && target.os === 'linux')
           assert.equal(data.subarray(0, 4).toString('hex'), '7f454c46')
         if (kind === 'models') assert.equal(name, 'models.json')
-        assert.notEqual(digest(item), digest(seed), 'signing material must remain outside the package')
+        if (seed) assert.notEqual(digest(item), digest(seed), 'signing material must remain outside the package')
         for (const marker of [
           '-----BEGIN PRIVATE KEY-----',
           '-----BEGIN OPENSSH PRIVATE KEY-----',
@@ -140,7 +154,7 @@ try {
       )
       const base = e.base && join(e.base, name)
       const artifact = JSON.parse(
-        run('pack', resolve(item), output, ...(base && existsSync(base) ? [resolve(base)] : [])),
+        run('pack', resolve(item), work, ...(base && existsSync(base) ? [resolve(base)] : [])),
       )
       assert.equal(artifact.content.sha256, digest(item))
       list.push(artifact)
@@ -172,13 +186,14 @@ try {
   for (const p of feed.packages)
     for (const f of p.files)
       for (const blob of [f.full, ...f.deltas.map((d) => d.patch)]) {
-        const to = join(output, blob.sha256)
+        const to = join(work, blob.sha256)
         if (!existsSync(to) && prev) copyFileSync(join(prev, blob.sha256), to)
         assert.equal(statSync(to).size, blob.bytes)
         assert.equal(digest(to), blob.sha256)
       }
-  if (cfg.publicKey && (!rehearsal || cfg.testSeed)) {
-    archives({ cfg, feed, output, temp, key: readFileSync(cfg.publicKey, 'utf8').trim(), rehearsal })
+  if (portable || (cfg.publicKey && (!rehearsal || cfg.testSeed))) {
+    const key = portable ? null : readFileSync(cfg.publicKey, 'utf8').trim()
+    archives({ cfg, feed, output, temp, objects: work, key, rehearsal })
     if (!rehearsal && !cfg.renewOnly && channel === 'stable') {
       const linux = linuxDistributions(cfg.linuxPortable).map(({ dir }) => dir + '.tar.gz')
       for (const name of ['fastllm-hub-windows-x64.zip', ...linux])
@@ -192,19 +207,35 @@ try {
     }
     writeFileSync(catalog, JSON.stringify(feed, null, 2) + '\n')
   } else assert.ok(!cfg.agentArchives?.length && !cfg.testSeed, 'provide the rehearsal public key')
-  const key = run('sign', catalog, channel, seed, signature)
-  if (!rehearsal || cfg.testSeed) assert.equal(key, readFileSync(cfg.publicKey, 'utf8').trim())
-  const pk = join(output, 'public.key')
-  writeFileSync(pk, key + '\n')
-  run('verify', catalog, channel, pk, signature, feed.sequence)
-  for (const p of feed.packages)
-    run('stage', catalog, channel, pk, signature, feed.sequence, p.id, output, join(temp, 'staged-' + p.id))
+  if (portable) {
+    run('check', catalog)
+    const version = json('package.json').version
+    assert.ok(feed.packages.filter((p) => p.kind === 'application').every((p) => p.version === version),
+      'portable Hub version differs from package.json')
+    for (const { dir } of linuxDistributions(cfg.linuxPortable))
+      assert.ok(feed.downloads?.[dir + '.tar.gz'], 'missing portable archive ' + dir)
+    writeFileSync(join(output, 'portable.json'), JSON.stringify({
+      schema: 1, channel, version, downloads: feed.downloads,
+    }, null, 2) + '\n', { flag: 'wx' })
+  } else {
+    const key = run('sign', catalog, channel, seed, signature)
+    if (!rehearsal || cfg.testSeed) assert.equal(key, readFileSync(cfg.publicKey, 'utf8').trim())
+    const pk = join(output, 'public.key')
+    writeFileSync(pk, key + '\n')
+    run('verify', catalog, channel, pk, signature, feed.sequence)
+    for (const p of feed.packages)
+      run('stage', catalog, channel, pk, signature, feed.sequence, p.id, output, join(temp, 'staged-' + p.id))
+  }
   if (rehearsal)
     writeFileSync(
       join(output, 'REHEARSAL.txt'),
-      'LOCAL REHEARSAL ONLY. Test key. Source IDs are snapshot fingerprints, not release commits. Do not publish.\n',
+      'LOCAL REHEARSAL ONLY. Do not publish.\n',
     )
-  else copyFileSync(cfg.reviewedNotices, join(output, 'THIRD_PARTY_NOTICES.txt'))
+  else {
+    copyFileSync(cfg.reviewedNotices, join(output, 'THIRD_PARTY_NOTICES.txt'))
+    if (portable && cfg.correspondingSource)
+      copyFileSync(cfg.correspondingSource, join(output, 'THIRD_PARTY_SOURCES.tar.gz'))
+  }
   const assets = readdirSync(output).sort()
   writeFileSync(
     join(output, 'SHA256SUMS'),
@@ -213,9 +244,11 @@ try {
   console.log(
     JSON.stringify({
       channel,
-      sequence: feed.sequence,
-      expires: new Date(feed.expires * 1000).toISOString(),
-      catalogSha256: digest(catalog),
+      ...(portable ? { distribution: 'portable', version: json('package.json').version } : {
+        sequence: feed.sequence,
+        expires: new Date(feed.expires * 1000).toISOString(),
+        catalogSha256: digest(catalog),
+      }),
       downloads: Object.keys(feed.downloads ?? {}),
       packages: feed.packages.map((p) => p.id),
       rehearsal,

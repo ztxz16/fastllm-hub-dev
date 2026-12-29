@@ -134,7 +134,7 @@ function agents(folder, options, output, temp) {
   }
 }
 
-export function linuxBundle({ folder, output, feed, temp, options, archive }) {
+export function linuxBundle({ folder, output, objects = output, feed, temp, options, archive }) {
   assert.equal(process.platform, 'linux', 'assemble the full Linux distribution on Linux')
   assert.ok(Number.isSafeInteger(options?.sm) && options.sm >= 70 && options.sm <= 999,
     'linuxPortable must specify the target SM, Node.js and the pinned Agent lockfiles')
@@ -156,7 +156,7 @@ export function linuxBundle({ folder, output, feed, temp, options, archive }) {
       assert.equal(written.get(path), f.content.sha256, 'runtime library collision ' + f.file)
       return
     }
-    const bytes = zstdDecompressSync(readFileSync(join(output, f.full.sha256)), {
+    const bytes = zstdDecompressSync(readFileSync(join(objects, f.full.sha256)), {
       maxOutputLength: f.content.bytes,
     })
     assert.equal(bytes.length, f.content.bytes)

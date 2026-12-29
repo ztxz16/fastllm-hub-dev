@@ -1,4 +1,4 @@
-// Mirror the exact assets of a signed GitHub release. No signing key is needed.
+// Keep standalone archives separate from signed component feeds.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -10,8 +10,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const [input, key, mode, ...extra] = process.argv.slice(2)
+const portable = key === '--portable'
 if (!input || !key || extra.length || (mode && mode !== '--push'))
-  throw Error('node tools/mirror.mjs SIGNED_DIR TRUSTED_PUBLIC_KEY [--push]')
+  throw Error('node tools/mirror.mjs DIRECTORY (--portable | TRUSTED_PUBLIC_KEY) [--push]')
 const remote = 'https://www.modelscope.cn/huangyuyang/fastllm-hub.git'
 const hub = resolve(
   process.env.FASTLLM_HUB_SERVER ||
@@ -24,22 +25,41 @@ for (const name of files) {
   assert.ok(lstatSync(src(name)).isFile(), 'only regular files allowed')
   assert.ok(!['REHEARSAL.txt', 'INCOMPLETE'].includes(name), 'refusing ' + name)
 }
-const raw = read(src('catalog.json'))
-const { channel, sequence, packages, downloads = {} } = JSON.parse(raw)
+const index = portable ? 'portable.json' : 'catalog.json'
+const raw = read(src(index))
+const { schema, channel, sequence, packages = [], downloads = {}, version } = JSON.parse(raw)
 assert.ok(['stable', 'preview'].includes(channel))
-assert.ok(Number.isSafeInteger(sequence) && sequence > 0)
+const target = portable ? 'portable-' + channel : channel
+const versionParts = (value) => {
+  assert.match(value, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
+  return value.split('.').map(BigInt)
+}
+if (portable) {
+  versionParts(version)
+  assert.ok(schema === 1 && !packages.length && Object.keys(downloads).length)
+  for (const [name, blob] of Object.entries(downloads)) {
+    assert.match(name, /^(fastllm-hub-windows-x64\.zip|fastllm-hub-linux-x86_64(?:-sm(?:[7-9]\d|[1-9]\d\d))?\.tar\.gz|fastagent-\d+\.\d+\.\d+-linux-x86_64\.tar\.gz)$/)
+    assert.match(blob.sha256, /^[0-9a-f]{64}$/)
+    assert.ok(Number.isSafeInteger(blob.bytes) && blob.bytes > 0 && blob.bytes < 2 ** 31)
+  }
+} else assert.ok(Number.isSafeInteger(sequence) && sequence > 0)
 const verify = (dir) => execFileSync(
   hub,
   ['verify', join(dir, 'catalog.json'), channel, resolve(key), join(dir, 'catalog.sig'), String(sequence)],
   { windowsHide: true },
 )
-verify(input)
-assert.ok(read(src('public.key')).trim() === read(key).trim(), 'public key mismatch')
+if (!portable) {
+  verify(input)
+  assert.ok(read(src('public.key')).trim() === read(key).trim(), 'public key mismatch')
+}
 const objects = new Map()
 for (const p of packages)
   for (const f of p.files)
     for (const b of [f.full, ...f.deltas.map((d) => d.patch)]) objects.set(b.sha256, b.bytes)
-const metadata = ['catalog.json', 'catalog.sig', 'public.key', 'THIRD_PARTY_NOTICES.txt', 'SHA256SUMS']
+const metadata = [index, ...(portable ? [] : ['catalog.sig', 'public.key']), 'THIRD_PARTY_NOTICES.txt', 'SHA256SUMS']
+const sourceArchive = 'THIRD_PARTY_SOURCES.tar.gz'
+if (portable && (files.includes(sourceArchive) || read(src('THIRD_PARTY_NOTICES.txt')).includes(sourceArchive)))
+  metadata.push(sourceArchive)
 assert.deepEqual(files, [...metadata, ...objects.keys(), ...Object.keys(downloads)].sort(), 'unexpected or missing release assets')
 
 const work = mkdtempSync(join(tmpdir(), 'hub-mirror-'))
@@ -50,20 +70,30 @@ try {
   if (mode) git('clone', '--depth=1', '--single-branch', '--branch', 'master', remote, '.')
   else git('init', '-b', 'master')
   git('lfs', 'install', '--local')
-  const dest = join(work, channel)
+  const dest = join(work, target)
   const dst = (name) => join(dest, name)
   if (existsSync(dest)) {
-    assert.ok(lstatSync(dest).isDirectory() && lstatSync(dst('catalog.json')).isFile())
-    const previous = JSON.parse(read(dst('catalog.json')))
-    assert.ok(previous.channel === channel && Number.isSafeInteger(previous.sequence))
+    assert.ok(lstatSync(dest).isDirectory() && lstatSync(dst(index)).isFile())
+    const previous = JSON.parse(read(dst(index)))
+    assert.ok(previous.channel === channel)
+    let newer
+    if (portable) {
+      const old = versionParts(previous.version)
+      const parts = versionParts(version)
+      const i = parts.findIndex((v, n) => v !== old[n])
+      newer = i >= 0 && parts[i] > old[i]
+    } else {
+      assert.ok(Number.isSafeInteger(previous.sequence))
+      newer = sequence > previous.sequence
+    }
     assert.ok(
-      sequence > previous.sequence ||
-        (sequence === previous.sequence && raw === read(dst('catalog.json')) &&
+      newer ||
+        (raw === read(dst(index)) &&
           read(src('SHA256SUMS')) === read(dst('SHA256SUMS'))),
       'refusing older or conflicting mirror snapshot',
     )
     // Only the selected channel in this disposable clone is replaced.
-    git('rm', '-r', '--', channel)
+    git('rm', '-r', '--', target)
   }
   mkdirSync(dest)
   // Hash-named objects have no file extensions. Keep signed metadata byte-exact
@@ -73,6 +103,7 @@ try {
     '* -text -filter -diff -merge\n' + ['?'.repeat(64), '*.zip', '*.tar.gz'].map((pattern) => pattern + ' filter=lfs diff=lfs merge=lfs -text\n').join(''),
   )
   let sums = ''
+  const lfs = new Map()
   for (const name of files) {
     copyFileSync(src(name), dst(name))
     if (name === 'SHA256SUMS') continue
@@ -87,21 +118,24 @@ try {
       assert.equal(digest, downloads[name].sha256, 'corrupt installer or agent archive')
       assert.equal(lstatSync(dst(name)).size, downloads[name].bytes)
     }
+    if (name === sourceArchive || objects.has(name) || downloads[name]) lfs.set(name, digest)
     sums += digest + '  ' + name + '\n'
   }
   assert.ok(sums === read(dst('SHA256SUMS')), 'release checksums differ')
-  assert.ok(raw === read(dst('catalog.json')), 'catalog changed during staging')
-  assert.equal(read(dst('public.key')).trim(), read(key).trim())
-  verify(dest)
-  git('add', '-f', '--', channel)
-  for (const name of [...objects.keys(), ...Object.keys(downloads)]) {
-    const pointer = git('show', ':' + channel + '/' + name)
-    assert.ok(pointer.includes('oid sha256:' + (downloads[name]?.sha256 ?? name) + '\n'), 'Git LFS pointer mismatch')
+  assert.ok(raw === read(dst(index)), 'catalog changed during staging')
+  if (!portable) {
+    assert.equal(read(dst('public.key')).trim(), read(key).trim())
+    verify(dest)
+  }
+  git('add', '-f', '--', target)
+  for (const [name, digest] of lfs) {
+    const pointer = git('show', ':' + target + '/' + name)
+    assert.ok(pointer.includes('oid sha256:' + digest + '\n'), 'Git LFS pointer mismatch')
   }
   let status = 'verified locally'
   if (mode) {
     if (git('diff', '--cached', '--name-only')) {
-      git('commit', '-m', 'Mirror FastLLM Hub ' + channel + ' #' + sequence)
+      git('commit', '-m', 'Mirror FastLLM Hub ' + target + ' ' + (portable ? version : '#' + sequence))
       git('push', 'origin', 'HEAD:refs/heads/master')
       status = 'pushed'
     } else status = 'already mirrored'

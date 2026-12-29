@@ -69,7 +69,7 @@ export function linuxDistributions(options) {
   })
 }
 
-export function archives({ cfg, feed, output, temp, key, rehearsal }) {
+export function archives({ cfg, feed, output, temp, objects = output, key, rehearsal }) {
   const downloads = (feed.downloads ??= {})
   const asset = (name) => join(output, name)
   const linux = linuxDistributions(cfg.linuxPortable)
@@ -118,9 +118,10 @@ export function archives({ cfg, feed, output, temp, key, rehearsal }) {
       assert.ok(matches.length <= 1, 'ambiguous portable entry ' + entry)
       if (!matches.length) return
       const { full, content } = matches[0]
-      const raw = zstdDecompressSync(readFileSync(asset(full.sha256)), { maxOutputLength: content.bytes })
+      const raw = zstdDecompressSync(readFileSync(join(objects, full.sha256)), { maxOutputLength: content.bytes })
       assert.equal(digest(raw), content.sha256)
-      assert.ok(raw.includes(feed.channel + ':' + key), 'rebuild ' + entry + ' with FASTLLM_RELEASE_TRUST for this channel')
+      const marker = key ? feed.channel + ':' + key : 'fastllm-portable-v1:' + feed.channel
+      assert.ok(raw.includes(marker), 'rebuild ' + entry + ' for this distribution and channel')
       if (!win) assert.ok(!raw.includes('/ld-linux-') && !raw.includes('/ld-musl-'), 'build Linux Hub statically with musl')
       return raw
     }
@@ -148,7 +149,7 @@ export function archives({ cfg, feed, output, temp, key, rehearsal }) {
     if (rehearsal) add('REHEARSAL.txt', 'Internal preview only. Do not distribute.\n')
     else add('THIRD_PARTY_NOTICES.txt', readFileSync(cfg.reviewedNotices))
     if (win) git('archive', '--format=zip', '--prefix=' + dir + '/', '--output=' + asset(name), git('write-tree'))
-    else linuxBundle({ folder, output, feed, temp, options: { ...cfg.linuxPortable, sm }, archive: asset(name) })
+    else linuxBundle({ folder, output, objects, feed, temp, options: { ...cfg.linuxPortable, sm }, archive: asset(name) })
     downloads[name] = describe(asset(name))
   }
   if (!Object.keys(downloads).length) delete feed.downloads

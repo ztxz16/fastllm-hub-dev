@@ -6,11 +6,11 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const [os, channel, publicKey, ...extra] = process.argv.slice(2)
-if (extra.length || !publicKey || !['windows', 'linux'].includes(os) || !['stable', 'preview'].includes(channel))
-  throw Error('node tools/build-platform.mjs windows|linux stable|preview TRUSTED_PUBLIC_KEY')
-const key = readFileSync(publicKey, 'utf8').trim()
-assert.match(key, /^[a-f0-9]{64}$/)
-const trust = channel + ':' + key
+if (extra.length || !['windows', 'linux'].includes(os) || !['stable', 'preview'].includes(channel))
+  throw Error('node tools/build-platform.mjs windows|linux stable|preview [TRUSTED_PUBLIC_KEY]')
+const key = publicKey === undefined ? null : readFileSync(publicKey, 'utf8').trim()
+if (key !== null) assert.match(key, /^[a-f0-9]{64}$/)
+const trust = key ? channel + ':' + key : 'fastllm-portable-v1:' + channel
 const windows = os === 'windows'
 const target = windows ? 'x86_64-pc-windows-msvc' : 'x86_64-unknown-linux-musl'
 const root = resolve('.local', 'build-' + os)
@@ -21,7 +21,10 @@ const prefixes = [
   [resolve(process.env.RUSTUP_HOME || join(home, '.rustup')), '/src/rustup'],
   [home, '/src/user'],
 ].sort(([a], [b]) => a.length - b.length)
-const env = { ...process.env, FASTLLM_RELEASE_TRUST: trust }
+const env = { ...process.env }
+delete env.FASTLLM_RELEASE_TRUST
+delete env.FASTLLM_PORTABLE_CHANNEL
+env[key ? 'FASTLLM_RELEASE_TRUST' : 'FASTLLM_PORTABLE_CHANNEL'] = trust
 delete env.FASTLLM_SIGNING_SEED_FILE
 const existing = env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ?? env.RUSTFLAGS?.split(/\s+/).filter(Boolean) ?? []
 env.CARGO_ENCODED_RUSTFLAGS = [

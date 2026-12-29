@@ -4,6 +4,18 @@
 
 **分工**　每个引擎输出一份组件描述和对应二进制对象。FastLLM Hub 负责合并、验证和签发整个频道的快照。引擎不依赖桌面、Rust SDK 或彼此的代码。初期可在平台的构建机上读取已有构建目录，完全不改动引擎仓库。
 
+## 首版绿色包
+
+绿色包使用独立的整包更新流程，无需配置签名密钥。构建前运行 `npm ci` 和 `npm run build`。在对应平台运行 `node tools/build-platform.mjs linux stable` 或 `node tools/build-platform.mjs windows stable`。预览构建将 `stable` 替换为 `preview`。
+
+在 Linux 发布配方中设置 `"distribution": "portable"`、`"linuxPortable": { "sms": [70,75,80,86,89,120], … }` 和下一节所述的组件输入。移除 `publicKey`、`testSeed` 和 `previous`，不设置签名环境变量。按完整快照构建，正式配方指定 `initialRelease: true`、源码提交和审核后的第三方声明。执行 `node tools/release.mjs RECIPE NEW_DIR`，仅预演时追加 `--rehearse`。
+
+正式目录含绿色包、FastAgent 包、`portable.json`、`SHA256SUMS` 和第三方声明。每次对外更新递增 Hub 版本号。用 `node tools/mirror.mjs NEW_DIR --portable` 校验镜像。将同一目录交付到 GitHub Release 后，追加 `--push` 同步至魔搭的 `portable-stable` 或 `portable-preview` 目录。预演目录禁止发布。
+
+将第三方声明放在 `reviewedNotices` 指向的文件里。需要配套源码时，在 `correspondingSource` 指定已核对的源码归档路径。声明中引用的 `THIRD_PARTY_SOURCES.tar.gz` 必须与绿色包同目录分发，纳入 `SHA256SUMS` 和镜像校验。不要将内部审核记录或未发布的项目源码放入附件。
+
+客户端只从固定的 GitHub 和 ModelScope 发布地址检查版本。SHA-256 可核对文件传输完整性，无法单独确认发布人身份。更新需用户手动下载、解压，离线时也可直接使用完整压缩包。该流程不接收远程组件安装指令，不覆盖签名频道。下文的签名要求适用于独立组件更新。
+
 ## 1. 发布边界
 
 | 发布单元 | 交付内容 | 独立性规则 |
@@ -77,9 +89,9 @@ fastllm-hub stage catalog.json preview /trusted/preview.pub catalog.sig 1 fastq4
 
 `stage` 每次只还原指定的一个组件。它读取本地对象和可选旧目录的同名文件，不根据设备再筛选，也不自动解析跨目录的复用项。应先核对计划，分别暂存依赖和引擎。调用方提供可写的私有父目录，避免竞争写入。所有文件成功才将同级临时目录改名，目标已存在时退出。当前按文件在内存处理，大文件需要为原文、补丁和结果预留内存。没有启动或切换模型的副作用。
 
-## 6. 安装与切换
+## 6. 独立组件的安装与切换
 
-官方[便携包](PORTABLE.md)在编译时固定频道与公钥，可直接检查更新。手动设置的源优先。普通源码构建没有内置公钥，请先从独立可信渠道核对公钥并在节点执行下列初始化命令。省略仓库名时，Hub 使用 [GitHub Releases](https://github.com/ztxz16/fastllm-hub/releases) 和 [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub)。预览和稳定频道各自维护序号。
+使用[绿色包](PORTABLE.md)整包更新时跳过本节。独立组件构建可在编译时固定频道与公钥。手动设置的源优先。普通源码构建没有内置公钥，请先从独立可信渠道核对公钥并在节点执行下列初始化命令。省略仓库名时，Hub 使用 [GitHub Releases](https://github.com/ztxz16/fastllm-hub/releases) 和 [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub)。预览和稳定频道各自维护序号。
 
 ```sh
 fastllm-hub update init stable public.key  # 已有可信配置时省略

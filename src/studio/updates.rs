@@ -157,6 +157,73 @@ fn save(dir: &Path, state: &Store) -> Result<()> {
 // Set only by the release build. Never trust a key from a download or a runtime variable.
 const BUILTIN: Option<&str> = option_env!("FASTLLM_RELEASE_TRUST");
 
+// A standalone distribution only displays version and checksum information.
+// This path never records a component catalog or stages executable files.
+const PORTABLE: Option<&str> = option_env!("FASTLLM_PORTABLE_CHANNEL");
+fn portable_channel(dir: &Path) -> Option<&'static str> {
+    if BUILTIN.is_some()
+        || !matches!(dir.join("sources.json").try_exists(), Ok(false))
+        || dir.join("sources.json").is_symlink()
+    {
+        return None;
+    }
+    let channel = PORTABLE?.strip_prefix("fastllm-portable-v1:")?;
+    matches!(channel, "stable" | "preview").then_some(channel)
+}
+
+fn portable_info(raw: &[u8], channel: &str, name: &str) -> Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Distribution {
+        schema: u32,
+        channel: String,
+        version: Version,
+        downloads: BTreeMap<String, catalog::Blob>,
+    }
+    let data: Distribution = serde_json::from_slice(raw).map_err(err)?;
+    if data.schema != 1
+        || data.channel != channel
+        || (channel == "stable" && !data.version.pre.is_empty())
+    {
+        return Err("绿色包版本信息与频道不符".into());
+    }
+    let file = data.downloads.get(name).ok_or("此版本没有匹配的绿色包")?;
+    if !catalog::digest(&file.sha256, 64) || !(1..2 * catalog::LIMIT).contains(&file.bytes) {
+        return Err("绿色包校验信息无效".into());
+    }
+    Ok(json!({"portable": {"version": data.version, "name":name,
+        "newer": data.version > Version::parse(env!("CARGO_PKG_VERSION")).map_err(err)?,
+        "sha256":file.sha256, "bytes":file.bytes}}))
+}
+
+fn check_portable(dir: &Path, channel: &str) -> Result<Value> {
+    let name = if cfg!(windows) {
+        "fastllm-hub-windows-x64.zip".to_owned()
+    } else {
+        let root = models::portable_root().ok_or("请从绿色包目录运行 Hub")?;
+        let local: Value = read_json(&root.join("engines/.portable"))?;
+        let sm = local["sm"]
+            .as_u64()
+            .filter(|s| (70..=999).contains(s))
+            .ok_or("绿色包缺少显卡架构信息")?;
+        format!("fastllm-hub-linux-x86_64-sm{sm}.tar.gz")
+    };
+    let folder = format!("portable-{channel}");
+    for origin in [
+        Origin::GitHub(GITHUB_RELEASES, channel, Default::default()),
+        Origin::ModelScope(MODELSCOPE_MIRROR, &folder),
+    ] {
+        if let Ok(mut result) = origin
+            .get(dir, "portable.json", 64 * 1024)
+            .and_then(|raw| portable_info(&raw, channel, &name))
+        {
+            result["origin"] = json!(origin.label());
+            return Ok(result);
+        }
+    }
+    Err("未找到匹配的绿色包，请检查发布页面、访问权限和网络。".into())
+}
+
 fn cfg(dir: &Path) -> Result<Config> {
     config(dir, BUILTIN)
 }
@@ -855,6 +922,9 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
     let mut state = store(&dir)?;
     match action {
         "check" => {
+            if let Some(channel) = portable_channel(&dir) {
+                return check_portable(&dir, channel);
+            }
             let c = cfg(&dir)?;
             let (cat, origin) = c.refresh(&dir, &mut state)?;
             let gpus = devices();
@@ -936,6 +1006,7 @@ fn summary(dir: &Path) -> Result<Value> {
         .collect();
     Ok(json!({
         "configured": conf.is_some(), "channel": channel, "expires": expires,
+        "distribution": PORTABLE, "portable": portable_channel(dir),
         "sequence": channel.and_then(|ch| s.floors.get(ch).map(|v| v.0)),
         "offline": conf.as_ref().is_some_and(|c| c.offline.is_some()),
         "github": online.map(|c| &c.github), "modelscope": online.and_then(|c| c.modelscope.as_ref()),
@@ -956,7 +1027,7 @@ impl Offers {
     pub(super) fn read(home: &Path) -> Result<Self> {
         let dir = root(home);
         if BUILTIN.is_none() && !dir.join("sources.json").exists() {
-            return Err("节点未配置可信发布源，请使用官方便携包或在运行管理中配置。".into());
+            return Err("请在更新中心下载包含该引擎的完整绿色包。".into());
         }
         let config = cfg(&dir)?;
         let mut state = store(&dir)?;
@@ -1185,6 +1256,26 @@ impl Drop for Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn portable_metadata_is_advisory_and_bound_to_platform_and_channel() {
+        let name = "fastllm-hub-linux-x86_64-sm70.tar.gz";
+        let mut data = json!({"schema":1,"version":"99.0.0","channel":"stable",
+            "downloads":{(name):{"bytes":44,"sha256":"a".repeat(64)}}});
+        let raw = data.to_string();
+        let info = portable_info(raw.as_bytes(), "stable", name).unwrap();
+        assert_eq!(info["portable"]["newer"], true);
+        assert!(info.get("available").is_none());
+        assert!(portable_info(raw.as_bytes(), "preview", name).is_err());
+        assert!(portable_info(raw.as_bytes(), "stable", "../other").is_err());
+        data["downloads"][name]["sha256"] = json!("broken");
+        assert!(portable_info(data.to_string().as_bytes(), "stable", name).is_err());
+        assert!(portable_info(
+            include_bytes!("../../examples/catalog.json"),
+            "stable",
+            name
+        )
+        .is_err());
+    }
     #[test]
     fn runtime_links_are_verified_and_survive_generation_removal() {
         let dir = Staging(env::temp_dir().join(uuid::Uuid::new_v4().to_string()));

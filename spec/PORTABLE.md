@@ -1,6 +1,6 @@
 # FastLLM Hub 快速启动
 
-请从受信渠道取得平台包并核对校验值。Hub 已内置该频道的发布公钥。升级后退出旧进程，再从原入口打开。模型、配置与安装记录保存在当前用户的数据目录中。
+从 [GitHub Releases](https://github.com/ztxz16/fastllm-hub/releases) 或 [ModelScope](https://www.modelscope.cn/models/huangyuyang/fastllm-hub/files) 下载对应平台的压缩包，用 `SHA256SUMS` 核对文件。模型、配置与安装记录保存在当前用户的数据目录中。第三方许可和源码获取方式见包内 `THIRD_PARTY_NOTICES.txt`，配套源码附件与绿色包在同一下载目录。
 
 ## Linux x86_64
 
@@ -26,6 +26,6 @@
 
 ## 恢复与离线使用
 
-在运行 Hub 的机器上使用 `fastllm-hub update status` 查看当前选择。命令行可用 `fastllm-hub update rollback fastllm-hub` 恢复已安装的上一版。也可以在更新中心选择校验并修复。离线安装需要完整的签名目录以及经过独立核对的公钥。预览包仅供内测。
+首版绿色包在更新中心显示版本、对应文件名及 SHA-256，无需配置发布密钥。选择下载后退出 Hub，将新包解压到新目录，保留旧目录和 Agent 数据，确认可用后再清理。离线使用时可以直接复制完整绿色包。需要回退时退出新版并打开旧目录中的程序。预览包仅供内测。
 
 管理端供单用户使用，请保持回环监听。官网 https://fastllm.com.cn

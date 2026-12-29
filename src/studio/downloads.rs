@@ -442,6 +442,9 @@ impl Studio {
         let mut claims: Vec<(&Path, u64)> = vec![];
         let reuse = models::Reuse::index(dir, &self.models);
         for (m, rev) in requested {
+            if !self.visible_model(m) {
+                return Err("该版本已从模型库下架，请选择其他版本或导入本地权重。".into());
+            }
             if m.local() || m.revision != rev {
                 return Err("模型版本已变更或属于只读目录".into());
             }

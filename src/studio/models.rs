@@ -393,7 +393,17 @@ impl Model {
             bundle: Bundle::default(),
         })
     }
-    pub(super) fn published(_home: &Path) -> Result<Vec<Model>> {
+    // Keep withdrawn snapshots for local imports, existing files and resumable jobs.
+    pub(super) fn listed(&self) -> bool {
+        !matches!(self.id.as_str(), "fastmuse" | "fastmuse-dflash2")
+            && !self.id.starts_with("muse-30b-")
+    }
+    pub(super) fn published(home: &Path) -> Result<Vec<Model>> {
+        let mut models = Self::snapshots(home)?;
+        models.retain(Self::listed);
+        Ok(models)
+    }
+    fn snapshots(_home: &Path) -> Result<Vec<Model>> {
         #[cfg(feature = "release-tools")]
         let custom = super::updates::active_binary(_home, "models")
             .map(fs::read)
@@ -433,7 +443,7 @@ impl Model {
         Ok(models)
     }
     pub fn catalog(home: &Path) -> Result<Vec<Model>> {
-        let mut models = Self::published(home)?;
+        let mut models = Self::snapshots(home)?;
         let mounts: Vec<_> = models
             .iter()
             .filter(|m| m.is_text_target() && m.bundle.series.is_empty())

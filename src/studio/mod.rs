@@ -416,11 +416,19 @@ impl Studio {
             }
         }
     }
+    fn visible_model(&self, m: &Model) -> bool {
+        m.listed()
+            || m.local()
+            || self.storage.pinned(&m.id)
+            || self.downloads.pending(&m.id)
+            || m.path(&self.dir).exists()
+            || m.staged(&self.dir).exists()
+    }
     fn state(&self) -> Value {
         let mut list = vec![];
         let reuse = models::Reuse::index(&self.dir, &self.models);
         let locations = self.storage_view(&reuse);
-        for m in &self.models {
+        for m in self.models.iter().filter(|m| self.visible_model(m)) {
             let file = m.path(&self.dir);
             let installed = m.installed(&file);
             let offset = m.progress(&self.dir);

@@ -385,15 +385,18 @@ impl Studio {
             }
         }
         if a.worker.is_none() {
-            let (models, programs, home) = (
-                self.models.clone(),
-                self.programs.clone(),
-                self.home.clone(),
-            );
             a.key = key;
             a.result = None;
+            let models = self
+                .models
+                .iter()
+                .filter(|m| self.visible_model(m))
+                .cloned()
+                .collect();
+            let programs = self.programs.clone();
+            let home = self.home.clone();
             let reserved = self.media.reservations();
-            a.worker = Some(thread::spawn(move || {
+            self.advisor.worker = Some(thread::spawn(move || {
                 inspect(models, programs, home, reserved)
             }));
         }

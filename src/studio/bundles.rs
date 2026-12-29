@@ -151,6 +151,12 @@ mod tests {
     fn builtins_and_layouts() {
         let root = env::temp_dir().join(format!("hub-catalog-{}", uuid::Uuid::new_v4()));
         let all = Model::published(&root).unwrap();
+        assert!(all.iter().any(|m| m.id == "muse-1.5-fp8"));
+        assert!(all.iter().any(|m| m.id == "muse-1.5-ista-iq3_s"));
+        assert!(all
+            .iter()
+            .filter(|m| m.kind() == "fastmuse")
+            .all(|m| m.id.starts_with("muse-1.5-")));
         assert!(!all.iter().any(|m| m.bundle.download_only));
         for d in all.iter().filter(|m| m.is_draft()) {
             assert!(

@@ -91,7 +91,6 @@ Hub 按配置、模型形状、分片索引与分词器识别可启动的主模�
 | 主模型 | 可选草稿 | 共用范围 |
 |---|---|---|
 | Qwen4 35B A3B NVFP4 / FP8 / GGUF | [RadixArk DFlash2](https://www.modelscope.cn/models/RadixArk/Qwen4-35B-A3B-Dflash2) · 约 754 MiB | 按引擎规划使用 |
-| Muse Glimmer 30B FP8 Block | [z-lab DFlash2](https://www.modelscope.cn/models/z-lab/Muse-Glimmer-30B-DFlash2) · 约 5.16 GiB | 仅 Muse Glimmer 30B |
 | Muse Glimmer 1.5 30B FP8 Block | [BF16 assistant](https://www.modelscope.cn/models/meta-models/Muse-Glimmer-1.5-30B-assistant) | 仅 Muse Glimmer 1.5 30B |
 | Muse Glimmer 1.5 INT4 / NVFP4 | 同精度 assistant | 两种格式分别配对 |
 | Muse GGUF | DFlash GGUF | 按系列、来源和精度配对 |

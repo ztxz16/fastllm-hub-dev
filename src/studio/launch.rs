@@ -166,7 +166,7 @@ pub fn alias(id: &str) -> &str {
         "fastnano" => "nano",
         "fastdsv41" => "deepseek-v41",
         "fasthy4flash" => "hy4.1-flash",
-        "fastmuse" => "muse-glimmer",
+        "muse-1.5-fp8" => "muse-glimmer",
         other => other,
     }
 }
@@ -174,13 +174,12 @@ pub fn model_id(name: &str) -> String {
     let s = name.to_ascii_lowercase();
     match s.as_str() {
         "qwen4-dflash2" => "fastq4-dflash2".into(),
-        "muse-dflash2" => "fastmuse-dflash2".into(),
+        "muse-dflash2" => "muse-1.5-dflash2".into(),
         "qwen4" | "qwen4-35b" | "qwen4-35b-nvfp4" | "qwen4-35b-a3b-nvfp4" => "fastq4".into(),
         "qwen4-fp8" | "qwen4-35b-fp8" | "qwen4-35b-a3b-fp8" => "fastq4-fp8".into(),
         "nano" | "nemo-nano" => "fastnano".into(),
-        "muse" | "muse-glimmer" | "muse-glimmer-30b" | "muse-glimmer-30b-fp8-block" => {
-            "fastmuse".into()
-        }
+        "muse" | "muse-glimmer" => "muse-1.5-fp8".into(),
+        "muse-glimmer-30b" | "muse-glimmer-30b-fp8-block" => "fastmuse".into(),
         "deepseek-v41" | "deepseek-v4.1-flash" => "fastdsv41".into(),
         "hy4.1-flash" | "hy4.1-flash-int4" | "hy4flash" => "fasthy4flash".into(),
         _ => s,
@@ -333,12 +332,15 @@ mod tests {
     }
     #[test]
     fn aliases() {
+        assert_eq!(model_id("muse"), "muse-1.5-fp8");
+        assert_eq!(model_id("muse-dflash2"), "muse-1.5-dflash2");
         for id in [
             "fastq4",
             "fastq4-fp8",
             "fastnano",
             "fastdsv41",
             "fastmuse",
+            "muse-1.5-fp8",
             "fasthy4flash",
         ] {
             assert_eq!(model_id(alias(id)), id)

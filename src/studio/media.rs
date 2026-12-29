@@ -25,6 +25,8 @@ use std::{
 };
 use uuid::Uuid;
 
+mod workbench;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum Kind {
     #[serde(rename = "qwen-image")]
@@ -63,6 +65,7 @@ impl Kind {
     fn group(self) -> &'static str {
         match self {
             Self::Qwen | Self::H3Image => "image",
+            Self::Nomas => "world",
             _ => "video",
         }
     }
@@ -454,6 +457,7 @@ struct Service {
     port: u16,
     key: String,
     kind: Kind,
+    world: workbench::World,
     _scratch: Scratch,
 }
 impl Service {
@@ -590,6 +594,7 @@ fn launch(home: &Path, program: PathBuf, e: &Entry, plan: &Plan) -> Result<Task<
         port,
         key,
         kind: e.kind,
+        world: Default::default(),
         _scratch: scratch,
     };
     let cancel = Arc::new(AtomicBool::new(false));
@@ -634,6 +639,7 @@ struct Instance {
 }
 #[derive(Default)]
 pub(super) struct Manager {
+    works: workbench::Library,
     saved: Vec<Entry>,
     candidates: Vec<Entry>,
     running: BTreeMap<String, Instance>,
@@ -654,6 +660,7 @@ fn read(home: &Path) -> Result<Vec<Entry>> {
 impl Manager {
     pub fn new(home: &Path) -> Self {
         let mut m = Self::default();
+        m.works = workbench::Library::load(home);
         match read(home) {
             Ok(items) => m.saved = items,
             Err(e) => m.error = Some(e),
@@ -771,6 +778,7 @@ impl Manager {
         v["status"] = json!("idle");
         if let Some(r) = self.running.get(&e.id) {
             v["plan"] = r.plan.view();
+            v["capabilities"] = json!(r.options.tools(e.kind));
             v["pending_changes"] = json!(r.options != e.options);
             v["status"] = json!(match &r.state {
                 State::Ready(_) => "ready",
@@ -917,7 +925,7 @@ impl Studio {
         }
         let path = storage::canonical(path)?;
         let entry =
-            Entry::inspect(&path).ok_or("未找到受支持的图片或视频模型，请选择完整的模型目录。")?;
+            Entry::inspect(&path).ok_or("未识别到图片、视频或世界模型，请选择完整的模型目录。")?;
         if let Some(existing) = self.media.saved.iter().find(|e| e.path == entry.path) {
             return Ok(self.media.summary(existing));
         }
@@ -964,6 +972,9 @@ impl Studio {
             }
             "media.stop" => {
                 let id = parse::<Id>(params)?.id;
+                if self.media.works.busy(&id) {
+                    return Err("请先在工作台取消当前任务，或等待生成完成。".into());
+                }
                 let r = self.media.running.get(&id).ok_or("服务已停止")?;
                 if let State::Loading(t) = &r.state {
                     t.stop()

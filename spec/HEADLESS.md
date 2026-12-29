@@ -57,7 +57,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17861:127.0.0.1:17861 user@serve
 
 Linux 绿色包已内置 FastAgent、Codex、DeepSeek Harness、OpenCode 以及 Node.js 和 npm。直接启动 Hub，默认使用解压目录下的 `agents/`。下方手动安装步骤适用于自行部署或使用独立 Agent 目录的情况。显式配置 `FASTLLM_HUB_AGENT_HOME` 将优先使用指定目录中的版本与数据。
 
-在「新增启动项」中选择图片或视频模型，或使用「导入本地模型」打开媒体权重文件夹。自动接入 FastAgent 的媒体工具需要 Node.js 22.16 或更高版本，Hub 已内置 FastPlugin。部署路径、显存规划与外部工具配置见[媒体引擎](FASTPLUGIN.md)。
+在「新增启动项」中选择图片、视频或世界模型，或使用「导入本地模型」打开媒体权重文件夹。自动接入 FastAgent 的媒体工具需要 Node.js 22.16 或更高版本，Hub 已内置 FastPlugin。部署路径、显存规划与外部工具配置见[媒体引擎](FASTPLUGIN.md)。
 
 ### FastAgent
 

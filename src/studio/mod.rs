@@ -149,7 +149,14 @@ struct LaunchArgs {
     id: String,
     text: String,
 }
-const METHODS: [&str; 50] = [
+const METHODS: [&str; 57] = [
+    "workbench.generate",
+    "workbench.move",
+    "workbench.release",
+    "workbench.list",
+    "workbench.cancel",
+    "workbench.remove",
+    "workbench.read",
     "launch.parse",
     "media.sources",
     "media.plan",
@@ -718,6 +725,9 @@ impl Studio {
         view
     }
     fn call(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        if method.starts_with("workbench.") {
+            return self.media.workbench_call(method, params, &self.home);
+        }
         if method == "launch.parse" {
             let LaunchArgs { id, text } = parse(params)?;
             return if let Some(model) = self

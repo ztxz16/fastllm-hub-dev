@@ -38,7 +38,7 @@ export type Job = {
 export type LogItem = { seq: number; at: number; job_id: string; status: Job['status'] }
 export type LocalModel = {
   series?: string
-  category?: 'text' | 'image' | 'video'
+  category?: 'text' | 'image' | 'video' | 'world'
   module?: string | null
   download_only?: boolean
   reuse?: { bytes: number; files: number; links: Record<string, number> }
@@ -284,6 +284,38 @@ export type MediaOptions = {
   vae_precision?: 'fp16' | 'bf16' | 'fp32' | null
 }
 export type MediaEdit = { model: MediaModel; create: boolean; resources?: boolean; duplicate?: boolean }
+export type ActiveWorld = { id: string; cursor: string; prompt: string; can_move: boolean }
+export type WorkInput = {
+  id: string
+  prompt: string
+  width: number
+  height: number
+  frames?: number
+  seconds?: number
+  fps?: number
+  steps: number
+  seed?: number
+  first?: string
+  last?: string
+}
+export type Work = Omit<WorkInput, 'first' | 'last'> & {
+  group: MediaModel['group']
+  frames: number
+  action?: string
+  entry: string
+  model: string
+  seed: number
+  first: boolean
+  last: boolean
+  created: number
+  elapsed: number
+  status: 'queued' | 'in_progress' | 'cancelling' | 'cancelled' | 'failed' | 'completed'
+  stage: string
+  progress: number
+  current: number
+  total: number
+  error?: string | null
+}
 export type MediaModel = {
   id: string
   source_id: string
@@ -291,7 +323,7 @@ export type MediaModel = {
   pending_changes?: boolean
   engine: string
   name: string
-  group: 'image' | 'video'
+  group: 'image' | 'video' | 'world'
   file: string
   supported: boolean
   options: MediaOptions
@@ -614,6 +646,13 @@ type Routes = {
   'media.start': [{ id: string }, StudioState]
   'media.stop': [{ id: string }, StudioState]
   'media.remove': [{ id: string }, StudioState]
+  'workbench.generate': [WorkInput, Work]
+  'workbench.move': [{ id: string; cursor: string; action: string }, Work]
+  'workbench.release': [{ id: string; cursor: string }, Record<string, never>]
+  'workbench.list': [null, { items: Work[]; world: ActiveWorld | null }]
+  'workbench.cancel': [{ id: string }, Work]
+  'workbench.remove': [{ id: string }, Record<string, never>]
+  'workbench.read': [{ id: string; offset: number }, { size: number; data: string }]
   'node.doctor': [{ id: string } | null, Diagnostic | { checking: true }]
   'model.advice': [null, Advice]
   'model.recheck': [null, Advice]

@@ -143,7 +143,8 @@ impl Model {
     pub(super) fn category(&self) -> &'static str {
         match self.family.as_str() {
             "qwen_image" | "h3_image" => "image",
-            "h3_video" | "pika_flex" | "hy_nomas" => "video",
+            "h3_video" | "pika_flex" => "video",
+            "hy_nomas" => "world",
             _ => "text",
         }
     }

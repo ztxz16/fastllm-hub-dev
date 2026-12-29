@@ -28,8 +28,76 @@
       "required":["version","request_id","method","params"],
       "properties":{
         "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
-        "method":{"enum":["media.sources","storage.places"]},
+        "method":{"enum":["media.sources","storage.places","workbench.list"]},
         "params":{"type":"object","additionalProperties":false}
+      }
+    },
+    {
+      "type":"object", "additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1}, "request_id":{"$ref":"#/definitions/id"},
+        "method":{"const":"workbench.generate"},
+        "params":{
+          "type":"object","additionalProperties":false,
+          "required":["id","prompt","width","height","steps"],
+          "oneOf":[
+            {"required":["frames"],"not":{"anyOf":[{"required":["seconds"]},{"required":["fps"]}]},
+             "properties":{"steps":{"type":"integer","minimum":2},"width":{"type":"integer","multipleOf":32},"height":{"type":"integer","multipleOf":32}}},
+            {"required":["seconds","fps"],"not":{"anyOf":[{"required":["frames"]},{"required":["last"]}]},
+             "properties":{"width":{"type":"integer","maximum":1920},"height":{"type":"integer","maximum":1920}}},
+            {"not":{"anyOf":[{"required":["frames"]},{"required":["seconds"]},{"required":["fps"]},{"required":["last"]}]},
+             "properties":{"width":{"type":"integer","multipleOf":32,"maximum":2048},"height":{"type":"integer","multipleOf":32,"maximum":2048}}}
+          ],
+          "properties":{
+            "id":{"$ref":"#/definitions/id"},
+            "prompt":{"type":"string","pattern":"\\S","maxLength":8192},
+            "width":{"$ref":"#/definitions/workEdge"},
+            "height":{"$ref":"#/definitions/workEdge"},
+            "frames":{"enum":[124,141,158,175,192,209,226,243,260,277,294,311,328,345]},
+            "seconds":{"type":"number","exclusiveMinimum":0,"maximum":30},
+            "fps":{"enum":[12.5,25]},
+            "steps":{"type":"integer","minimum":1,"maximum":100},
+            "seed":{"type":"integer","minimum":0,"maximum":2147483647},
+            "first":{"$ref":"#/definitions/workFrame"},
+            "last":{"$ref":"#/definitions/workFrame"}
+          }
+        }
+      }
+    },
+    {
+      "type":"object","additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1},"request_id":{"$ref":"#/definitions/id"},
+        "method":{"enum":["workbench.move","workbench.release"]},
+        "params":{"type":"object","additionalProperties":false,"required":["id","cursor"],"properties":{
+          "id":{"$ref":"#/definitions/id"},"cursor":{"$ref":"#/definitions/workId"},
+          "action":{"enum":["stay","forward","backward","left","right","look_left","look_right","look_up","look_down","follow_prompt"]}
+        }}
+      },
+      "if":{"properties":{"method":{"const":"workbench.move"}}},
+      "then":{"properties":{"params":{"type":"object","required":["action"]}}},
+      "else":{"properties":{"params":{"type":"object","not":{"required":["action"]}}}}
+    },
+    {
+      "type":"object","additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1},"request_id":{"$ref":"#/definitions/id"},
+        "method":{"enum":["workbench.cancel","workbench.remove"]},
+        "params":{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"$ref":"#/definitions/workId"}}}
+      }
+    },
+    {
+      "type":"object","additionalProperties":false,
+      "required":["version","request_id","method","params"],
+      "properties":{
+        "version":{"const":1},"request_id":{"$ref":"#/definitions/id"},
+        "method":{"const":"workbench.read"},
+        "params":{"type":"object","additionalProperties":false,"required":["id","offset"],"properties":{
+          "id":{"$ref":"#/definitions/workId"},"offset":{"type":"integer","minimum":0,"maximum":134217727}
+        }}
       }
     },
     {
@@ -1346,6 +1414,9 @@
     }
   ],
   "definitions": {
+    "workEdge":{"type":"integer","minimum":64,"maximum":4096,"multipleOf":16},
+    "workFrame":{"type":"string","maxLength":4194304,"pattern":"^(?:/9j/|iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$"},
+    "workId":{"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
     "entryName": {
       "type":"string", "minLength":1, "maxLength":64,
       "pattern":"^[^\\u0000-\\u001f\\u007f]+$"

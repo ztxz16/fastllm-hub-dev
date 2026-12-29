@@ -13,7 +13,7 @@
   "app": {
     "windows": [{"label":"main","title":"FastLLM Hub","width":1230,"height":840,"minWidth":760,"minHeight":600}],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self' https://fastllm.com.cn/bench/api/v1/; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src http://127.0.0.1:*; object-src 'none'; base-uri 'none'",
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost 'self' https://fastllm.com.cn/bench/api/v1/; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src http://127.0.0.1:*; object-src 'none'; base-uri 'none'",
       "capabilities": [{"identifier":"main-view","windows":["main"],"permissions":[]}]
     }
   },

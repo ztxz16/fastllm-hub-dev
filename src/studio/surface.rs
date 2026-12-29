@@ -4,7 +4,7 @@
 use super::err;
 use crate::catalog::Result;
 use std::{
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -22,8 +22,12 @@ pub(super) struct Target {
     pub socket: Option<std::path::PathBuf>,
 }
 
+pub(super) type Mount = Arc<Mutex<Option<Target>>>;
 #[derive(Clone, Default)]
-pub struct Route(pub(super) Arc<Mutex<Option<Target>>>);
+pub struct Route {
+    pub(super) dsh: Mount,
+    pub(super) fastagent: Mount,
+}
 
 pub struct Surface {
     pub port: u16,
@@ -70,6 +74,25 @@ impl Surface {
 
 fn deny(client: &mut TcpStream) -> io::Result<()> {
     client.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+}
+
+#[cfg(unix)]
+fn connect_socket(path: &std::path::Path) -> io::Result<std::os::unix::net::UnixStream> {
+    use std::os::unix::net::UnixStream;
+    #[cfg(target_os = "linux")]
+    if path.as_os_str().as_encoded_bytes().len() >= 108 {
+        // Studio binds a relative name. A long installation directory can
+        // exceed sockaddr_un.sun_path for the Hub's absolute connection.
+        use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+        let dir = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        let short = std::path::PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+            .join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+        return UnixStream::connect(short);
+    }
+    UnixStream::connect(path)
 }
 
 fn serve(mut client: TcpStream, port: u16, studio: Option<u16>, route: Route) -> io::Result<()> {
@@ -135,7 +158,12 @@ fn serve(mut client: TcpStream, port: u16, studio: Option<u16>, route: Route) ->
         return deny(&mut client);
     }
     let target = if native {
-        route.0.lock().unwrap().clone()
+        let slot = if mount == "/_fastagent/" {
+            &route.fastagent
+        } else {
+            &route.dsh
+        };
+        slot.lock().unwrap().clone()
     } else {
         None
     };
@@ -236,7 +264,11 @@ fn serve(mut client: TcpStream, port: u16, studio: Option<u16>, route: Route) ->
         }
         #[cfg(unix)]
         {
-            let mut up = std::os::unix::net::UnixStream::connect(socket)?;
+            let Ok(mut up) = connect_socket(socket) else {
+                return client.write_all(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            };
             up.write_all(head.as_bytes())?;
             let first = (used - end).min(length as usize);
             up.write_all(&buf[end..end + first])?;
@@ -272,7 +304,22 @@ fn serve(mut client: TcpStream, port: u16, studio: Option<u16>, route: Route) ->
             return Ok(());
         }
     }
-    let _ = io::copy(&mut up, &mut client);
+    if native {
+        let _ = io::copy(&mut up, &mut client);
+    } else {
+        // This proxy serves one request per socket. tiny_http omits the
+        // Connection header even when the upstream request specified close.
+        // Advertise closure before a client can reuse the socket for a POST.
+        let mut input = BufReader::new(up);
+        let mut status = Vec::new();
+        (&mut input).take(4096).read_until(b'\n', &mut status)?;
+        if !status.ends_with(b"\r\n") {
+            return deny(&mut client);
+        }
+        status.extend_from_slice(b"Connection: close\r\n");
+        client.write_all(&status)?;
+        let _ = io::copy(&mut input, &mut client);
+    }
     let _ = client.shutdown(Shutdown::Both);
     Ok(())
 }
@@ -300,7 +347,7 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let prefix = format!("/_dsh/{}", uuid::Uuid::new_v4());
         let route = Route::default();
-        *route.0.lock().unwrap() = Some(Target {
+        *route.dsh.lock().unwrap() = Some(Target {
             prefix: prefix.clone(),
             port: listener.local_addr().unwrap().port(),
             cookie: "test=stub".into(),
@@ -334,7 +381,52 @@ mod tests {
         assert!(head.starts_with("GET / HTTP/1.1\r\n"));
         assert!(head.contains("Cookie: test=stub"));
         assert!(!head.contains("cross-site"));
-        route.0.lock().unwrap().take();
+        route.dsh.lock().unwrap().take();
         assert!(get(desktop.port, &page, frame).contains("403 Forbidden"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fastagent_long_paths_and_separate_mounts() {
+        use std::{fs, os::unix::net::UnixListener};
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let deep = dir.join("a".repeat(108));
+        fs::create_dir(&deep).unwrap();
+        let short_dir = dir.join("short");
+        std::os::unix::fs::symlink(&deep, &short_dir).unwrap();
+        let socket = short_dir.join("http.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let route = Route::default();
+        let prefix = format!("/_fastagent/{}", uuid::Uuid::new_v4());
+        *route.fastagent.lock().unwrap() = Some(Target {
+            prefix: prefix.clone(),
+            port: 0,
+            cookie: String::new(),
+            socket: Some(deep.join("http.sock")),
+        });
+        let hub = Surface::listen(0, Some(0), route.clone()).unwrap();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            let mut reader = BufReader::new(&stream);
+            while !line.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            }
+            assert!(line.starts_with("GET / HTTP/1.1\r\n"));
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .unwrap();
+        });
+        let page = format!("{prefix}/");
+        assert!(get(hub.port, &page, "").ends_with("ok"));
+        worker.join().unwrap();
+        assert!(get(hub.port, &page.replace("_fastagent", "_dsh"), "").contains("403 Forbidden"));
+        route.fastagent.lock().unwrap().take();
+        assert!(get(hub.port, &page, "").contains("403 Forbidden"));
+        fs::remove_file(socket).unwrap();
+        fs::remove_file(short_dir).unwrap();
+        fs::remove_dir(deep).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

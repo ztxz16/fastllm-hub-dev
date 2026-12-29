@@ -804,7 +804,15 @@ fn agent(node: &mut Node, words: &[&str], port: u16) -> Result<()> {
     ) {
         return Err("请参阅 fastllm-hub --help 中的 agent 命令".into());
     }
-    let mut web = state["web"].clone();
+    let fastagent = |s: &Value| {
+        s["webs"]
+            .as_array()
+            .and_then(|list| list.iter().find(|w| w["agent"] == "fastagent"))
+            .or_else(|| (s["web"]["agent"] == "fastagent").then_some(&s["web"]))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut web = fastagent(&state);
     if matches!(words, ["open"] | ["send", _]) && web.is_null() {
         let version = state["agents"]
             .as_array()
@@ -831,7 +839,7 @@ fn agent(node: &mut Node, words: &[&str], port: u16) -> Result<()> {
             break;
         }
         pause(100)?;
-        web = node.call("agent.state", json!({}))?["web"].clone();
+        web = fastagent(&node.call("agent.state", json!({}))?);
         if web["id"] != id.to_string() {
             return Err("工作区启动失败或已切换".into());
         }

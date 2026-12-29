@@ -4,7 +4,7 @@ use super::*;
 use crate::studio::{
     engine::client,
     metrics::{Shared, Traffic},
-    surface::{Route, Target},
+    surface::{Mount, Target},
 };
 use std::process::Child;
 
@@ -107,7 +107,7 @@ pub(super) struct Web {
     pub(super) version: String,
     model: String,
     child: Child,
-    route: Route,
+    route: Mount,
     started: Instant,
     active: Arc<AtomicBool>,
     _bridge: Bridge,
@@ -117,7 +117,6 @@ impl Web {
     pub fn state(&self) -> Value {
         let path = self
             .route
-            .0
             .lock()
             .unwrap()
             .as_ref()
@@ -126,13 +125,13 @@ impl Web {
     }
     fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
-            && (self.started.elapsed().as_secs() < 60 || self.route.0.lock().unwrap().is_some())
+            && (self.started.elapsed().as_secs() < 60 || self.route.lock().unwrap().is_some())
     }
 }
 impl Drop for Web {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
-        self.route.0.lock().unwrap().take();
+        self.route.lock().unwrap().take();
         if matches!(self.child.try_wait(), Ok(None)) {
             #[cfg(target_os = "linux")]
             unsafe {
@@ -211,9 +210,7 @@ pub(super) fn configure(
 }
 impl Agents {
     pub(super) fn check_web(&mut self) {
-        if self.web.as_mut().is_some_and(|w| !w.alive()) {
-            self.close_web()
-        }
+        self.webs.retain_mut(Web::alive);
     }
     pub(super) fn open_web(
         &mut self,
@@ -224,8 +221,8 @@ impl Agents {
     ) -> Result<Value> {
         let open = parse::<Open>(p)?;
         let agent = open.agent.as_deref().unwrap_or("dsh");
-        if let Some(w) = &self.web {
-            if w.agent == agent && w.version == open.version && w.model == open.model {
+        if let Some(w) = self.webs.iter().find(|w| w.agent == agent) {
+            if w.version == open.version && w.model == open.model {
                 return Ok(w.state());
             }
             return Err("请先关闭当前 Agent 工作区".into());
@@ -331,7 +328,7 @@ impl Agents {
         let out = child.stdout.take().unwrap();
         // Rotate the mount on every launch. A late readiness message cannot
         // accidentally attach an old process to its successor.
-        let target = Arc::downgrade(&self.route.0);
+        let target = Arc::downgrade(&self.route.dsh);
         let active = Arc::new(AtomicBool::new(true));
         let live = active.clone();
         thread::spawn(move || {
@@ -361,13 +358,13 @@ impl Agents {
             version: open.version,
             model: open.model,
             started: Instant::now(),
-            route: self.route.clone(),
+            route: self.route.dsh.clone(),
             active,
             _bridge: bridge,
             _session: Some(session),
         };
         let result = web.state();
-        self.web = Some(web);
+        self.webs.push(web);
         Ok(result)
     }
 }
@@ -464,7 +461,7 @@ impl Agents {
             .map_err(err)?;
         let out = child.stdout.take().unwrap();
         let socket = data.join("runs/hub/http.sock");
-        let route = Arc::downgrade(&self.route.0);
+        let route = Arc::downgrade(&self.route.fastagent);
         let active = Arc::new(AtomicBool::new(true));
         let live = active.clone();
         let busy = Arc::new(AtomicBool::new(false));
@@ -503,13 +500,13 @@ impl Agents {
             version,
             model,
             started: Instant::now(),
-            route: self.route.clone(),
+            route: self.route.fastagent.clone(),
             active,
             _bridge: bridge,
             _session: None,
         };
         let result = web.state();
-        self.web = Some(web);
+        self.webs.push(web);
         Ok(result)
     }
 }

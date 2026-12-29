@@ -121,7 +121,7 @@ pub struct Agents {
     adapters: Vec<Adapter>,
     work: Option<Worker>,
     history: VecDeque<Report>,
-    web: Option<harness::Web>,
+    webs: Vec<harness::Web>,
     pub(super) route: super::surface::Route,
     pub(super) slot: super::gateway::Slot,
 }
@@ -209,7 +209,8 @@ impl Agents {
                     && Path::new("/usr/bin/setpriv").is_file()
                     && p.join("jobs").is_dir()
                     && p.join("cache").is_dir()
-            });
+            })
+            .and_then(|p| p.canonicalize().ok());
         Ok(Self {
             root,
             tools: Default::default(),
@@ -217,7 +218,7 @@ impl Agents {
             adapters: serde_json::from_str(include_str!("agents.json")).map_err(err)?,
             work: None,
             history: VecDeque::new(),
-            web: None,
+            webs: Vec::new(),
             route: Default::default(),
             slot,
         })
@@ -236,9 +237,7 @@ impl Agents {
         })
     }
     pub(super) fn studio_busy(&self) -> bool {
-        self.web
-            .as_ref()
-            .is_some_and(|w| w.busy.load(Ordering::Acquire))
+        self.webs.iter().any(|w| w.busy.load(Ordering::Acquire))
     }
     fn adapter(&self, id: &str) -> Result<Adapter> {
         self.adapters
@@ -248,7 +247,7 @@ impl Agents {
             .ok_or("未知 Agent".into())
     }
     pub(super) fn close_web(&mut self) {
-        self.web.take();
+        self.webs.clear();
     }
     fn tick(&mut self) {
         self.check_web();
@@ -305,10 +304,11 @@ impl Agents {
             .as_deref()
             .and_then(workspace::runtime)
             .map(|r| workspace::list(&r.join("workspace")));
+        let webs: Vec<_> = self.webs.iter().map(harness::Web::state).collect();
         json!({
             "browser_installed":self.root.as_ref().is_some_and(|p|p.join("fastagent/bin/bwrap").is_file()&&p.join("fastagent/bin/chromium/chrome-headless-shell").is_file()),
             "fastplugin": {"catalog":self.media, "status":media_status,"managed":media_link},
-            "workspaces":workspaces, "web":self.web.as_ref().map(|w|w.state()),
+            "workspaces":workspaces, "web":webs.last(), "webs":webs,
             "enabled":self.root.is_some(), "agents":entries, "current":current, "history":past
         })
     }
@@ -360,13 +360,15 @@ impl Agents {
             .ok_or("请先在运行 Hub 的 Linux 系统上配置 Agent 运行目录")?;
         if method == "agent.web.close" {
             let id = parse::<super::Id>(p)?.id;
-            if !self.web.as_ref().is_some_and(|w| w.id == id) {
-                return Err("工作区已更换".into());
-            }
-            if self.studio_busy() {
+            let index = self
+                .webs
+                .iter()
+                .position(|w| w.id == id)
+                .ok_or("工作区已更换")?;
+            if self.webs[index].busy.load(Ordering::Acquire) {
                 return Err("请先中断 FastAgent 任务或等待任务完成".into());
             }
-            self.close_web();
+            self.webs.remove(index);
             return Ok(self.state());
         }
         if self.work.is_some() {
@@ -395,13 +397,8 @@ impl Agents {
                 a.digest(&s.version)?;
                 if method == "agent.select" {
                     a.select(&root, &s.version)?;
-                    if self
-                        .web
-                        .as_ref()
-                        .is_some_and(|w| w.agent == s.agent && w.version != s.version)
-                    {
-                        self.close_web();
-                    }
+                    self.webs
+                        .retain(|w| w.agent != s.agent || w.version == s.version);
                     return Ok(self.state());
                 }
                 if !self.can_install(&a) {

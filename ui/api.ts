@@ -568,6 +568,7 @@ export type AgentState = {
   browser_installed?: boolean
   workspaces?: string[] | null
   web?: AgentWeb | null
+  webs?: AgentWeb[]
   surface_port?: number
   enabled: boolean
   agents: AgentInfo[]

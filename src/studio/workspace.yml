@@ -1,6 +1,3 @@
-- id: workspace-controller
-  config:
-    documentsDirectory: !!js process.cwd()
 - id: preset-standard
   config:
     id: standard

@@ -217,18 +217,14 @@ impl Agents {
         }
         // FastAgent reads the file anew per turn. Only a change in whether it
         // has the environment at all requires a new Studio process.
-        if had != self.tools.bundle.is_some()
-            && self.web.as_ref().is_some_and(|w| w.agent == "fastagent")
-        {
+        if had != self.tools.bundle.is_some() && self.webs.iter().any(|w| w.agent == "fastagent") {
             self.tools.reconnect = true;
         }
         self.settle_media()
     }
     pub(in crate::studio) fn settle_media(&mut self) {
         if self.tools.reconnect && !self.studio_busy() {
-            if self.web.as_ref().is_some_and(|w| w.agent == "fastagent") {
-                self.close_web()
-            }
+            self.webs.retain(|w| w.agent != "fastagent");
             self.tools.reconnect = false;
         }
         if self.tools.check.as_ref().is_some_and(|j| j.is_finished()) {

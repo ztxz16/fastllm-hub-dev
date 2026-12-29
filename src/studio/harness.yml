@@ -1,4 +1,7 @@
 # Overrides for the official Web profile. Web presets own their own tool lists.
+- id: workspace-controller
+  config:
+    documentsDirectory: !!js process.cwd()
 - id: client-hmr
   disabled: true
 - id: ui-deliverables

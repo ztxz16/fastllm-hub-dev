@@ -1,4 +1,52 @@
-import type { LaunchOptions, MediaOptions } from './api'
+import type { LaunchOptions, LaunchPlan, MediaOptions } from './api'
+
+export const draftMethods: Record<string, string> = {
+  dflash2: 'DFlash2',
+  dspark: 'DSpark',
+  dfly: 'DFly2.1',
+}
+
+export function draftName(p: LaunchPlan) {
+  if (!p.draft_tokens || p.speculative === 'off') return '无推测'
+  const method = draftMethods[p.speculative] ?? p.speculative.toUpperCase()
+  if (p.draft_mode === 'dynamic') return method + ' 动态 ≤ ' + p.draft_tokens
+  if (p.draft_mode === 'threshold') return method + ' 阈值 ' + p.threshold + ' ≤ ' + p.draft_tokens
+  if (p.draft_mode === 'limited') return method + ' 动态受限'
+  return method + (p.draft_mode === 'fixed' ? ' 固定 × ' : ' × ') + p.draft_tokens
+}
+
+// Keep saved presets and hand-written CLI flags on the same Launch v1 fields.
+export function draftSetting(o: LaunchOptions, muse: boolean) {
+  if (o.speculative === 'off' || o.vision === 'on') return 'off'
+  if ((muse && o.draft_tokens) || o.threshold === '0') return 'fixed'
+  if (o.threshold && o.threshold !== 'auto') return 'threshold'
+  if (o.profile === 'api' && (!o.speculative || o.speculative === 'auto') && !o.draft_tokens) return 'auto'
+  return 'dynamic'
+}
+
+export function withDraftSetting(
+  options: LaunchOptions,
+  mode: string,
+  muse: boolean,
+  method: LaunchOptions['speculative'],
+  width: number,
+) {
+  const next = { ...options }
+  delete next.threshold
+  if (mode === 'off' || mode === 'auto') {
+    delete next.draft_tokens
+    next.speculative = mode
+    return next
+  }
+  next.speculative = method
+  if (muse) {
+    // Passing even the default width explicitly pins a single graph.
+    if (mode === 'dynamic') delete next.draft_tokens
+    else next.draft_tokens = options.draft_tokens || width
+  } else if (mode === 'fixed') next.threshold = '0'
+  else if (mode === 'threshold') next.threshold = '0.2'
+  return next
+}
 
 type Resources = Pick<LaunchOptions, 'devices' | 'gpu_mib' | 'host_mib'>
 

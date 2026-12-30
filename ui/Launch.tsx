@@ -11,17 +11,18 @@ import {
   type LaunchPreview,
   type LaunchPlan,
 } from './api'
-import { isResourceError, resourceLimits, resourceSummary } from './launchResources'
+import {
+  draftMethods, draftName, draftSetting, isResourceError, resourceLimits, resourceSummary, withDraftSetting,
+} from './launchResources'
 import { useLaunchArgs } from './LaunchArgs'
 import { optionsKey } from './Library'
 import './launch.css'
 import { benchOptions, planChanges, shareCode, type SharedLaunch } from './share'
 
 const profiles = {
-  auto: ['日常对话', '自动上下文优先使用 128K，资源不足时降低。'],
-  agent: ['Agent', '自动上下文优先使用 128K，开启前缀缓存以复用多轮对话。'],
-  api: ['多并发', '优先满足并发需求，再争取 128K 上下文。默认关闭推测解码。'],
+  auto: ['高速', '优先单路响应速度，目标上下文 128K。默认开启前缀缓存和动态推测解码。'],
   long: ['长上下文', '优先使用模型支持的最长上下文，资源不足时自动缩短。'],
+  api: ['多并发', '优先满足并发需求，再争取 128K 上下文。默认关闭推测解码。'],
 } as const
 const names: Record<string, string> = {
   auto: '自动',
@@ -37,9 +38,7 @@ const names: Record<string, string> = {
   mmap: '文件映射',
   native: '原生',
   single: '单卡',
-  dflash2: 'DFlash2',
-  dspark: 'DSpark',
-  dfly: 'DFly2.1',
+  ...draftMethods,
 }
 const label = (v: string) => names[v] ?? v.toUpperCase()
 const gib = (n: number) => (n / 1024).toFixed(1) + ' GiB'
@@ -169,48 +168,48 @@ export function LaunchPanel({
     })
   const desc = last?.description
   const limits = desc?.limits
-  const profile =
-    options.profile && options.profile !== 'chat' && Object.hasOwn(profiles, options.profile)
-      ? options.profile
-      : 'auto'
+  const profile = options.profile === 'long' || options.profile === 'api' ? options.profile : 'auto'
   const devices = options.devices ?? []
   const vision = options.vision === 'on'
   const qwen = model.engine === 'fastq4'
+  const stacked = qwen && model.quant === 'BF16'
   const hy = model.engine === 'fasthy4flash'
   const nano = model.engine === 'fastnano'
   const hybrid = hy || (model.engine !== 'fastmuse' && limits?.experts !== false)
   const supported =
     last?.hardware.filter((g) => !desc?.sm || g.sm === desc.sm || desc.supported_sms?.includes(g.sm)) ?? []
   const parallel = desc?.parallel.filter((p) =>
-    (model.engine !== 'fastmuse' || model.quant === 'W8A8') && !(hy && model.quant.startsWith('GGUF') && p === 'pp'),
+    !stacked && (model.engine !== 'fastmuse' || model.quant === 'W8A8') && !(hy && model.quant.startsWith('GGUF') && p === 'pp'),
   ) ?? []
   const single =
     !!last &&
     (!parallel.length ||
       supported.length < 2 ||
-      (qwen && (options.memory === 'strict' || !!options.resident)))
+      (qwen && (options.memory === 'strict' || !!options.resident || options.engram === 'cpu')))
   const dual = devices.length === 2 || (options.parallel && options.parallel !== 'auto')
   const museGguf = model.engine === 'fastmuse' && model.quant.startsWith('GGUF')
   const precisions = desc?.precision.filter((p) => {
     if (museGguf) return p === 'bf16' || p === 'a8'
-    if (model.quant.startsWith('GGUF')) return false
+    if (stacked || model.quant.startsWith('GGUF')) return false
     if (model.engine === 'fastmuse') return model.quant === 'FP8 Block' && p === 'fp8'
     return !qwen || (model.quant === 'FP8' ? p === 'fp8' : p !== 'fp8')
   })
   const methods =
     desc?.speculative.filter((m) => {
-      if (m === 'dflash2') return last?.dflash !== false && (qwen || last?.draft_limit !== 0)
+      if (m === 'dflash2') return !stacked && last?.dflash !== false && (qwen || last?.draft_limit !== 0)
       if (last?.draft_limit === 0) return false
       if (m === 'dfly') return options.parallel !== 'pp' && (options.concurrency || 1) === 1
       return !(nano && options.parallel === 'pp')
     }) ?? []
   const selectedDraft =
     options.speculative && !['auto', 'off'].includes(options.speculative) ? options.speculative : undefined
-  const canDraft =
-    !vision &&
-    options.speculative !== 'off' &&
-    (selectedDraft ? methods.includes(selectedDraft) : !!last?.draft_limit && methods.length > 0)
-  const width = selectedDraft === 'dflash2' ? 7 : last?.draft_limit || limits?.draft_tokens || 8
+  const muse = model.engine === 'fastmuse'
+  const canDraft = !vision && (selectedDraft ? methods.includes(selectedDraft) : methods.length > 0)
+  const draftMode = draftSetting(options, muse)
+  const flashOnly = qwen && last?.draft_limit === 0 && methods.includes('dflash2')
+  const width = selectedDraft === 'dflash2' || flashOnly ? 7 : last?.draft_limit || limits?.draft_tokens || 8
+  const showWidth = !!options.draft_tokens ||
+    (canDraft && draftMode !== 'off' && draftMode !== 'auto' && (!muse || draftMode === 'fixed'))
   const maxChunk = limits?.chunk ?? (nano ? 4096 : model.engine === 'fastdsv41' ? 65536 : 131072)
   const limitsSummary = resourceSummary(options)
   const budget = resourceLimits(options)
@@ -221,6 +220,7 @@ export function LaunchPanel({
     [
       'parallel',
       'offload',
+      'speculative',
       'draft_tokens',
       'threshold',
       'memory',
@@ -235,13 +235,8 @@ export function LaunchPanel({
   const goal = preview?.target
   const canVision = limits?.vision && !model.quant.startsWith('GGUF') && last?.weights_mib?.vision !== 0
   const maxContext = last?.max_context || 1048576
-  const maxBatch = limits?.concurrency ?? 128
+  const maxBatch = stacked ? 1 : limits?.concurrency ?? 128
   const maxThreads = limits?.threads ?? 256
-  const draftName = (p: LaunchPlan) => {
-    if (!p.draft_tokens) return '关闭'
-    const dynamic = model.engine === 'fastmuse' && !options.draft_tokens
-    return label(p.speculative) + (dynamic ? ' ≤ ' : ' × ') + p.draft_tokens
-  }
   function checkSettings() {
     if ([options.gpu_mib, options.host_mib].some((v) => v != null && !Number.isInteger(v)))
       return '预算需精确到整数 MiB，请调整数值或切换到 MiB。'
@@ -295,6 +290,7 @@ export function LaunchPanel({
   }
   function patch(key: keyof LaunchOptions, value: string | number | number[]) {
     const next: LaunchOptions = { ...options, [key]: value }
+    if (key === 'draft_tokens' && value && flashOnly) next.speculative = 'dflash2'
     if (key === 'vision' && vision !== (value === 'on')) {
       if (value === 'on') {
         const { concurrency, prefix_cache, speculative, draft_tokens, threshold } = options
@@ -313,6 +309,12 @@ export function LaunchPanel({
       delete next.draft_tokens
     }
     edit(next, false)
+  }
+  function changeDraft(mode: string) {
+    // Concurrency defaults to no draft. A manual opt-in needs a concrete method.
+    const pin = profile === 'api' || (flashOnly && mode !== 'dynamic')
+    const method = selectedDraft ?? (pin ? (methods[0] as LaunchOptions['speculative']) : 'auto')
+    edit(withDraftSetting(options, mode, muse, method, plan?.draft_tokens || width), false)
   }
   const updateBeforeStart = index === 0 && !!editing?.name &&
     (name.trim() !== editing.name || optionsKey(editing.options) !== optionsKey(options))
@@ -433,7 +435,7 @@ export function LaunchPanel({
       >
         {Array.from(new Set(['auto', ...values, String(options[key] ?? 'auto')])).map((v) => (
           <option key={v} value={v}>
-            {label(v)}
+            {key === 'engram' && qwen && v === 'mmap' ? '磁盘按需读取' : label(v)}
             {v !== 'auto' && !values.includes(v) ? '（不可用）' : ''}
           </option>
         ))}
@@ -585,14 +587,14 @@ export function LaunchPanel({
                 </button>
               )}
               <div className="lp-section">
-                <strong>使用场景</strong>
+                <strong>自动方案</strong>
                 <button className="fh-text" onClick={reset} disabled={!custom && profile === 'auto'}>
                   {limitsSummary ? '参数恢复自动' : '全部恢复自动'}
                 </button>
               </div>
-              <div className="lp-tabs" role="group" aria-label="使用场景">
+              <div className="lp-tabs" role="group" aria-label="自动方案">
                 {Object.entries(profiles).map(([key, [title]]) => (
-                  <button key={key} aria-pressed={profile === key} onClick={() => patch('profile', key)}>
+                  <button key={key} disabled={stacked && key === 'api'} aria-pressed={profile === key} onClick={() => patch('profile', key)}>
                     {title}
                   </button>
                 ))}
@@ -636,7 +638,19 @@ export function LaunchPanel({
               </div>
               <div className="lp-fields lp-common">
                 {field('prefix_cache', '前缀缓存', ['on', 'off'])}
-                {field('speculative', '推测解码', ['off', ...methods])}
+                <label>
+                  推测解码
+                  <select aria-label="推测解码" value={draftMode} disabled={vision}
+                    onChange={(e) => changeDraft(e.target.value)}>
+                    {profile === 'api' && <option value="auto">自动（关闭）</option>}
+                    <option value="dynamic" disabled={!canDraft}>动态推测解码</option>
+                    <option value="fixed" disabled={!canDraft}>固定草稿长度</option>
+                    {(!muse || draftMode === 'threshold') && (
+                      <option value="threshold" disabled={!canDraft || limits?.threshold === false}>固定置信阈值</option>
+                    )}
+                    <option value="off">关闭</option>
+                  </select>
+                </label>
                 {museGguf && (!!precisions?.length || options.precision) &&
                   field('precision', '激活精度', precisions)}
                 {(canVision || vision || options.vision === 'off') &&
@@ -649,22 +663,23 @@ export function LaunchPanel({
                     (options.parallel && options.parallel !== 'auto')) &&
                     field('parallel', '双卡并行', single ? [] : parallel)}
                   {hybrid && field('offload', '专家放置', ['allow', 'deny'])}
-                  {(canDraft || !!options.draft_tokens) && number('draft_tokens', '草稿长度', '自动', width)}
-                  {((canDraft && limits?.threshold !== false) ||
-                    (options.threshold && options.threshold !== 'auto')) &&
-                    field('threshold', '草稿阈值', ['0', '0.1', '0.2', '0.3', '0.5'])}
-                  {((desc && desc.memory.length > 1 && !(qwen && dual)) ||
+                  {draftMode !== 'off' && (methods.length > 1 || selectedDraft) &&
+                    field('speculative', '推测方式', methods)}
+                  {showWidth &&
+                    number('draft_tokens', draftMode === 'fixed' ? '草稿长度' : '草稿长度上限', '自动', width)}
+                  {draftMode === 'threshold' && field('threshold', '置信阈值', ['0.1', '0.2', '0.3', '0.5'])}
+                  {((desc && desc.memory.length > 1 && !stacked && !(qwen && dual)) ||
                     (options.memory && options.memory !== 'auto')) &&
                     field(
                       'memory',
                       '内存管理',
-                      qwen && (dual || !!options.resident) ? ['pooled'] : desc?.memory,
+                      stacked ? ['strict'] : qwen && (dual || !!options.resident) ? ['pooled'] : desc?.memory,
                     )}
                   {(!!desc?.kv.length || (options.kv && options.kv !== 'auto')) &&
                     field('kv', 'KV 格式', desc?.kv)}
                   {!museGguf && (!!precisions?.length || (options.precision && options.precision !== 'auto')) &&
                     field('precision', '计算精度', precisions)}
-                  {((limits?.resident !== false && !(qwen && (dual || options.memory === 'strict'))) ||
+                  {((!stacked && limits?.resident !== false && !(qwen && (dual || options.memory === 'strict'))) ||
                     !!options.resident) &&
                     number('resident', 'GPU 常驻 KV · tokens')}
                   {number('chunk', '预填充分块', '自动', maxChunk)}
@@ -674,10 +689,11 @@ export function LaunchPanel({
                     '自动',
                     maxThreads,
                   )}
-                  {(desc?.engram || (options.engram && options.engram !== 'auto')) &&
-                    field('engram', 'Engram', desc?.engram)}
+                  {((desc?.engram && !(qwen && (dual || model.quant.startsWith('GGUF')))) ||
+                    (options.engram && options.engram !== 'auto')) &&
+                    field('engram', qwen ? 'N-gram' : 'Engram', desc?.engram)}
                 </div>
-                {desc?.speculative.includes('dflash2') && !methods.includes('dflash2') && (
+                {!stacked && desc?.speculative.includes('dflash2') && !methods.includes('dflash2') && (
                   <small>安装匹配的 DFlash2 草稿后可启用该方式。</small>
                 )}
                 {hy && !vision && !!last?.draft_limit && (
@@ -802,9 +818,33 @@ export function LaunchPanel({
                   <small>
                     系统内存预计 {gib(plan.estimate_mib.host)} / {gib(preview.host_mib)} · 前缀缓存
                     {plan.prefix_cache ? '开启' : '关闭'}
+                    {model.engine === 'fastdsv41' && plan.mode === 'hybrid' &&
+                      ' · 专家缓存合计 ' + gib(plan.estimate_mib.expert_cache * preview.devices.length)}
+                    {qwen && plan.engram && ' · N-gram ' + (plan.engram === 'cpu' ? '常驻内存' : '按需读取')}
+                    {qwen && plan.precision === 'w4a8' && ' · 专家预填充 W4A8'}
                     {museGguf && plan.precision !== 'auto' && ' · 激活 ' + label(plan.precision)}
                   </small>
                 </div>
+                {draftMode === 'dynamic' && !plan.draft_tokens && (
+                  <small className="lp-notice">
+                    {methods.length ? '当前资源或布局无法启用推测，本方案使用普通解码。'
+                      : '缺少可用草稿或当前配置不支持推测，本方案使用普通解码。'}
+                  </small>
+                )}
+                {plan.draft_mode === 'limited' && (
+                  <small className="lp-notice">DSpark 动态选宽需要单并发混推、单卡或双卡 TP，草稿上限为 2 至 7。</small>
+                )}
+                {plan.speculative === 'dfly' && (
+                  <small className="lp-notice">DFly 仅在贪心解码时生效。使用随机采样时会回到普通解码。</small>
+                )}
+                {stacked && (
+                  <small className="lp-notice">BF16 专家加载为 FP16。当前支持单卡、单并发和严格内存模式。</small>
+                )}
+                {qwen && model.quant === 'NVFP4' && plan.precision === 'w4a4' && (
+                  <small className="lp-notice">
+                    专家预填充使用 W4A4，可能影响精度。可在高级参数中改用 W4A8。SM120 默认将适用的投影权重加载为 FP8，原文件保持不变。
+                  </small>
+                )}
                 {(plan.mode === 'hybrid' ||
                   (goal &&
                     (goal.model_limited ||
@@ -837,7 +877,7 @@ export function LaunchPanel({
                           <b>{i ? '备选 ' + i : '推荐'}</b>
                           <span>
                             {tokens(p.context)} · {p.concurrency} 并发 ·{' '}
-                            {p.draft_tokens ? draftName(p) : '无推测'}
+                            {draftName(p)}
                           </span>
                           <span>{p.mode === 'hybrid' ? '混推' : 'GPU'}</span>
                         </button>

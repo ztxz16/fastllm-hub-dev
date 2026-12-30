@@ -27,7 +27,7 @@ Linux 节点的[模型库](spec/MODELS.md)支持 Qwen4 35B A3B、[Muse Glimmer 1
 ```sh
 fastllm-hub list
 fastllm-hub run muse --context 16K --concurrency 2 --dry-run
-fastllm-hub run qwen4 --profile agent --context 64K --concurrency 2 --dry-run
+fastllm-hub run qwen4 --profile api --context 64K --concurrency 2 --dry-run
 fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 ```
 

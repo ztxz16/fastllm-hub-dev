@@ -138,11 +138,13 @@ export type LaunchPlan = {
   prefix_cache: boolean
   speculative: string
   draft_tokens: number
+  draft_mode?: 'off' | 'dynamic' | 'fixed' | 'threshold' | 'limited'
   threshold: string
   mode: 'gpu' | 'hybrid'
   memory: string
   kv: string
   precision: string
+  engram?: 'cpu' | 'mmap'
   parallel: string
   chunk: number
   resident: number

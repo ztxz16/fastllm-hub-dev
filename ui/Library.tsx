@@ -28,7 +28,7 @@ import {
   type StudioState,
 } from './api'
 import { TransferProgress } from './Downloads'
-import { resourceSummary } from './launchResources'
+import { draftName, resourceSummary } from './launchResources'
 import './library.css'
 
 export function useLaunchPresets(visible: boolean, online: boolean) {
@@ -69,7 +69,7 @@ export function useLaunchPresets(visible: boolean, online: boolean) {
   return { presets, loaded, error, update, reload: () => refresh((n) => n + 1) }
 }
 
-const profiles = { auto: '日常对话', chat: '日常对话', api: '多并发', agent: 'Agent', long: '长上下文' }
+const profiles = { auto: '高速', chat: '高速', agent: '高速', long: '长上下文', api: '多并发' }
 const tokens = (v: number) => (v === 1048576 ? '1M' : v % 1024 ? v.toLocaleString() : v / 1024 + 'K')
 function summary(o: LaunchOptions) {
   return [
@@ -316,6 +316,7 @@ export function LibraryHome({
             [
               engine.context ? tokens(engine.context) + ' 上下文' : '',
               engine.concurrency ? engine.concurrency + ' 并发' : '',
+              engine.plan && draftName(engine.plan),
               engine.device,
             ]
               .filter(Boolean)

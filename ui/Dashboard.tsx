@@ -281,10 +281,12 @@ function Hardware({ data }: { data?: Metrics }) {
           {spec && spec.method !== 'none' && (
             <div>
               <strong>
-                {spec.method.toUpperCase()} 接受率 {pct(spec.accepted, spec.proposed)}
+                {spec.method.toUpperCase()}{' '}
+                {spec.proposed == null ? '未上报草稿统计' : spec.proposed === 0 ? '尚未生成草稿' : '接受率 ' + pct(spec.accepted, spec.proposed)}
               </strong>
               <span>
-                接受 {number(spec.accepted)} / {number(spec.proposed)}
+                {spec.proposed == null ? '无法确认推测是否生效' : spec.proposed === 0
+                  ? '本次启动还没有推测记录' : '接受 ' + number(spec.accepted) + ' / ' + number(spec.proposed)}
               </span>
               <span>最近解码批量 {number(native.batch.last_decode)}</span>
             </div>

@@ -59,7 +59,7 @@ import { useAdvice } from './ModelFit'
 import { LibraryHome, RunningModels, useLaunchPresets, type LaunchEntry } from './Library'
 import { activeDownload, InstallPlan, type FileCommand } from './Downloads'
 import type { SharedLaunch } from './share'
-import { isResourceError, nextTitle } from './launchResources'
+import { draftName, isResourceError, nextTitle } from './launchResources'
 import type { Entry } from '../vendor/fastllm-bench/core/catalog.js'
 import { useReplay } from './useReplay'
 import './studio.css'
@@ -1410,11 +1410,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
                                 ' · ' +
                                   (engine.plan.mode === 'gpu' ? 'GPU 计算' : '混合推理') +
                                   ' · ' +
-                                  (engine.plan.speculative === 'off'
-                                    ? '无推测'
-                                    : engine.plan.speculative.toUpperCase() +
-                                      ' × ' +
-                                      engine.plan.draft_tokens)}
+                                  draftName(engine.plan)}
                             </span>
                             {!engine?.attached && (
                               <button

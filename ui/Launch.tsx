@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Cpu, LoaderCircle, Play, RefreshCw, Save } from 'lucide-react'
+import { Cpu, LoaderCircle, Play, RefreshCw, Save } from 'lucide-react'
+import { CopyButton } from './CopyButton'
 import {
   call,
   fixedLaunchOptions,
@@ -137,7 +138,6 @@ export function LaunchPanel({
   const storage = 'fastllm-hub.launch.v1.' + model.id
   const [legacy] = useState(() => loadPresets(storage))
   const [pending, setPending] = useState(false)
-  const [clipboard, setClipboard] = useState<{ command: string; ok: boolean }>()
   const suggestedName = editing?.name || suggestedTitle || model.name
   const [name, setName] = useState(suggestedName)
   const [storageError, warn] = useState('')
@@ -382,18 +382,6 @@ export function LaunchPanel({
       {editing?.name ? '保存修改' : '保存启动项'}
     </button>
   )
-  async function copyCommand(line: string) {
-    try {
-      await navigator.clipboard.writeText(line)
-      setClipboard({ command: line, ok: true })
-      setTimeout(
-        () => setClipboard((value) => (value?.command === line && value.ok ? undefined : value)),
-        2000,
-      )
-    } catch {
-      setClipboard({ command: line, ok: false })
-    }
-  }
   useEffect(() => {
     let live = true
     let stop: (() => void) | undefined
@@ -966,35 +954,8 @@ export function LaunchPanel({
               <summary>启动命令与分享</summary>
               {command && <pre>{command}</pre>}
               <div className="lib-actions">
-                {[code, command].map(
-                  (line) =>
-                    line && (
-                      <button key={line} className="fh-btn" title={line} onClick={() => copyCommand(line)}>
-                        {clipboard?.command === line && clipboard.ok ? (
-                          <>
-                            <Check />
-                            已复制
-                          </>
-                        ) : (
-                          <>
-                            <Copy />
-                            {line === code ? '复制配置码' : '复制命令'}
-                          </>
-                        )}
-                      </button>
-                    ),
-                )}
-                {clipboard && !clipboard.ok && [code, command].includes(clipboard.command) && (
-                  <textarea
-                    className="lp-command"
-                    aria-label="已选中，请手动复制"
-                    readOnly
-                    value={clipboard.command}
-                    autoFocus
-                    onFocus={(e) => e.target.select()}
-                    onClick={(e) => e.currentTarget.select()}
-                  />
-                )}
+                {code && <CopyButton key={code} className="fh-btn" value={code} label="复制配置码" manualFallback />}
+                {command && <CopyButton key={command} className="fh-btn" value={command} label="复制命令" manualFallback />}
               </div>
             </details>
           )}

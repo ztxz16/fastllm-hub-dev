@@ -87,11 +87,22 @@ export function nextTitle(base: string, existing: string[]) {
   }
 }
 
-// Only show explicit overrides. Auto-selected hardware and plan values stay automatic.
+// Only export portable Launch v1 fields. Never serialize an entry's path, ID,
+// credentials or the raw command pasted into the editor.
+const launchKeys = new Set<string>([
+  'engine', 'devices', 'gpu_mib', 'host_mib', 'profile', 'context', 'concurrency',
+  'speculative', 'vision', 'threshold', 'draft_tokens', 'prefix_cache', 'offload',
+  'memory', 'kv', 'precision', 'parallel', 'engram', 'chunk', 'threads', 'resident',
+  'generate_only', 'vae_precision',
+] satisfies (keyof LaunchOptions | keyof MediaOptions)[])
+
 export function launchFlags(options: LaunchOptions | MediaOptions) {
   const lines: string[] = []
   for (const [key, value] of Object.entries(options)) {
+    if (!launchKeys.has(key)) continue
     if (value == null || value === 'auto' || value === 0 || value === false || String(value) === '') continue
+    // Launch v1 has only enum tokens, numbers, booleans and numeric device IDs.
+    if (!/^[a-z0-9]+(?:[.,][0-9]+)*$/i.test(String(value))) continue
     const flag = key === 'gpu_mib' ? 'gpu-memory' : key === 'host_mib' ? 'host-memory' : key.replaceAll('_', '-')
     let raw = value === true ? 'on' : String(value)
     if (typeof value === 'number' && value % 1024 === 0) {

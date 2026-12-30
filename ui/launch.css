@@ -196,6 +196,13 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.lp-args .lp-section {
+  min-height: 32px;
+  margin-bottom: 0;
+}
+.fh .lp-args > textarea {
+  margin: 0;
+}
 .fh .lp-args textarea,
 .lp-args pre {
   display: block;
@@ -452,9 +459,15 @@
 .lp-foot small {
   flex: 1;
 }
-.lp-command {
+.fh-manual-copy {
   flex: 1 0 100%;
   order: 1;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.fh-manual-copy textarea {
+  width: 100%;
   min-height: 5rem;
   padding: 8px;
   font: 12px/1.5 monospace;

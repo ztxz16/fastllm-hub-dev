@@ -1,5 +1,6 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useState } from 'react'
 import { call, type LaunchOptions, type MediaOptions } from './api'
+import { CopyButton } from './CopyButton'
 import { launchFlags } from './launchResources'
 
 type Tab = 'form' | 'resources' | 'args'
@@ -13,9 +14,11 @@ export function useLaunchArgs<T extends LaunchOptions | MediaOptions>(
   media = false,
 ) {
   const [tab, switchTo] = useState<Tab>(startWithResources ? 'resources' : 'form')
+  const field = useId()
   const [text, setText] = useState('')
   const [pending, wait] = useState(false)
   const [error, fail] = useState('')
+  const flags = launchFlags(options)
   const blocked = pending || !!error
   const parsed = useEffectEvent((value: T) => {
     apply(value)
@@ -42,7 +45,7 @@ export function useLaunchArgs<T extends LaunchOptions | MediaOptions>(
 
   function select(next: Tab) {
     if (next === tab || blocked) return
-    if (next === 'args') setText(launchFlags(options))
+    if (next === 'args') setText(flags)
     switchTo(next)
   }
   const picker = (
@@ -54,33 +57,36 @@ export function useLaunchArgs<T extends LaunchOptions | MediaOptions>(
       ))}
     </div>
   )
+  const portable = flags || (media ? '--devices auto' : '--profile speed')
   const example = media ? '--gpu-memory 36G\n--generate-only on' : '--context 128K\n--concurrency 2\n--prefix-cache on'
   const editor = tab === 'args' && (
     <div className="lp-args">
-      <label>
-        启动参数
-        <textarea
-          aria-label="启动参数"
-          spellCheck={false}
-          autoCapitalize="off"
-          autoComplete="off"
-          rows={7}
-          value={text}
-          placeholder={example}
-          onChange={(e) => {
-            setText(e.target.value)
-            fail('')
-            wait(true)
-          }}
-        />
-      </label>
+      <div className="lp-section">
+        <label htmlFor={field}>启动参数</label>
+        {!blocked && <CopyButton key={portable} value={portable} label="复制参数" manualFallback />}
+      </div>
+      <textarea
+        id={field}
+        aria-label="启动参数"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoComplete="off"
+        rows={7}
+        value={text}
+        placeholder={example}
+        onChange={(e) => {
+          setText(e.target.value)
+          fail('')
+          wait(true)
+        }}
+      />
       {error ? (
         <div role="alert">
           {error}
           <button
             className="fh-text"
             onClick={() => {
-              setText(launchFlags(options))
+              setText(flags)
               fail('')
             }}
           >
@@ -89,13 +95,15 @@ export function useLaunchArgs<T extends LaunchOptions | MediaOptions>(
         </div>
       ) : (
         <small>
-          {pending ? '正在校验参数…' : '空格或换行分隔。与表单同步，未填写的参数使用自动设置。'}
+          {pending ? '正在校验参数…' : '在另一台机器上选好同款模型，粘贴参数即可，无需填写文件路径。'}
+          {!pending && !!options.devices?.length && ' 已指定显卡，请核对接收方的 GPU 编号。'}
         </small>
       )}
       <details>
         <summary>参数示例</summary>
         <pre>{example}</pre>
         <small>
+          参数用空格或换行分隔，留空使用自动设置。
           {media
             ? '可用 --devices 选卡，支持的模型可指定 --vae-precision 和 --parallel。'
             : '可粘贴此模型的 Hub 启动命令。服务端口由 Hub 管理。'}

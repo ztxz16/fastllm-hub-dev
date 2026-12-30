@@ -835,7 +835,7 @@ export function LaunchPanel({
                   <small className="lp-notice">DSpark 动态选宽需要单并发混推、单卡或双卡 TP，草稿上限为 2 至 7。</small>
                 )}
                 {plan.speculative === 'dfly' && (
-                  <small className="lp-notice">DFly 仅在贪心解码时生效。使用随机采样时会回到普通解码。</small>
+                  <small className="lp-notice">DFly 支持贪心解码。新版引擎在专家位置固定时也支持随机采样，动态交换专家时采样会回到普通解码。</small>
                 )}
                 {stacked && (
                   <small className="lp-notice">BF16 专家加载为 FP16。当前支持单卡、单并发和严格内存模式。</small>

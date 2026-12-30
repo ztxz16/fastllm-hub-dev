@@ -18,6 +18,8 @@ fastllm-hub run hy4.1-flash --context 4K --concurrency 1 --speculative dfly --dr
 fastllm-hub serve hy4.1-flash --context 4K --concurrency 1 --speculative dfly --draft-tokens 4
 ```
 
-DFly2.1 支持单请求贪心验证，候选数为 1 到 7，不能与流水线并行组合。多并发时可使用 `--speculative off`。图片模式须由引擎声明能力，使用非 GGUF 权重，并指定 `--vision on --concurrency 1 --prefix-cache off --speculative off`。
+DFly2.1 仅支持单请求，候选数为 1 到 7，不能与流水线并行组合。支持贪心验证。自引擎提交 `72cf5d2` 起，静态专家放置也支持采样验证。动态交换专家时的采样、带语法约束或要求返回 `logprobs` 的请求会使用普通解码。
+
+多并发时可使用 `--speculative off`。图片模式须由引擎声明能力，使用非 GGUF 权重，并指定 `--vision on --concurrency 1 --prefix-cache off --speculative off`。
 
 模型库给出的内存值是下载前估算。混推时专家权重可以分布在 GPU 和主存，映射文件的实际占用会受访问量与操作系统页缓存影响。启动前请以已安装引擎针对实际设备和权重生成的方案为准。

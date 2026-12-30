@@ -4,7 +4,7 @@
 
 ## Linux x86_64
 
-运行 `nvidia-smi --query-gpu=name,compute_cap --format=csv` 查看显卡计算能力。例如 8.6 对应文件名中的 `sm86`，12.0 对应 `sm120`。只需下载与目标显卡匹配的一个包。SM70 使用 CUDA 12 运行库，其余使用 CUDA 13。FastDSV41 目前仅随 SM120 包提供。
+运行 `nvidia-smi --query-gpu=name,compute_cap --format=csv` 查看显卡计算能力。例如 8.6 对应文件名中的 `sm86`，12.0 对应 `sm120`。只需下载与目标显卡匹配的一个包。SM70 使用 CUDA 12 运行库，其余使用 CUDA 13。FastDSV41 目前仅随 SM120 包提供。FastMAGI2 需要 SM80 或更新架构，生成视频需要另行安装支持 libx264 和 AAC 的 FFmpeg。
 
 将完整目录解压到当前用户可写的位置，在目录内运行 `./fastllm-hub serve 17861`，使用浏览器打开 http://127.0.0.1:17861/ 。保留目录结构。包中已安装适配该架构的文本和媒体引擎、共享 GPU 运行库，以及 FastAgent、Codex、DeepSeek Harness、OpenCode 和 Node.js。首次启动无需联网安装这些组件。模型权重、账号凭据和可选浏览器需另行准备。
 

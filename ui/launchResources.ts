@@ -96,7 +96,7 @@ export function launchFlags(options: LaunchOptions | MediaOptions) {
     let raw = value === true ? 'on' : String(value)
     if (typeof value === 'number' && value % 1024 === 0) {
       if (key.endsWith('_mib')) raw = value / 1024 + 'G'
-      else if (['context', 'chunk', 'resident'].includes(key)) raw = value / 1024 + 'K'
+      else if (['context', 'chunk', 'resident'].includes(key)) raw = value === 1048576 ? '1M' : value / 1024 + 'K'
     }
     lines.push('--' + flag + ' ' + raw)
   }

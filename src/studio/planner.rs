@@ -484,6 +484,58 @@ struct Preview {
     input: Value,
     devices: Vec<Gpu>,
 }
+
+// One metadata-only comparison for the winning device layout. Keep it outside
+// plans: those must still exactly match the engine's re-probe before launch.
+fn compare_kvmem(input: &Value, view: &mut Value, probe: impl FnOnce(&Value) -> Result<Value>) {
+    let Some(plans) = view["plans"].as_array().filter(|p| !p.is_empty()) else {
+        return;
+    };
+    let first = &plans[0];
+    if first["resident"].as_u64().unwrap_or(0) == 0 {
+        return;
+    }
+    let mut full = input.clone();
+    full["resident"] = json!(0);
+    for key in ["context", "concurrency", "memory", "chunk"] {
+        full[key] = first[key].clone();
+    }
+    // Full device KV can exceed the budget. Missing comparisons are not errors.
+    let Ok(baseline) = probe(&full) else { return };
+    let Some(candidates) = baseline["plans"].as_array() else {
+        return;
+    };
+    let compare = |plan: &Value| -> Option<Value> {
+        let other = candidates.iter().find(|b| {
+            b["resident"] == 0
+                && [
+                    "context",
+                    "concurrency",
+                    "chunk",
+                    "memory",
+                    "kv",
+                    "precision",
+                    "parallel",
+                    "speculative",
+                    "draft_tokens",
+                    "prefix_cache",
+                    "engram",
+                ]
+                .iter()
+                .all(|&key| b[key] == plan[key])
+        })?;
+        let now = &plan["estimate_mib"];
+        let before = &other["estimate_mib"];
+        let saved = before["kv"].as_u64()?.checked_sub(now["kv"].as_u64()?)?;
+        let host = now["host"]
+            .as_i64()?
+            .checked_sub(before["host"].as_i64()?)?;
+        Some(json!({"kv_saved_mib":saved,"host_delta_mib":host}))
+    };
+    let impact: Vec<_> = plans.iter().map(compare).collect();
+    view["kvmem"] = json!(impact);
+}
+
 const MAX_CONTEXT: u64 = 1 << 20; // Launch v1 token limit.
 
 // Enforce the cross-engine contract even when a separately upgraded binary
@@ -823,6 +875,9 @@ fn plan(
     model.check_activation(opts.precision.as_deref())?;
     let desc = describe(&program, kind, &model.family)?;
     model.check_format(&desc)?;
+    if opts.resident > 0 && desc["limits"]["resident"] == false {
+        return Err("当前引擎不支持 KVMem，请将 GPU 常驻 KV 恢复自动。".into());
+    }
     if let Some(v @ ("bf16" | "a8")) = opts.precision.as_deref() {
         if !advertises(&desc, "precision", v) {
             return Err("当前 FastMuse 版本不支持选择激活精度，请更新引擎或切换到自动。".into());
@@ -1033,7 +1088,17 @@ fn plan(
             break;
         }
     }
-    best.ok_or_else(|| "没有可行的启动方案".into())
+    let mut best = best.ok_or("没有可行的启动方案")?;
+    if opts.resident > 0 {
+        compare_kvmem(&best.input, &mut best.view, |request| {
+            probe(
+                &program,
+                kind,
+                Some((&path, request, model.draft.as_deref())),
+            )
+        });
+    }
+    Ok(best)
 }
 type Job = thread::JoinHandle<Result<Preview>>;
 struct Entry {
@@ -1208,6 +1273,37 @@ impl Planner {
 mod tests {
     use super::*;
     const GPUS: &str = "0, GPU-aaaa, A, 24000, 18000, 8.9\n1, GPU-bbbb, B, 72000, 4000, 12.0";
+    #[test]
+    fn kvmem_compares_like_for_like_without_changing_launch_candidates() {
+        let input = json!({"cards":1,"resident":16384,"memory":"auto","context":0});
+        let plan = json!({"context":131072,"concurrency":1,"chunk":4096,"memory":"pooled",
+            "resident":16384,"draft_tokens":3,"estimate_mib":{"kv":456,"host":25292}});
+        let mut off = plan.clone();
+        off["draft_tokens"] = json!(0);
+        let mut view = json!({"plans":[plan,off]});
+        let original = view.clone();
+        let mut full = plan.clone();
+        full["resident"] = json!(0);
+        full["estimate_mib"] = json!({"kv":3144,"host":22604});
+        compare_kvmem(&input, &mut view, |request| {
+            assert_eq!(request["resident"], 0);
+            assert_eq!(request["memory"], "pooled");
+            assert_eq!(request["context"], 131072);
+            assert_eq!(request["concurrency"], 1);
+            assert_eq!(request["chunk"], 4096);
+            Ok(json!({"plans":[full]}))
+        });
+        assert_eq!(view["plans"], original["plans"]);
+        assert_eq!(
+            view["kvmem"],
+            json!([{"kv_saved_mib":2688,"host_delta_mib":2688},null])
+        );
+        let mut no_baseline = original.clone();
+        compare_kvmem(&input, &mut no_baseline, |_| Err("budget".into()));
+        assert_eq!(no_baseline, original);
+        compare_kvmem(&input, &mut json!({"plans":[full]}), |_| panic!());
+    }
+
     #[test]
     fn supported_sms_apply_to_planning_and_advice() {
         let desc = json!({"sm":120,"supported_sms":[86,89,120]});

@@ -190,6 +190,7 @@ export type LaunchPreview = {
   gpu_short_mib: number
   host_short_mib: number
   plans: LaunchPlan[]
+  kvmem?: ({ kv_saved_mib: number; host_delta_mib: number } | null)[]
   commands: string[]
 }
 export type StorageLocation = {

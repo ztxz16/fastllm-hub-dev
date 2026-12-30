@@ -52,7 +52,7 @@ fastllm-hub api status --connect 8000
 
 ```sh
 fastllm-hub help --chunk
-fastllm-hub help --resident
+fastllm-hub help --kvmem
 fastllm-hub help --threshold
 fastllm-hub run --help
 fastllm-hub help media
@@ -67,7 +67,7 @@ fastllm-hub help cli > CLI.md
 | 修改模型库位置、登记外部模型 | `storage library DIR`、`storage import PATH` |
 | 下载主模型和匹配草稿 | `downloads add MODEL --with-draft`，需要常驻节点 |
 | 新增启动项、调整资源限制 | `preset save NAME MODEL --devices 0 --gpu-memory 24G` |
-| 长上下文、限制 GPU 常驻 KV | `run qwen4 --context 128K --resident 16K --dry-run` |
+| 长上下文、限制 GPU 常驻 KV | `run qwen4 --context 128K --kvmem 16K --dry-run` |
 | 查看候选、复制启动命令 | `run MODEL --dry-run`，脚本可读取 `--json` 的 `commands` |
 | 启动、查看、卸载文本模型 | `run MODEL --preset NAME`、`ps`、`stop` |
 | 开关推理 API、查看密钥 | `api on`、`api off`、`api-key` |
@@ -207,10 +207,10 @@ fastllm-hub run qwen4 --prompt "用一句话介绍自己"
 
 | 参数 | 可用值 | 影响和建议 |
 |---|---|---|
-| `--context` | `auto` 或 2K～1M | 单请求上下文容量，包含模板、历史、输入和输出。自定义长度受模型上限与资源预算约束 |
+| `--context` | `auto` 或 2K～1M | 单请求上下文容量，包含模板、历史、输入和输出。界面快捷档为 64K、128K、256K、1M。自定义长度受模型上限与资源预算约束 |
 | `--concurrency` | `auto` 或 1～128 | 同时处理的请求数。提高可能增加吞吐，也会提高占用和单请求延迟。对话、Agent、API 共享容量 |
 | `--chunk` | `auto` 或 64～128K | 预填充每块的 token 数。可对比 512、2048、4096。大块可能提高 Prefill，也可能增大工作区和其他请求等待时间 |
-| `--resident` | `auto` 或 1～1M | 指定 GPU 常驻 KV 的 token 数，不能超过上下文。其余 KV 使用主存，访问长历史时可能变慢 |
+| `--kvmem`、`--resident` | `auto` 或 1～1M | 两个名字任选其一。指定 GPU 常驻 KV 的 token 数，不能超过上下文。其余 KV 使用主存，访问长历史时可能变慢 |
 | `--prefix-cache` | `auto`、`on`、`off` | 相同前缀可以复用 KV。多轮问答适合开启，比较纯预填充时关闭或更换输入前缀 |
 | `--kv` | `auto`、`fp16`、`bf16`、`fp8`、`fp4` | KV 缓存格式。低位格式节省 KV 显存，对长上下文更有用，需核对质量和硬件支持 |
 | `--memory` | `auto`、`strict`、`pooled` | 严格模式在预热时准备资源，池化模式复用内存池。选择会影响分层 KV、并发和双卡兼容性 |
@@ -219,6 +219,30 @@ fastllm-hub run qwen4 --prompt "用一句话介绍自己"
 | `--vision` | `auto`、`on`、`off` | 混元图片输入。开启时需要支持视觉的引擎和非 GGUF 权重，使用单槽并关闭前缀缓存和推测 |
 
 长度按 token，`1K = 1024`，`1M = 1048576`。上下文、并发、分块、常驻长度、线程、显存和主存填 `0` 或 `auto` 可取消手动限制。具体上限可查 `description.limits`、`max_context`。`--max-tokens` 属于单次请求，不会改变 `--context`。
+
+### KVMem 分层缓存
+
+显存充足时，先保留自动。长上下文遇到显存瓶颈、主存还有余量时，可让部分 KV 常驻 GPU。先预览，再决定是否启动。
+
+```sh
+fastllm-hub run qwen4 --context 128K --kvmem 16K --dry-run
+fastllm-hub serve qwen4 --context 128K --kvmem 16K --port 8000
+```
+
+这组参数允许单请求使用 128K 上下文，GPU 常驻 16K。图形界面的「高级参数 → KVMem」对应 `--kvmem`，可选自动、4K、8K、16K、32K、64K，也可填写整数 token 数。`--kv` 控制存储精度，`--gpu-memory` 控制整张卡的规划预算。
+
+预览按相同上下文、并发、分块和内存模式比较全量 GPU KV，显示预计每卡 KV 显存节省量和整机主存变化。混推可能把腾出的显存用于专家缓存，整卡用量请看峰值估算。无法得到匹配方案时仅显示当前估算。
+
+如果想尝试更长的上下文，可根据目标选择以下方式。
+
+```sh
+# 资源不足时允许缩短上下文
+fastllm-hub run qwen4 --profile long --context auto --kvmem 16K --dry-run
+# 必须达到 1M，不能满足时报告原因
+fastllm-hub run qwen4 --context 1M --kvmem 16K --dry-run
+```
+
+Qwen4 需要单卡内存池，内存管理留空即可自动切换。显式指定严格模式、双卡或堆叠 BF16 时不支持分层 KV。混元的常驻长度至少为 256，且需覆盖手动指定的预填充分块。FastNano 和 FastDSV41 也支持该参数，FastMuse 暂不支持。用 `--kvmem auto` 取消预设里的常驻限制。预设和分享配置统一保存为 `resident`，复制的命令使用 `--resident`。
 
 ### 动态推测和固定草稿
 
@@ -332,6 +356,7 @@ fastllm-hub run qwen4 --profile speed --dry-run --json > plan.json
 | `gpu_mib`、`host_mib` | 每张卡和整机主存的规划预算 |
 | `plans[i]` | `mode` 为 `gpu` 或 `hybrid`。检查 `context`、`concurrency`、`parallel`、`chunk`、`kv`、`precision`、`prefix_cache`、`memory` |
 | `plans[i].estimate_mib` | `peak` 为预计每卡峰值，`host` 为预计主存。引擎还可能报告 `expert_cache`、`kv`、`graphs`、`workspace` 等分项 |
+| `plans[i].resident`、`kvmem[i]` | 前者是 GPU 常驻 token 数，0 表示未指定分层。后者的 `kv_saved_mib` 是每卡 KV 显存节省量，`host_delta_mib` 是整机主存增量，正值表示增加，单位均为 MiB。缺少该数组或对应项为 `null` 时没有可比数据 |
 | `draft_limit`、`plans[i].draft_mode` | 区分最大草稿长度、实际方案和动态策略。`speculative` 表示方法 |
 | `commands[i]` | 对应候选的可复制命令，下标从 0 开始。重点检查端口和目标模型名 |
 | `gpu_short_mib`、`host_short_mib` | 无方案时检查哪类资源缺口更大。明确不兼容的选项可能直接报错 |
@@ -401,7 +426,7 @@ done
 |---|---|---|
 | 已下载却无法启动 | `list all` 的 ID、`doctor --model MODEL`、对应引擎和 SM | 区分草稿、媒体和主模型。对受管权重执行 `model verify` |
 | 显存或主存不足 | `plans`、`gpu_short_mib`、`host_short_mib`，以及其他进程占用 | 先还原 `--devices auto` 和预算，再减并发、上下文或分块，最后对比混推和低位 KV |
-| 需要长上下文但显存不足 | 先看主存余量和模型上限，再检查并发、KV 精度及内存模式 | 支持分层的模型可试 `--resident 16K`。Qwen4 用单卡并保留 `--memory auto`。若主存不足或生成变慢，增大常驻长度或用 `--resident auto` 恢复自动 |
+| 需要长上下文但显存不足 | 先看主存余量和模型上限，再检查并发、KV 精度及内存模式 | 支持分层的模型可试 `--kvmem 16K`。Qwen4 用单卡并保留 `--memory auto`。若主存不足或生成变慢，增大常驻长度或用 `--kvmem auto` 恢复自动 |
 | Prefill 慢 | 输入长度、`cached`、`chunk`、是否混推和磁盘冷读 | 固定上下文对比不同分块，主存足够时试算 `--engram cpu` |
 | Decode 慢、推测没有生效 | `plan.speculative`、`draft_mode`、实际提出和接受的候选数 | 检查草稿配对、采样与并行限制，对照 `--speculative off` 和动态方案 |
 | API 返回 401 / 403 / 429 / 503 | 密钥、服务开关、在途数、模型状态 | 用 `api status`、`ps` 检查。401 重读密钥，403 查是否启用，429 减少同发请求，503 等待模型就绪 |
@@ -480,7 +505,7 @@ fastllm-hub agent threads
 
 ### 使用独立引擎
 
-五个文本引擎提供 `--hub-help` 和 `--describe-json`。需要直接调用时，在模型路径后加 `--hub` 明确选择统一规划入口，避免与原生参数混用。独立引擎的 `--hub` 入口使用 `--resident` 设置分层 KV。独立模式没有 Hub 预设、工作台或密钥网关。
+五个文本引擎提供 `--hub-help` 和 `--describe-json`。需要直接调用时，在模型路径后加 `--hub` 明确选择统一规划入口，避免与原生参数混用。独立引擎的 `--hub` 入口使用 `--resident` 设置分层 KV，`--kvmem` 别名由 `fastllm-hub` 解析。独立模式没有 Hub 预设、工作台或密钥网关。
 
 ```sh
 fastq4 /models/qwen4 --hub --context 64K --concurrency 2 --dry-run

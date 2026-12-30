@@ -69,7 +69,7 @@ pub const HELP: &str = r#"
   --kv auto|fp16|bf16|fp8|fp4       --precision auto|w4a4|w4a8|fp8|bf16|a8
   --gguf-a8                          Muse GGUF 的 --precision a8 简写
   --chunk 4096                       预填充分块
-  --resident 16K                     GPU 常驻 KV 长度，单位为 token
+  --kvmem 16K                        GPU 常驻 KV 长度，同 --resident 16K
   --memory auto|strict|pooled        --engram auto|cpu|mmap
   --threads 16                       引擎主机线程数
 
@@ -694,6 +694,30 @@ fn pull(node: &mut Node, id: &str, as_json: bool) -> Result<()> {
         }
     }
 }
+fn kvmem_note(p: &Value, index: usize) -> Option<String> {
+    let plan = &p["plans"][index];
+    let resident = plan["resident"].as_u64().filter(|&n| n > 0)?;
+    let mut note = format!("KVMem · GPU 常驻 {resident} tokens");
+    if p["engine"] == "fastq4" && plan["memory"] == "pooled" {
+        note += " · Qwen4 使用内存池，严格模式关闭";
+    }
+    let impact = &p["kvmem"][index];
+    if let (Some(saved), Some(host)) = (
+        impact["kv_saved_mib"].as_u64(),
+        impact["host_delta_mib"].as_i64(),
+    ) {
+        note += &format!(
+            " · 相比同配置全量 KV，每卡 KV 显存预计节省 {saved} MiB，整机主存 {host:+} MiB"
+        );
+    } else {
+        note += &format!(
+            " · 每卡 KV 预计 {} MiB，整机主存预计 {} MiB，无匹配的全量 KV 方案",
+            plan["estimate_mib"]["kv"], plan["estimate_mib"]["host"]
+        );
+    }
+    Some(note)
+}
+
 fn print_preview(p: &Value, as_json: bool) {
     if as_json {
         println!("{p}");
@@ -717,6 +741,9 @@ fn print_preview(p: &Value, as_json: bool) {
             };
             println!("[{i}] {} · {} · context {} · concurrency {} · prefix {} · {} {draft} {} · KV {} · precision {} · peak {} MiB / GPU · host {} MiB",
                 text(&plan["mode"]),text(&plan["parallel"]),plan["context"],plan["concurrency"],plan["prefix_cache"],text(&plan["speculative"]),plan["draft_tokens"],text(&plan["kv"]),text(&plan["precision"]),plan["estimate_mib"]["peak"],plan["estimate_mib"]["host"]);
+            if let Some(note) = kvmem_note(p, i) {
+                println!("    {note}");
+            }
             if let Some(command) = p["commands"][i].as_str() {
                 println!("    {command}");
             }
@@ -809,7 +836,10 @@ fn start(mut node: Node, mut a: Args, model: &str, serve: bool) -> Result<()> {
             plan["context"],
             plan["concurrency"],
             text(&plan["speculative"])
-        )
+        );
+        if let Some(note) = kvmem_note(&p, index) {
+            eprintln!("{note}");
+        }
     }
     let mut req = json!({"id":id,"plan_id":p["plan_id"],"candidate":index});
     if exact_preset && a.preset.is_some() {
@@ -1395,6 +1425,10 @@ mod tests {
             assert!(!guide(topic).unwrap().is_empty());
         }
         assert!(option_help("--chunk").unwrap().contains("预填充"));
+        assert_eq!(
+            option_help("--kvmem").unwrap(),
+            option_help("--resident").unwrap()
+        );
         assert!(option_help("--does-not-exist").is_err());
         for flag in HELP
             .split_whitespace()
@@ -1468,6 +1502,8 @@ mod tests {
     }
     #[test]
     fn parse_launch() {
+        let kv = Args::parse(&["serve", "qwen4", "--kvmem=16K", "--context", "1M"]).unwrap();
+        assert_eq!(kv.options, json!({"resident":16384,"context":1048576}));
         let a = Args::parse(&[
             "run",
             "nano",
@@ -1490,6 +1526,7 @@ mod tests {
             &["run", "nano", "--devices", "1,1"],
             &["run", "qwen4", "--preset"],
             &["run", "nano", "--context", "64K", "--context", "4K"],
+            &["run", "nano", "--kvmem", "16K", "--resident", "8K"],
             &["serve", "nano", "--prompt", "test"],
             &["run", "nano", "--connect", "0"],
             &["serve", "17861", "--connect", "17862"],

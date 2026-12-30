@@ -42,7 +42,12 @@ const names: Record<string, string> = {
 }
 const label = (v: string) => names[v] ?? v.toUpperCase()
 const gib = (n: number) => (n / 1024).toFixed(1) + ' GiB'
+const mib = (n: number) => n < 1024 ? n + ' MiB' : +(n / 1024).toFixed(2) + ' GiB'
 const tokens = (n: number) => (n === 1048576 ? '1M' : n % 1024 === 0 ? n / 1024 + 'K' : n.toLocaleString())
+const tokenPresets = {
+  context: [0, 65536, 131072, 262144, 1048576],
+  resident: [0, 4096, 8192, 16384, 32768, 65536],
+}
 const parts = [
   ['fixed', '固定权重', '#066b5c'],
   ['expert_cache', '专家', '#36ab8a'],
@@ -155,6 +160,7 @@ export function LaunchPanel({
   const [index, select] = useState(0)
   const preview = waiting || error ? undefined : last
   const plan = preview?.plans[index]
+  const impact = preview?.kvmem?.[index]
   const changes = shared && preview && plan && planChanges(shared, plan, preview.devices.length, options)
   const command = preview?.commands?.[index]
   const code =
@@ -235,6 +241,10 @@ export function LaunchPanel({
   const goal = preview?.target
   const canVision = limits?.vision && !model.quant.startsWith('GGUF') && last?.weights_mib?.vision !== 0
   const maxContext = last?.max_context || 1048576
+  const maxResident = Math.min(options.context || maxContext, maxContext)
+  const minResident = hy ? Math.max(256, options.chunk || 0) : 1
+  const kvUnavailable = stacked || muse || limits?.resident === false
+  const kvConflict = qwen && (dual || options.memory === 'strict')
   const maxBatch = stacked ? 1 : limits?.concurrency ?? 128
   const maxThreads = limits?.threads ?? 256
   function checkSettings() {
@@ -253,9 +263,11 @@ export function LaunchPanel({
     if (options.chunk && (options.chunk < 64 || options.chunk > maxChunk || (nano && options.chunk % 64)))
       return '预填充分块需在 64 到 ' + maxChunk + ' 之间' + (nano ? '，且为 64 的倍数。' : '。')
     if (options.threads && options.threads > maxThreads) return '线程数不能超过 ' + maxThreads + '。'
-    if (options.resident && options.resident > (options.context || maxContext))
+    if (options.resident && kvUnavailable) return '当前模型不支持 KVMem，请将 GPU 常驻 KV 恢复自动。'
+    if (options.resident && kvConflict) return 'Qwen4 的 KVMem 需要单卡内存池。请将内存管理调回自动并选择单卡。'
+    if (options.resident && options.resident > maxResident)
       return '请将常驻 KV 调小到上下文长度以内。'
-    if (hy && options.resident && options.resident < Math.max(256, options.chunk || 0))
+    if (hy && options.resident && options.resident < minResident)
       return '混元常驻 KV 至少为 256，并且不能小于预填充分块。'
     if (options.draft_tokens && options.draft_tokens > width)
       return '当前推测方式最多支持 ' + width + ' 个草稿，请调小草稿长度或留空。'
@@ -442,6 +454,28 @@ export function LaunchPanel({
       </select>
     </label>
   )
+  const quickLengths = (key: keyof typeof tokenPresets) => (
+    <div className="lp-quick" role="group" aria-label={key === 'context' ? '常用上下文长度' : 'KVMem 常驻长度'}>
+      {tokenPresets[key].map((n) => {
+        const reason = n > maxContext ? '超过模型上限 ' + tokens(maxContext)
+          : key === 'resident' && n > maxResident ? '超过当前上下文长度'
+          : key === 'resident' && n > 0 && n < minResident ? '常驻 KV 需覆盖预填充分块'
+          : key === 'context' && n > 0 && n < (options.resident || 0) ? '请先调小 GPU 常驻 KV'
+          : undefined
+        return (
+          <button
+            key={n}
+            aria-pressed={(options[key] ?? 0) === n}
+            disabled={!!reason}
+            title={reason}
+            onClick={() => patch(key, n)}
+          >
+            {n ? tokens(n) : '自动'}
+          </button>
+        )
+      })}
+    </div>
+  )
   const number = (key: keyof LaunchOptions, title: string, hint = '自动', max = 1048576) => {
     const locked = vision && key === 'concurrency'
     const scale = key === 'gpu_mib' || key === 'host_mib' ? unit : 1
@@ -623,19 +657,7 @@ export function LaunchPanel({
                 )}
                 {number('concurrency', '最大并发', plan ? '自动 · ' + plan.concurrency : '自动', maxBatch)}
               </div>
-              <div className="lp-quick" role="group" aria-label="常用上下文长度">
-                {[0, 8192, 32768, 65536, 131072, 262144]
-                  .filter((n) => !last || n <= last.max_context)
-                  .map((n) => (
-                    <button
-                      key={n}
-                      aria-pressed={(options.context ?? 0) === n}
-                      onClick={() => patch('context', n)}
-                    >
-                      {n ? tokens(n) : '自动'}
-                    </button>
-                  ))}
-              </div>
+              {quickLengths('context')}
               <div className="lp-fields lp-common">
                 {field('prefix_cache', '前缀缓存', ['on', 'off'])}
                 <label>
@@ -679,9 +701,6 @@ export function LaunchPanel({
                     field('kv', 'KV 格式', desc?.kv)}
                   {!museGguf && (!!precisions?.length || (options.precision && options.precision !== 'auto')) &&
                     field('precision', '计算精度', precisions)}
-                  {((!stacked && limits?.resident !== false && !(qwen && (dual || options.memory === 'strict'))) ||
-                    !!options.resident) &&
-                    number('resident', 'GPU 常驻 KV · tokens')}
                   {number('chunk', '预填充分块', '自动', maxChunk)}
                   {number(
                     'threads',
@@ -692,6 +711,16 @@ export function LaunchPanel({
                   {((desc?.engram && !(qwen && (dual || model.quant.startsWith('GGUF')))) ||
                     (options.engram && options.engram !== 'auto')) &&
                     field('engram', qwen ? 'N-gram' : 'Engram', desc?.engram)}
+                  {(!kvUnavailable && !kvConflict || !!options.resident) && (
+                    <div className="lp-kvmem">
+                      {number('resident', 'KVMem（GPU 常驻 KV）· tokens', '自动', maxResident)}
+                      {quickLengths('resident')}
+                      <small>调小可节省显存，较长的历史会用到系统内存，生成速度可能下降。</small>
+                    </div>
+                  )}
+                  {!kvUnavailable && kvConflict && !options.resident && (
+                    <small className="lp-kvmem">Qwen4 的 KVMem 需要单卡。请将内存管理设为自动或内存池。</small>
+                  )}
                 </div>
                 {!stacked && desc?.speculative.includes('dflash2') && !methods.includes('dflash2') && (
                   <small>安装匹配的 DFlash2 草稿后可启用该方式。</small>
@@ -825,6 +854,21 @@ export function LaunchPanel({
                     {museGguf && plan.precision !== 'auto' && ' · 激活 ' + label(plan.precision)}
                   </small>
                 </div>
+                {plan.resident > 0 && (
+                  <div className="lp-kv-impact" role="status">
+                    <strong>KVMem · GPU 常驻 {tokens(plan.resident)}</strong>
+                    {qwen && plan.memory === 'pooled' && <span>使用单卡内存池，严格模式已关闭。</span>}
+                    {impact ? (
+                      <span>
+                        相比同配置全量 GPU KV，每卡 KV 显存预计节省 {mib(impact.kv_saved_mib)}，
+                        {impact.host_delta_mib === 0 ? '系统内存不变' :
+                          '系统内存' + (impact.host_delta_mib > 0 ? '增加 ' : '减少 ') + mib(Math.abs(impact.host_delta_mib))}。
+                      </span>
+                    ) : (
+                      <span>每卡 KV 预计占用 {mib(plan.estimate_mib.kv)}。当前没有可对比的全量 KV 方案。</span>
+                    )}
+                  </div>
+                )}
                 {draftMode === 'dynamic' && !plan.draft_tokens && (
                   <small className="lp-notice">
                     {methods.length ? '当前资源或布局无法启用推测，本方案使用普通解码。'

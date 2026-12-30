@@ -138,6 +138,11 @@ fn insert_flag(options: &mut Value, flag: &str, raw: &str, media: bool) -> Resul
     let name = flag
         .strip_prefix("--")
         .ok_or_else(|| format!("应为 --参数，收到 {flag}"))?;
+    // Presets, shared commands and Launch v1 keep one canonical field.
+    let name = match name {
+        "kvmem" if !media => "resident",
+        _ => name,
+    };
     let rules = if media {
         schema()["definitions"]["mediaEntry"]["properties"]["options"]["properties"]
             .as_object()
@@ -283,6 +288,9 @@ fn display(k: &str, v: &Value) -> Option<String> {
     if small == "M" {
         return Some(format!("{n}M"));
     }
+    if small == "K" && n == 1048576 {
+        return Some("1M".into());
+    }
     if small == "K" && n % 1024 == 0 {
         return Some(format!("{}K", n / 1024));
     }
@@ -340,6 +348,22 @@ pub(super) fn command(id: &str, kind: &str, options: &Value, p: &Value) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn kvmem_shares_the_resident_field_and_limits() {
+        let parse = |s| parse_args("fastq4", s, false);
+        let opts = parse("--context 1M --kvmem=16k").unwrap();
+        assert_eq!(opts, json!({"context":1048576,"resident":16384}));
+        assert_eq!(opts, parse("--context 1M --resident 16384").unwrap());
+        assert_eq!(parse("--kvmem auto").unwrap(), json!({"resident":0}));
+        let cmd = command("fastq4", "fastq4", &opts, &json!({"prefix_cache":true})).unwrap();
+        assert!(cmd.contains("--context 1M") && cmd.contains("--resident 16K"));
+        assert_eq!(parse(&cmd).unwrap()["resident"], 16384);
+        assert!(parse("--resident 16K --kvmem 8K").is_err());
+        assert!(parse("--kvmem 128K --context 64K").is_err());
+        assert!(parse("--kvmem 2M").is_err());
+        assert!(parse_args("video", "--kvmem 16K", true).is_err());
+    }
+
     #[test]
     fn manual_options_use_cli_units_and_only_accept_launch_flags() {
         let parse = |line| parse_args("fastq4", line, false);

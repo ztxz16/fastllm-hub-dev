@@ -146,10 +146,31 @@
   border-radius: 7px;
 }
 .lp-quick button[aria-pressed='true'],
-.lp-quick button:hover {
+.lp-quick button:hover:not(:disabled) {
   color: var(--accent);
   background: var(--tint);
   border-color: #87beaf;
+}
+.lp-quick button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.lp-kvmem {
+  grid-column: 1 / -1;
+}
+.lp-kvmem .lp-quick {
+  margin: 8px 0 4px;
+}
+.lp-kv-impact {
+  display: grid;
+  gap: 3px;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.lp-kv-impact strong {
+  color: var(--accent);
 }
 .lp-picker {
   display: flex;

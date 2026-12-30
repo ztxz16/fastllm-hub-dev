@@ -75,6 +75,7 @@ function summary(o: LaunchOptions) {
   return [
     profiles[o.profile ?? 'auto'],
     o.context ? tokens(o.context) + ' 上下文' : '',
+    o.resident ? 'KVMem ' + tokens(o.resident) : '',
     o.concurrency ? o.concurrency + ' 并发' : '',
     o.vision === 'on' ? '图片理解' : '',
     o.speculative && o.speculative !== 'auto'

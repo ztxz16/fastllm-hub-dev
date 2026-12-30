@@ -307,6 +307,36 @@ fn inventory(pid: Option<u32>, account: bool) -> Result<(Vec<Gpu>, String)> {
     )?;
     Ok((physical, apps))
 }
+// A width is a ceiling for adaptive decoding, except that an explicit
+// FastMuse width pins a graph. Keep this distinction in the resolved plan.
+fn draft_mode(kind: &str, input: &Value, plan: &Value) -> &'static str {
+    let width = plan["draft_tokens"].as_u64().unwrap_or(0);
+    if width == 0 || plan["speculative"] == "off" {
+        return "off";
+    }
+    if kind == "fastmuse" {
+        return if input["draft_tokens"].as_u64().unwrap_or(0) > 0 {
+            "fixed"
+        } else {
+            "dynamic"
+        };
+    }
+    match plan["threshold"].as_str().unwrap_or("auto") {
+        "0" => "fixed",
+        "auto"
+            if kind == "fastdsv41"
+                && (plan["mode"] != "hybrid"
+                    || plan["concurrency"] != 1
+                    || plan["parallel"] == "pp"
+                    || !(2..=7).contains(&width)) =>
+        {
+            "limited"
+        }
+        "auto" => "dynamic",
+        _ => "threshold",
+    }
+}
+
 pub(super) fn probe(
     program: &Path,
     kind: &str,
@@ -321,7 +351,7 @@ pub(super) fn probe(
             format!("无法读取 {kind} 的 Launch v1 描述，请检查运行库或引擎版本。{e}")
         })?
     };
-    let response = raw
+    let mut response = raw
         .lines()
         .rev()
         .find_map(|l| {
@@ -336,6 +366,22 @@ pub(super) fn probe(
         })?;
     if response["schema"] != 1 || response["engine"] != kind {
         return Err("引擎身份或规划协议不匹配".into());
+    }
+    // Also annotate the re-probe immediately before launch.
+    if let (Some((_, input, _)), Some(plans)) = (
+        request,
+        response.get_mut("plans").and_then(Value::as_array_mut),
+    ) {
+        for plan in plans.iter_mut().filter(|p| p.is_object()) {
+            plan["draft_mode"] = json!(draft_mode(kind, input, plan));
+            if kind == "fastq4" {
+                plan["engram"] = json!(if input["engram"] == "cpu" {
+                    "cpu"
+                } else {
+                    "mmap"
+                });
+            }
+        }
     }
     Ok(response)
 }
@@ -487,7 +533,28 @@ fn consistent(p: &Value, input: &Value) -> bool {
         .all(|&k| input[k].as_str().is_none_or(|v| v == "auto" || p[k] == v))
 }
 
+fn advertises(desc: &Value, field: &str, value: &str) -> bool {
+    desc[field]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v == value))
+}
+
 impl Options {
+    // Resolve only the engine request. A saved automatic preset must be
+    // re-evaluated when the GPU, profile or engine changes.
+    fn qwen_precision(&self, input: &mut Value, desc: &Value) {
+        if input["sm"] != 120 || self.precision.as_deref().unwrap_or("auto") != "auto" {
+            return;
+        }
+        let mode = match self.profile.as_deref() {
+            Some("long" | "api") => "w4a8",
+            _ => "w4a4",
+        };
+        if advertises(desc, "precision", mode) {
+            input["precision"] = json!(mode);
+        }
+    }
+
     fn long_auto(&self) -> bool {
         self.context == 0 && self.profile.as_deref() == Some("long")
     }
@@ -528,7 +595,7 @@ impl Options {
         )
     }
 
-    // Preserve the requested slots, then context, then GPU placement. Ties keep one GPU.
+    // Preserve the requested slots, then context, then GPU placement.
     fn rank(&self, view: &Value) -> (u64, u64, bool) {
         let first = &view["plans"][0];
         let (length, slots) = self.targets(view);
@@ -537,6 +604,134 @@ impl Options {
             first["context"].as_u64().unwrap_or_default().min(length),
             first["mode"] == "gpu",
         )
+    }
+
+    // DeepSeek reports the cache budget per rank. Only take a second GPU
+    // on a tie when TP increases usable expert residency without losing DSpark.
+    fn prefer_pair(&self, pair: &Value, single: &Value) -> bool {
+        let (a, b) = (self.rank(pair), self.rank(single));
+        if a != b {
+            return a > b;
+        }
+        let tp = &pair["plans"][0];
+        let one = &single["plans"][0];
+        if pair["engine"] != "fastdsv41"
+            || tp["parallel"] != "tp"
+            || tp["mode"] != "hybrid"
+            || one["mode"] != "hybrid"
+            || tp["draft_tokens"].as_u64() < one["draft_tokens"].as_u64()
+            || (one["draft_mode"] == "dynamic" && tp["draft_mode"] != "dynamic")
+        {
+            return false;
+        }
+        let cache = |p: &Value| p["estimate_mib"]["expert_cache"].as_u64().unwrap_or(0);
+        let experts = pair["weights_mib"]["experts"].as_u64().unwrap_or(u64::MAX);
+        cache(tp).saturating_mul(2).min(experts) > cache(one)
+    }
+
+    // Start with a known feasible plan. Never trade context, concurrency or
+    // expert residency for an optional draft or a resident N-gram table.
+    fn tune_qwen(
+        &self,
+        input: &mut Value,
+        view: &mut Value,
+        desc: &Value,
+        gguf: Option<&str>,
+        matching_draft: bool,
+        mut probe: impl FnMut(&Value) -> Result<Value>,
+    ) {
+        let first = &view["plans"][0];
+        if input["cards"] != 1 || first.is_null() {
+            return;
+        }
+        let table = view["weights_mib"]["table"].as_u64().unwrap_or(0);
+        let host = first["estimate_mib"]["host"].as_u64().unwrap_or(u64::MAX);
+        let resident = gguf.is_none()
+            && self.engram.as_deref().unwrap_or("auto") == "auto"
+            && advertises(desc, "engram", "cpu")
+            && table > 0
+            && host.saturating_add(table) <= input["host_mib"].as_u64().unwrap_or(0);
+        let pooled = input["sm"] == 120
+            && matches!(
+                gguf,
+                Some(
+                    "qwen4-gsq-iq3_xxs"
+                        | "qwen4-ud-q2_k_xl"
+                        | "qwen4-ud-q3_k_xl"
+                        | "qwen4-ud-q4_k_xl"
+                )
+            )
+            && input["profile"] != "long"
+            && first["memory"] == "pooled"
+            && first["speculative"] == "mtp";
+        let flash = matching_draft
+            && advertises(desc, "speculative", "dflash2")
+            && self.speculative.as_deref().unwrap_or("auto") == "auto"
+            && self.profile.as_deref() != Some("api")
+            && self.draft_tokens == 0
+            && self.threshold.as_deref().unwrap_or("auto") == "auto"
+            && first["concurrency"] == 1
+            && first["mode"] == "gpu"
+            && (pooled
+                || (first["memory"] == "strict" && first["speculative"] == "mtp")
+                || (input["profile"] != "long"
+                    && first["speculative"] == "off"
+                    && view["draft_limit"] == 0));
+        // IQ3 favors a small verifier. UD can try the larger ceiling first.
+        let trials: &[(bool, u64)] = match (pooled, gguf) {
+            (true, Some("qwen4-gsq-iq3_xxs")) => &[(false, 3)],
+            (true, _) => &[(false, 7), (false, 3)],
+            _ => &[(true, 7), (true, 0), (false, 7)],
+        };
+        for &(cpu, width) in trials {
+            let draft = width != 0;
+            if (cpu && !resident) || (draft && !flash) {
+                continue;
+            }
+            let mut trial = input.clone();
+            trial["context"] = first["context"].clone();
+            trial["concurrency"] = first["concurrency"].clone();
+            if cpu {
+                trial["engram"] = json!("cpu");
+            }
+            if draft {
+                trial["speculative"] = json!("dflash2");
+                if width == 3 {
+                    trial["draft_tokens"] = json!(width);
+                }
+            }
+            let Ok(candidate) = probe(&trial) else {
+                continue;
+            };
+            let Some(plans) = candidate["plans"].as_array() else {
+                continue;
+            };
+            if plans.is_empty() || plans.len() > 3 || plans.iter().any(|p| !consistent(p, &trial)) {
+                continue;
+            }
+            let next = &plans[0];
+            if next["mode"] != first["mode"]
+                || next["memory"] != first["memory"]
+                || next["precision"] != first["precision"]
+                || next["kv"] != first["kv"]
+                || next["prefix_cache"] != first["prefix_cache"]
+                || next["chunk"].as_u64() < first["chunk"].as_u64()
+                || next["estimate_mib"]["expert_cache"].as_u64()
+                    < first["estimate_mib"]["expert_cache"].as_u64()
+                || (!draft
+                    && (next["speculative"] != first["speculative"]
+                        || next["draft_tokens"] != first["draft_tokens"]))
+                || (draft && next["draft_tokens"] != width)
+                || (cpu
+                    && next["estimate_mib"]["host"].as_u64().unwrap_or(0)
+                        < host.saturating_add(table))
+            {
+                continue;
+            }
+            *input = trial;
+            *view = candidate;
+            break;
+        }
     }
 
     // Older Launch v1 engines start their search below Hub's target. Keep their
@@ -629,10 +824,7 @@ fn plan(
     let desc = describe(&program, kind, &model.family)?;
     model.check_format(&desc)?;
     if let Some(v @ ("bf16" | "a8")) = opts.precision.as_deref() {
-        if !desc["precision"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|x| x == v))
-        {
+        if !advertises(&desc, "precision", v) {
             return Err("当前 FastMuse 版本不支持选择激活精度，请更新引擎或切换到自动。".into());
         }
     }
@@ -658,7 +850,28 @@ fn plan(
     let dual = w8a8 || forced_parallel;
     let parallel = desc["parallel"].as_array().ok_or("引擎未声明并行能力")?;
     let strict = opts.memory.as_deref() == Some("strict");
-    let q4_single = kind == "fastq4" && (strict || opts.resident > 0);
+    let stacked = model.id == Model::LOCAL_QWEN;
+    if stacked
+        && (dual
+            || opts.devices.len() > 1
+            || opts.resident > 0
+            || opts.concurrency > 1
+            || opts.profile.as_deref() == Some("api")
+            || opts.memory.as_deref() == Some("pooled")
+            || opts.speculative.as_deref() == Some("dflash2"))
+    {
+        return Err("Qwen4 BF16 当前支持单卡、单并发和严格内存模式。请选择高速或长上下文，推测方式可选自动、MTP 或关闭。".into());
+    }
+    let q4_cpu = kind == "fastq4" && opts.engram.as_deref() == Some("cpu");
+    if q4_cpu
+        && (model.format() == Some("gguf")
+            || !advertises(&desc, "engram", "cpu")
+            || dual
+            || opts.devices.len() > 1)
+    {
+        return Err("当前引擎或配置不支持常驻 N-gram。请使用支持该功能的单卡 safetensors 方案，或将 N-gram 调回自动。".into());
+    }
+    let q4_single = kind == "fastq4" && (stacked || strict || opts.resident > 0 || q4_cpu);
     if kind == "fastq4" && strict && opts.resident > 0 {
         return Err("Qwen4 严格模式不支持分层 KV。请将内存管理或常驻 KV 调回自动。".into());
     }
@@ -724,6 +937,15 @@ fn plan(
         .retain(|k, _| k != "devices" && k != "engine");
     input["schema"] = json!(1);
     input["sm"] = json!(devices[0].sm);
+    if matches!(opts.profile.as_deref(), Some("chat" | "agent")) {
+        input["profile"] = json!("auto");
+    }
+    if !matches!(opts.profile.as_deref(), Some("api" | "long")) && opts.threshold.is_none() {
+        input["threshold"] = json!("auto");
+    }
+    if kind == "fastq4" && model.quant == "NVFP4" {
+        opts.qwen_precision(&mut input, &desc);
+    }
     let mut best: Option<Preview> = None;
     let first = if auto && !dual { 1 } else { devices.len() };
     for count in first..=devices.len() {
@@ -749,20 +971,37 @@ fn plan(
         } else {
             opts.host_mib
         });
-        let mut view = match opts.search_context(&mut input, |request| {
+        let inspect = |request: &Value| {
             probe(
                 &program,
                 kind,
                 Some((&path, request, model.draft.as_deref())),
             )
-        }) {
+        };
+        let mut view = match opts.search_context(&mut input, inspect) {
             Ok(v) => v,
             Err(_) if best.is_some() => break,
             Err(e) => return Err(e),
         };
+        if kind == "fastq4" && count == 1 {
+            let matching = model.draft.as_ref().is_some_and(|dir| {
+                Model::external_draft(dir, kind).is_some_and(|(id, _)| id == "fastq4-dflash2")
+            });
+            opts.tune_qwen(
+                &mut input,
+                &mut view,
+                &desc,
+                (model.format() == Some("gguf")).then_some(model.id.as_str()),
+                matching,
+                inspect,
+            );
+        }
         let plans = view["plans"].as_array().unwrap();
         let rank = opts.rank(&view);
-        if best.as_ref().is_some_and(|b| rank <= opts.rank(&b.view)) {
+        if best
+            .as_ref()
+            .is_some_and(|b| !opts.prefer_pair(&view, &b.view))
+        {
             break;
         }
         let (context, concurrency) = opts.targets(&view);
@@ -770,7 +1009,7 @@ fn plan(
         let satisfied = gpu && length == context && slots == concurrency;
         let commands = plans
             .iter()
-            .map(|p| super::launch::command(&model.id, &options, p))
+            .map(|p| super::launch::command(&model.id, kind, &options, p))
             .collect::<Result<Vec<_>>>()?;
         view["commands"] = json!(commands);
         view["target"] = json!({
@@ -943,10 +1182,9 @@ impl Planner {
             .join(",");
         let options = p.options.clone();
         self.0.remove(pos);
-        // The Launch v1 table is on-demand for Qwen PLE and mmap Engram.
-        // CPU Engram is copied at startup and stays in the read estimate.
-        let mapped_bytes = if model.kind() == "fastq4"
-            || (matches!(model.kind(), "fastdsv41" | "fasthy4flash") && input["engram"] != "cpu")
+        // CPU tables are copied at startup and stay in the read estimate.
+        let mapped_bytes = if matches!(model.kind(), "fastq4" | "fastdsv41" | "fasthy4flash")
+            && input["engram"] != "cpu"
         {
             fresh["weights_mib"]["table"]
                 .as_u64()
@@ -1043,6 +1281,228 @@ mod tests {
             let v = gpus(GPUS, "", None, Some(mask)).unwrap();
             assert_eq!(v.len(), 1);
             assert_eq!(v[0].id, 1)
+        }
+    }
+    #[test]
+    fn qwen_precision_is_profile_and_capability_aware() {
+        let desc = json!({"precision":["w4a4","w4a8"]});
+        for (profile, expected) in [
+            ("auto", "w4a4"),
+            ("chat", "w4a4"),
+            ("agent", "w4a4"),
+            ("api", "w4a8"),
+            ("long", "w4a8"),
+        ] {
+            let mut opts = Options {
+                profile: Some(profile.into()),
+                ..Options::default()
+            };
+            let mut input = json!({"sm":120});
+            opts.qwen_precision(&mut input, &desc);
+            assert_eq!(input["precision"], expected);
+            let forced = if expected == "w4a4" { "w4a8" } else { "w4a4" };
+            opts.precision = Some(forced.into());
+            input["precision"] = json!(forced);
+            opts.qwen_precision(&mut input, &desc);
+            assert_eq!(input["precision"], forced);
+        }
+        for (mut input, caps) in [(json!({"sm":89}), desc), (json!({"sm":120}), json!({}))] {
+            Options::default().qwen_precision(&mut input, &caps);
+            assert!(input["precision"].is_null());
+        }
+    }
+    #[test]
+    fn deepseek_pair_must_improve_effective_cache_without_losing_draft() {
+        let opts = Options::default();
+        let single = json!({"engine":"fastdsv41","weights_mib":{"experts":282285},"plans":[{
+            "context":131072, "concurrency":1, "mode":"hybrid", "parallel":"single",
+            "draft_mode":"dynamic", "draft_tokens":5, "estimate_mib":{"expert_cache":41984}
+        }]});
+        let mut pair = single.clone();
+        pair["plans"][0]["parallel"] = json!("tp");
+        assert!(opts.prefer_pair(&pair, &single));
+        for (field, value) in [
+            ("context", json!(65536)),
+            ("parallel", json!("pp")),
+            ("draft_mode", json!("limited")),
+            ("draft_tokens", json!(0)),
+            ("estimate_mib", json!({"expert_cache":20480})),
+            ("estimate_mib", json!({"expert_cache":20992})),
+        ] {
+            let mut worse = pair.clone();
+            worse["plans"][0][field] = value;
+            assert!(!opts.prefer_pair(&worse, &single), "{field}");
+        }
+        pair["engine"] = json!("fastnano");
+        assert!(!opts.prefer_pair(&pair, &single));
+        pair["plans"][0]["mode"] = json!("gpu");
+        assert!(opts.prefer_pair(&pair, &single));
+    }
+    #[test]
+    fn draft_policy_distinguishes_caps_from_fixed_windows() {
+        let mut plan = json!({"speculative":"dspark","mode":"hybrid","parallel":"tp",
+            "concurrency":1,"draft_tokens":5,"threshold":"auto"});
+        for kind in ["fastdsv41", "fastq4", "fastnano", "fasthy4flash"] {
+            assert_eq!(
+                draft_mode(kind, &json!({"draft_tokens":5}), &plan),
+                "dynamic"
+            );
+        }
+        plan["concurrency"] = json!(2);
+        assert_eq!(draft_mode("fastdsv41", &json!({}), &plan), "limited");
+        plan["speculative"] = json!("dflash2");
+        assert_eq!(draft_mode("fastmuse", &json!({}), &plan), "dynamic");
+        assert_eq!(
+            draft_mode("fastmuse", &json!({"draft_tokens":5}), &plan),
+            "fixed"
+        );
+        plan["threshold"] = json!("0");
+        assert_eq!(draft_mode("fastq4", &json!({}), &plan), "fixed");
+        plan["threshold"] = json!("0.2");
+        assert_eq!(draft_mode("fastq4", &json!({}), &plan), "threshold");
+        plan["draft_tokens"] = json!(0);
+        assert_eq!(draft_mode("fastq4", &json!({}), &plan), "off");
+    }
+    #[test]
+    fn qwen_gguf_without_mtp_can_use_matching_flash() {
+        let desc = json!({"engram":["cpu"],"speculative":["mtp","dflash2"]});
+        let base = json!({"draft_limit":0,"weights_mib":{"table":500},"plans":[{
+            "context":131072,"concurrency":1,"chunk":4096,"speculative":"off","draft_tokens":0,
+            "mode":"gpu","parallel":"single","memory":"pooled","prefix_cache":true,
+            "estimate_mib":{"peak":30000,"host":4096,"expert_cache":19000}
+        }]});
+        for (profile, matching, expected) in [
+            ("auto", true, true),
+            ("api", true, false),
+            ("long", true, false),
+            ("auto", false, false),
+        ] {
+            let mut input = json!({"profile":profile,"cards":1,"gpu_mib":40000,"host_mib":24000});
+            let mut view = base.clone();
+            let opts: Options = serde_json::from_value(json!({"profile":profile})).unwrap();
+            opts.tune_qwen(
+                &mut input,
+                &mut view,
+                &desc,
+                Some("qwen4-gguf-q4_k_m"),
+                matching,
+                |trial| {
+                    assert!(trial["engram"].is_null());
+                    let mut candidate = base.clone();
+                    candidate["plans"][0]["speculative"] = json!("dflash2");
+                    candidate["plans"][0]["draft_tokens"] = json!(7);
+                    Ok(candidate)
+                },
+            );
+            assert_eq!(input["speculative"] == "dflash2", expected);
+        }
+    }
+    #[test]
+    fn qwen_pooled_flash_preserves_constraints_and_falls_back() {
+        let desc = json!({"speculative":["mtp","dflash2"]});
+        let base = json!({"draft_limit":8,"plans":[{
+            "context":131072,"concurrency":1,"chunk":4096,"speculative":"mtp","draft_tokens":3,
+            "mode":"gpu","parallel":"single","memory":"pooled","prefix_cache":true,
+            "estimate_mib":{"peak":21000,"host":4096,"expert_cache":19000}
+        }]});
+        let run = |sm, profile: &str, budget, method: &str, id: &str| {
+            let opts: Options =
+                serde_json::from_value(json!({"profile":profile,"speculative":method})).unwrap();
+            let mut input =
+                json!({"sm":sm,"cards":1,"profile":profile,"gpu_mib":budget,"host_mib":12000});
+            let mut view = base.clone();
+            opts.tune_qwen(&mut input, &mut view, &desc, Some(id), true, |trial| {
+                let mut v = base.clone();
+                let width = trial["draft_tokens"].as_u64().unwrap_or(7);
+                let p = &mut v["plans"][0];
+                p["speculative"] = json!("dflash2");
+                p["draft_tokens"] = json!(width);
+                p["estimate_mib"]["peak"] = json!(22000 + width * 100);
+                Ok(v)
+            });
+            let p = &view["plans"][0];
+            (
+                p["speculative"].as_str().unwrap().to_owned(),
+                p["draft_tokens"].as_u64().unwrap(),
+            )
+        };
+        let iq3 = "qwen4-gsq-iq3_xxs";
+        assert_eq!(run(120, "auto", 24000, "auto", iq3), ("dflash2".into(), 3));
+        assert_eq!(
+            run(120, "auto", 24000, "auto", "qwen4-ud-q2_k_xl"),
+            ("dflash2".into(), 7)
+        );
+        assert_eq!(
+            run(120, "auto", 22400, "auto", "qwen4-ud-q2_k_xl"),
+            ("dflash2".into(), 3)
+        );
+        for result in [
+            run(120, "auto", 22000, "auto", iq3),
+            run(120, "long", 24000, "auto", iq3),
+            run(120, "api", 24000, "auto", iq3),
+            run(120, "auto", 24000, "mtp", iq3),
+            run(89, "auto", 24000, "auto", iq3),
+            run(120, "auto", 24000, "auto", "qwen4-gguf-q4_k_m"),
+        ] {
+            assert_eq!(result, ("mtp".into(), 3));
+        }
+    }
+    #[test]
+    fn qwen_upgrades_fit_the_original_plan() {
+        let desc = json!({"engram":["cpu","mmap"],"speculative":["mtp","dflash2"]});
+        let base = json!({"weights_mib":{"table":19532},"plans":[{
+            "context":131072,"concurrency":1,"chunk":4096,"speculative":"mtp","draft_tokens":3,
+            "mode":"gpu","parallel":"single","memory":"strict","kv":"fp16","precision":"w4a4",
+            "prefix_cache":true,"estimate_mib":{"peak":33000,"host":3072,"expert_cache":19000}
+        }]});
+        let run = |mut input: Value, matching: bool, caps: &Value| {
+            let opts: Options = serde_json::from_value(input.clone()).unwrap();
+            input["cards"] = json!(1);
+            let mut view = base.clone();
+            opts.tune_qwen(&mut input, &mut view, caps, None, matching, |trial| {
+                let mut candidate = base.clone();
+                let p = &mut candidate["plans"][0];
+                if trial["engram"] == "cpu" {
+                    p["estimate_mib"]["host"] = json!(22604);
+                    if trial["gpu_mib"] == 34000 {
+                        p["estimate_mib"]["expert_cache"] = json!(18000);
+                    }
+                }
+                if trial["speculative"] == "dflash2" {
+                    p["speculative"] = json!("dflash2");
+                    p["draft_tokens"] = json!(7);
+                    if trial["gpu_mib"] == 33000 {
+                        p["mode"] = json!("hybrid");
+                    }
+                }
+                Ok(candidate)
+            });
+            input
+        };
+        let normal = json!({"gpu_mib":40000,"host_mib":24000});
+        let fast = run(normal.clone(), true, &desc);
+        assert_eq!(fast["engram"], "cpu");
+        assert_eq!(fast["speculative"], "dflash2");
+        assert_eq!(fast["context"], 131072);
+        let low = run(json!({"gpu_mib":40000,"host_mib":8192}), true, &desc);
+        assert!(low["engram"].is_null());
+        assert_eq!(low["speculative"], "dflash2");
+        let tight = run(json!({"gpu_mib":33000,"host_mib":24000}), true, &desc);
+        assert_eq!(tight["engram"], "cpu");
+        assert!(tight["speculative"].is_null());
+        let smaller_cache = run(json!({"gpu_mib":34000,"host_mib":24000}), false, &desc);
+        assert!(smaller_cache["engram"].is_null());
+        assert!(run(normal.clone(), false, &desc)["speculative"].is_null());
+        assert!(run(normal.clone(), true, &json!({}))["engram"].is_null());
+        for (k, v) in [
+            ("speculative", json!("mtp")),
+            ("draft_tokens", json!(3)),
+            ("threshold", json!("0.2")),
+            ("profile", json!("api")),
+        ] {
+            let mut input = normal.clone();
+            input[k] = v;
+            assert_ne!(run(input, true, &desc)["speculative"], "dflash2");
         }
     }
     #[test]

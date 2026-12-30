@@ -23,8 +23,8 @@ fastllm-hub doctor --connect 17861 --model muse --json > node-report.json
 ```sh
 fastllm-hub list
 fastllm-hub pull qwen4-35b-nvfp4
-fastllm-hub run qwen4 --profile agent --context 64K --concurrency 2 --dry-run
-fastllm-hub run qwen4 --profile agent --context 64K --concurrency 2
+fastllm-hub run qwen4 --profile api --context 64K --concurrency 2 --dry-run
+fastllm-hub run qwen4 --profile api --context 64K --concurrency 2
 ```
 
 `run` 默认复用 127.0.0.1 上的 17861 节点。没有节点时在前台创建服务，Ctrl+C 退出。在另一个终端运行以下命令。
@@ -101,7 +101,7 @@ fastllm-hub agent threads
 
 | 选项 | 含义 |
 |---|---|
-| `--engine` / `--profile` | 自动或指定兼容引擎，用途为 auto、chat、api、agent、long |
+| `--engine` / `--profile` | 自动或指定兼容引擎。可选 speed（高速，默认）、long（长上下文）、api（多并发）。旧值 auto、chat、agent 按高速处理 |
 | `--devices 0,1` / `--parallel tp` | 一至两张可见 GPU 的物理编号，支持 tp 或 pp |
 | `--gpu-memory 16G` / `--host-memory 64G` | 每卡预算与主存预算，默认单位 MiB，G 为 1024 MiB。预算用于规划 |
 | `--context 256K` / `--concurrency 4` | 每个请求的上下文与并发容量，K 为 1024，1M 为 1048576 |
@@ -109,16 +109,16 @@ fastllm-hub agent threads
 | `--offload` / `--memory` | 专家混推 allow 或 deny，内存管理 strict 或 pooled |
 | `--prefix-cache` / `--speculative` | 前缀缓存 on 或 off，推测 off、mtp、dflash2、dspark 或 dfly |
 | `--vision` | [混元](FASTHY4FLASH.md)图片输入 auto、on 或 off，开启时单并发并关闭前缀缓存与推测 |
-| `--draft-tokens 3` / `--threshold 0.2` | 草稿长度与置信阈值，支持范围见 `fastllm-hub --help` |
+| `--draft-tokens 3` / `--threshold auto` | 高速默认动态选宽。一般引擎以长度为上限，阈值 auto 为动态，0 为固定长度，正数为固定置信阈值。FastMuse 动态模式省略长度，指定长度即固定，不支持数值阈值 |
 | `--kv` / `--precision` | KV 格式或计算精度，依赖硬件与权重支持。FastQ4 的 `--precision fp8` 要求 FP8 权重，使用模型默认的 MoE 激活类型 |
 | `--precision auto` / `bf16` / `a8` | [FastMuse GGUF 激活精度](FASTMUSE.md#gguf-激活精度)。`--gguf-a8` 等效于 `--precision a8`，两者不能重复传入 |
-| `--threads` / `--engram` | 引擎线程数及 DeepSeek 表的 mmap 或 cpu 策略 |
+| `--threads` / `--engram` | 引擎线程数和大表放置策略。Qwen4 的 N-gram 可选 auto、mmap（磁盘按需读取）或 cpu（常驻主存，限单卡 safetensors），DeepSeek 可选 mmap 或 cpu |
 
 ## 启动预设与复制命令
 
 ```sh
 fastllm-hub preset save dev qwen4 --context 32K --gpu-memory 16G
-fastllm-hub preset save dev qwen4 --profile agent --context 64K --replace
+fastllm-hub preset save dev qwen4 --profile speed --context 64K --replace
 fastllm-hub run qwen4 --preset dev --context auto --dry-run
 fastllm-hub preset delete dev qwen4
 ```

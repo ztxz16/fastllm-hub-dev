@@ -514,7 +514,7 @@ impl Studio {
             }
             json!({
                 "id":e.launch.id,"preset":self.running_preset,"status":"ready","build":e.launch.build,"image_input":e.caps.as_ref().is_some_and(|c|c.image_input),
-                "command":e.launch.plan.as_ref().and_then(|p|launch::command(&e.launch.id,&p.options,&p.plan).ok()),
+                "command":e.launch.plan.as_ref().and_then(|p|launch::command(&e.launch.id,&e.launch.kind,&p.options,&p.plan).ok()),
                 "protocols":self.protocols(),"native_protocols":e.caps.as_ref().map(|c|&c.protocols),
                 "reasoning_efforts":e.reasoning_efforts,
                 "context":e.launch.context,"top_k":e.endpoint.top_k,"plan":e.launch.plan.as_ref().map(|p|&p.plan),

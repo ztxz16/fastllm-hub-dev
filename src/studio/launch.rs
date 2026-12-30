@@ -153,7 +153,9 @@ fn insert_flag(options: &mut Value, flag: &str, raw: &str, media: bool) -> Resul
     } else {
         rule
     };
-    let v = if key == "devices" {
+    let v = if key == "profile" && raw == "speed" {
+        json!("auto")
+    } else if key == "devices" {
         if raw == "auto" {
             json!([])
         } else {
@@ -284,11 +286,14 @@ fn display(k: &str, v: &Value) -> Option<String> {
 }
 // Resolve the chosen alternative into portable flags. Never export node paths,
 // credentials, raw engine arguments, or automatically detected memory limits.
-pub(super) fn command(id: &str, options: &Value, p: &Value) -> Result<String> {
+pub(super) fn command(id: &str, kind: &str, options: &Value, p: &Value) -> Result<String> {
     if !crate::catalog::token(id) {
         return Err("模型 ID 无效".into());
     }
     let mut flags = options.clone();
+    if p["engram"] == "cpu" {
+        flags["engram"] = json!("cpu");
+    }
     for k in [
         "context",
         "concurrency",
@@ -306,10 +311,7 @@ pub(super) fn command(id: &str, options: &Value, p: &Value) -> Result<String> {
             continue;
         }
         // For Muse a positive explicit width switches auto:N to a fixed window.
-        if (id == "fastmuse" || id.starts_with("muse-"))
-            && k == "draft_tokens"
-            && options[k].as_u64().unwrap_or(0) == 0
-        {
+        if kind == "fastmuse" && k == "draft_tokens" && options[k].as_u64().unwrap_or(0) == 0 {
             continue;
         }
         flags[k] = p[k].clone();
@@ -322,7 +324,9 @@ pub(super) fn command(id: &str, options: &Value, p: &Value) -> Result<String> {
     validate(&flags)?;
     let mut cmd = format!("fastllm-hub serve {} --port 8000", alias(id));
     for (k, v) in flags.as_object().unwrap() {
-        if let Some(s) = display(k, v) {
+        if k == "threshold" && kind != "fastmuse" && p["draft_mode"] == "dynamic" && v == "auto" {
+            cmd.push_str(" --threshold auto");
+        } else if let Some(s) = display(k, v) {
             cmd.push_str(&format!(" --{} {s}", flag_name(k)))
         }
     }
@@ -335,12 +339,18 @@ mod tests {
     #[test]
     fn manual_options_use_cli_units_and_only_accept_launch_flags() {
         let parse = |line| parse_args("fastq4", line, false);
+        assert_eq!(parse("--profile speed").unwrap()["profile"], "auto");
+        let plan = json!({"engram":"cpu","precision":"w4a4","prefix_cache":true});
+        let line = command("fastq4", "fastq4", &json!({}), &plan).unwrap();
+        let resolved = parse(&line).unwrap();
+        assert_eq!(resolved["engram"], "cpu");
+        assert_eq!(resolved["precision"], "w4a4");
         let opts = parse("--context=128K\n--devices 1,0 --gpu-memory 16GiB --threshold 0").unwrap();
         assert_eq!(
             opts,
             json!({"context":131072,"devices":[1,0],"gpu_mib":16384,"threshold":"0"})
         );
-        let cmd = command("fastq4", &opts, &json!({"prefix_cache":true})).unwrap();
+        let cmd = command("fastq4", "fastq4", &opts, &json!({"prefix_cache":true})).unwrap();
         assert_eq!(parse(&cmd).unwrap()["prefix_cache"], "on");
         assert_eq!(parse("").unwrap(), json!({}));
         for line in [
@@ -369,7 +379,7 @@ mod tests {
         assert!(parse("--gguf-a8 --precision bf16").is_err());
         for precision in ["a8", "bf16"] {
             let p = json!({"precision":precision,"kv":"bf16","prefix_cache":true});
-            let s = command("muse-1.5-ista-iq3_s", &json!({}), &p).unwrap();
+            let s = command("muse-1.5-ista-iq3_s", "fastmuse", &json!({}), &p).unwrap();
             assert_eq!(parse(&s).unwrap()["precision"], precision);
         }
     }
@@ -377,7 +387,13 @@ mod tests {
     fn muse_command_preserves_dynamic_window() {
         let plan = json!({"speculative":"dflash2", "draft_tokens":7});
         for (width, fixed) in [(0, false), (7, true)] {
-            let cmd = command("fastmuse", &json!({"draft_tokens":width}), &plan).unwrap();
+            let cmd = command(
+                "local-123",
+                "fastmuse",
+                &json!({"draft_tokens":width}),
+                &plan,
+            )
+            .unwrap();
             assert!(cmd.contains("--speculative dflash2"));
             assert_eq!(cmd.contains("--draft-tokens 7"), fixed);
         }
@@ -400,6 +416,7 @@ mod tests {
             json!({"context":1048576,"gpu_mib":16384,"host_mib":512,"devices":[7,6],"draft_tokens":3,"threshold":"0.2"})
         );
         let c = command(
+            "fastq4",
             "fastq4",
             &opts,
             &json!({"context":65536,"prefix_cache":true,"speculative":"mtp"}),
@@ -427,7 +444,13 @@ mod tests {
     #[test]
     fn hy_draft_and_vision_contract() {
         let plan = json!({"context":8192,"concurrency":1,"prefix_cache":false,"speculative":"dfly","draft_tokens":4});
-        let line = command("fasthy4flash", &json!({"engine":"fasthy4flash"}), &plan).unwrap();
+        let line = command(
+            "fasthy4flash",
+            "fasthy4flash",
+            &json!({"engine":"fasthy4flash"}),
+            &plan,
+        )
+        .unwrap();
         assert!(line.contains("serve hy4.1-flash ") && line.contains("--speculative dfly"));
         for o in [
             json!({"speculative":"dfly","draft_tokens":8}),

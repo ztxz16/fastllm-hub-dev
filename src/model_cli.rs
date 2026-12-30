@@ -50,7 +50,7 @@ pub const HELP: &str = r#"
   --json                           machine-readable output
   --candidate 0|1|2                select a plan (default 0)
   --preset NAME                    apply saved options before explicit flags
-  --profile auto|chat|agent|api|long
+  --profile speed|long|api         高速（默认）、长上下文、多并发
   --engine auto|fastq4|fastnano|fastdsv41|fastmuse|fasthy4flash
   --devices auto|0|0,1             --parallel auto|tp|pp
   --context 64K                    --concurrency 4
@@ -65,7 +65,7 @@ pub const HELP: &str = r#"
   --memory auto|strict|pooled      --engram auto|cpu|mmap
   --threads 16                     --max-tokens 512 (with --prompt)
 
-  fastllm-hub run qwen4 --profile agent --gpu-memory 16G --dry-run
+  fastllm-hub run qwen4 --profile speed --gpu-memory 16G --dry-run
   fastllm-hub run muse --context 16K --concurrency 2 --dry-run
   fastllm-hub serve nano --context 64K --concurrency 2 --port 8000
   fastllm-hub ps --connect 8000
@@ -625,7 +625,14 @@ fn print_preview(p: &Value, as_json: bool) {
     );
     if let Some(plans) = p["plans"].as_array() {
         for (i, plan) in plans.iter().enumerate() {
-            println!("[{i}] {} · {} · context {} · concurrency {} · prefix {} · {} × {} · KV {} · precision {} · peak {} MiB / GPU · host {} MiB",
+            let draft = match plan["draft_mode"].as_str() {
+                Some("dynamic") => "动态 ≤",
+                Some("threshold") => "固定阈值 ≤",
+                Some("limited") => "动态受限 ×",
+                Some("fixed") => "固定 ×",
+                _ => "×",
+            };
+            println!("[{i}] {} · {} · context {} · concurrency {} · prefix {} · {} {draft} {} · KV {} · precision {} · peak {} MiB / GPU · host {} MiB",
                 text(&plan["mode"]),text(&plan["parallel"]),plan["context"],plan["concurrency"],plan["prefix_cache"],text(&plan["speculative"]),plan["draft_tokens"],text(&plan["kv"]),text(&plan["precision"]),plan["estimate_mib"]["peak"],plan["estimate_mib"]["host"]);
         }
     }

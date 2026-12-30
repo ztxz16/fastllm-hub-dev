@@ -190,7 +190,21 @@ impl Storage {
     pub(super) fn pinned(&self, id: &str) -> bool {
         self.pins.contains_key(id)
     }
-    pub(super) fn bind(&self, dir: &Path, models: &mut [Model]) -> Result<()> {
+    pub(super) fn bind(&self, dir: &Path, models: &mut Vec<Model>) -> Result<()> {
+        // Local-only weights have no downloadable snapshot. Preserve a
+        // detachable record even when their mount is currently unavailable.
+        if self.imports.contains_key(Model::LOCAL_QWEN)
+            && !models.iter().any(|m| m.id == Model::LOCAL_QWEN)
+        {
+            models.push(Model {
+                id: Model::LOCAL_QWEN.into(),
+                family: "qwen4".into(),
+                name: "Qwen4 35B A3B BF16".into(),
+                quant: "BF16".into(),
+                file: Model::LOCAL_QWEN.into(),
+                ..Model::default()
+            });
+        }
         for m in models {
             if m.local() {
                 continue;
@@ -529,10 +543,6 @@ impl Studio {
         locations
     }
     fn can_import(&self, m: &Model) -> bool {
-        let Some(current) = self.models.iter().find(|x| x.id == m.id) else {
-            return false;
-        };
-        let current_path = current.path(&self.dir);
         let Some(path) = &m.local else { return false };
         if self
             .storage
@@ -545,11 +555,14 @@ impl Studio {
         {
             return false;
         }
+        let Some(current) = self.models.iter().find(|x| x.id == m.id) else {
+            return m.id == Model::LOCAL_QWEN;
+        };
         !current.local()
             && !self.downloads.pending(&m.id)
             && !self.in_use(&m.id)
             && current.progress(&self.dir) == 0
-            && !current_path.exists()
+            && !current.path(&self.dir).exists()
     }
     pub(super) fn in_use(&self, id: &str) -> bool {
         if self.models.iter().any(|m| {
@@ -575,12 +588,12 @@ impl Studio {
             .find(|d| Some(d.id.as_str()) == m.draft_id())
         {
             let p = d.path(&self.dir);
-            if !self.downloads.pending(&d.id)
-                && !self.failed_checks.contains_key(&d.id)
-                && (d.local() || d.managed(&self.dir))
-                && d.installed(&p)
-            {
-                resolved.draft = Some(d.entry(&p));
+            if !self.downloads.pending(&d.id) && !self.failed_checks.contains_key(&d.id) {
+                if (d.local() || d.managed(&self.dir)) && d.installed(&p) {
+                    resolved.draft = Some(d.entry(&p));
+                } else if !p.exists() {
+                    resolved.draft = m.adjacent_draft(d);
+                }
             }
         }
         resolved
@@ -691,12 +704,14 @@ impl Studio {
                     return Err("请先停止模型，仅可取消已导入的关联".into());
                 }
                 next.imports.remove(id).ok_or("找不到导入记录")?;
-                changed = Some(
-                    Model::catalog(&self.home)?
-                        .into_iter()
-                        .find(|m| m.id == id)
-                        .ok_or("找不到对应的内置模型")?,
-                );
+                if id != Model::LOCAL_QWEN {
+                    changed = Some(
+                        Model::catalog(&self.home)?
+                            .into_iter()
+                            .find(|m| m.id == id)
+                            .ok_or("找不到对应的内置模型")?,
+                    );
+                }
             }
             _ => return Err("不支持的存储操作".into()),
         }
@@ -705,11 +720,19 @@ impl Studio {
         if method == "storage.remove" {
             self.media.clear_candidates();
         }
-        if let Some(m) = changed {
-            self.verified.remove(&m.id);
-            self.failed_checks.remove(&m.id);
-            let index = self.models.iter().position(|x| x.id == m.id).unwrap();
-            self.models[index] = m;
+        if changed.is_some() || method == "storage.detach" {
+            let key = changed.as_ref().map_or(id, |m| m.id.as_str());
+            self.verified.remove(key);
+            self.failed_checks.remove(key);
+            if let Some(i) = self.models.iter().position(|x| x.id == key) {
+                if let Some(m) = changed {
+                    self.models[i] = m;
+                } else {
+                    self.models.remove(i);
+                }
+            } else if let Some(m) = changed {
+                self.models.push(m);
+            }
             self.planner.invalidate();
             self.preflight = Default::default();
         }

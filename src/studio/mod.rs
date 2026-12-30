@@ -600,11 +600,15 @@ impl Studio {
                 .iter()
                 .find(|d| Some(d.id.as_str()) == model.draft_id())
                 .ok_or("草稿已变化")?;
-            if !d.local() {
-                weights.push(d.lock(&self.dir, false)?);
-            }
             let root = d.path(&self.dir);
-            if d.entry(&root) != *p || !d.installed(&root) || (d.imported && !d.contained(&root)) {
+            if d.entry(&root) == *p {
+                if !d.local() {
+                    weights.push(d.lock(&self.dir, false)?);
+                }
+                if !d.installed(&root) || (d.imported && !d.contained(&root)) {
+                    return Err("草稿已变化，请重新检查".into());
+                }
+            } else if model.adjacent_draft(d).as_ref() != Some(p) {
                 return Err("草稿已变化，请重新检查".into());
             }
         }
@@ -674,6 +678,7 @@ impl Studio {
             self.models
                 .iter()
                 .find(|d| Some(d.id.as_str()) == model.draft_id())
+                .filter(|d| model.draft.as_ref() == Some(&d.entry(&d.path(&self.dir))))
                 .and_then(revision)
         } else {
             None

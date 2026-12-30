@@ -25,6 +25,7 @@ impl Model {
 
     pub(in crate::studio) fn format(&self) -> Option<&'static str> {
         match (self.kind(), self.quant.as_str()) {
+            ("fastq4", "BF16") if !self.is_draft() => Some("bf16-stacked"),
             ("fastmuse", "INT4") => Some("int4"),
             ("fastmuse", "NVFP4") => Some("nvfp4"),
             ("fastmuse", "W8A8") => Some("w8a8"),

@@ -32,7 +32,7 @@ pub(super) const ENGINES: [&str; 5] = [
     "fasthy4flash",
 ];
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 pub struct Model {
     pub family: String,
     pub id: String,
@@ -89,13 +89,14 @@ pub struct Part {
 mod bundles;
 #[path = "gguf.rs"]
 mod gguf;
-#[path = "sampling.rs"]
-mod sampling;
 #[path = "reuse.rs"]
 mod reuse;
+#[path = "sampling.rs"]
+mod sampling;
 pub(super) use reuse::Reuse;
 use reuse::{detach_partial, identity};
 impl Model {
+    pub(super) const LOCAL_QWEN: &'static str = "fastq4-bf16";
     pub(super) fn contained(&self, dir: &Path) -> bool {
         dir.canonicalize().is_ok_and(|base| {
             self.files.iter().all(|p| {
@@ -268,16 +269,9 @@ impl Model {
                 serde_json::from_reader(File::open(config).map_err(err)?).map_err(err)?;
             let index = "model.safetensors.index.json";
             let hy = c["model_type"] == "hy_v4_flash";
-            if scan || hy {
+            if scan || hy || c["model_type"] == "qwen4_moe" {
                 let (hidden, vocab, layers) = match c["model_type"].as_str() {
-                    Some("qwen4_moe")
-                        if matches!(
-                            c["quantization_config"]["quant_method"].as_str(),
-                            Some("modelopt" | "fp8")
-                        ) =>
-                    {
-                        (2048, 248320, 40)
-                    }
+                    Some("qwen4_moe") => (2048, 248320, 40),
                     Some("muse_glimmer") => (6656, 202048, 52),
                     Some("deepseek_v41") => (5120, 129280, 40),
                     Some("hy_v4_flash") if c["text_config"]["n_routed_experts"] == 512 => {
@@ -330,11 +324,40 @@ impl Model {
                     (id, "hy_v4_flash", quant, index, required)
                 }
                 Some("qwen4_moe") => {
-                    let packed = c["quantization_config"]["quant_method"] == "modelopt";
+                    // NInfer exports can declare the same quantization as the
+                    // native checkpoint while using different projection layouts.
+                    let source = path.join("source-artifact-manifest.json");
+                    if source.exists() {
+                        if source.is_symlink() || !(1..=4 * 1024 * 1024).contains(&bytes(&source)) {
+                            return Err(invalid.into());
+                        }
+                        let manifest: serde_json::Value = serde_json::from_reader(
+                            std::io::BufReader::new(File::open(source).map_err(err)?),
+                        )
+                        .map_err(err)?;
+                        if manifest["schema"] == "ninfer.artifact-manifest" {
+                            return Err(
+                                "模型库不再支持 NInfer 导出权重，请选择原版或 GGUF 模型。".into()
+                            );
+                        }
+                    }
+                    let t = &c["text_config"];
+                    let (id, quant) = match c["quantization_config"]["quant_method"].as_str() {
+                        Some("modelopt") => ("fastq4", "NVFP4"),
+                        Some("fp8") => ("fastq4-fp8", "FP8"),
+                        None if c["quantization_config"].is_null()
+                            && t["dtype"] == "bfloat16"
+                            && t["num_experts"] == 256
+                            && t["moe_intermediate_size"] == 512 =>
+                        {
+                            (Self::LOCAL_QWEN, "BF16")
+                        }
+                        _ => return Err(invalid.into()),
+                    };
                     (
-                        if packed { "fastq4" } else { "fastq4-fp8" },
+                        id,
                         "qwen4",
-                        if packed { "NVFP4" } else { "FP8" },
+                        quant,
                         index,
                         &["config.json", "tiktoken.model", "tokenizer_config.json"][..],
                     )
@@ -378,7 +401,7 @@ impl Model {
         let files = if quant == "GGUF" {
             hy_gguf(&path, required)
         } else {
-            local_parts(&path, index, required)
+            local_parts(&path, index, required, id == Self::LOCAL_QWEN)
         }
         .ok_or("模型分片或分词器不完整")?;
         Ok(Self {
@@ -404,8 +427,14 @@ impl Model {
     }
     // Keep withdrawn snapshots for local imports, existing files and resumable jobs.
     pub(super) fn listed(&self) -> bool {
-        !matches!(self.id.as_str(), "fastmuse" | "fastmuse-dflash2")
-            && !self.id.starts_with("muse-30b-")
+        !matches!(
+            self.id.as_str(),
+            "fastmuse" | "fastmuse-dflash2" | Self::LOCAL_QWEN
+        ) && !self.id.starts_with("muse-30b-")
+            && ![&self.id, &self.repo, &self.file].iter().any(|s| {
+                s.split(['/', '-', '_', '.'])
+                    .any(|part| part.eq_ignore_ascii_case("ninfer"))
+            })
     }
     pub(super) fn published(home: &Path) -> Result<Vec<Model>> {
         let mut models = Self::snapshots(home)?;
@@ -521,6 +550,53 @@ impl Model {
         }
         Ok(models)
     }
+    // For an operator-provided model, check only the exact companion
+    // filenames in the catalogue. Never scan or import the parent folder.
+    pub(super) fn adjacent_draft(&self, d: &Self) -> Option<PathBuf> {
+        let root = self.local.as_deref()?;
+        let kind = self.kind();
+        if !matches!(kind, "fastq4" | "fastmuse")
+            || self.draft_id()? != d.id
+            || d.local()
+            || Self::draft_key(kind).and_then(env::var_os).is_some()
+        {
+            return None;
+        }
+        let weight = d
+            .files
+            .iter()
+            .find(|f| f.name == "model.safetensors" || f.name.ends_with(".gguf"))?;
+        let gguf = weight.name.ends_with(".gguf");
+        let mut candidates = BTreeSet::new();
+        if gguf {
+            candidates.insert(root.join(&weight.name));
+        }
+        for name in [d.file.as_str(), d.repo.rsplit('/').next()?] {
+            let folder = root.parent()?.join(name);
+            candidates.insert(d.entry(&folder));
+        }
+        let mut found = None;
+        for path in candidates {
+            let base = if gguf { path.parent()? } else { &path };
+            let file = base.join(&weight.name);
+            if !file.is_file()
+                || bytes(&file) != weight.size
+                || super::storage::canonical(&file).ok().as_ref() != Some(&file)
+                || base.join(".invalid").exists()
+                || base.join(".fastllm-hub").exists()
+                || (!gguf && base.join("config.json").is_symlink())
+            {
+                continue;
+            }
+            if Self::external_draft(&path, kind).is_some_and(|(id, _)| id == d.id) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(path);
+            }
+        }
+        found
+    }
     pub(super) fn external_draft(path: &Path, kind: &str) -> Option<(String, Vec<Part>)> {
         if let Some(m) = Self::gguf_snapshot(path)
             .ok()
@@ -542,6 +618,7 @@ impl Model {
         if v["architectures"][0] != "DFlash2DraftModel"
             || v["hidden_size"] != width
             || v["vocab_size"] != vocab
+            || (!v["num_hidden_layers"].is_null() && v["num_hidden_layers"] != 5)
             || v["dflash_config"]["block_size"] != block
             || v["dflash_config"]["target_layer_ids"] != serde_json::json!(layers)
         {
@@ -717,7 +794,7 @@ impl Model {
 }
 // Operator-provided directories are read-only. Inspect their index once, and
 // recheck file sizes on launch. No user-supplied paths in the control API.
-fn local_parts(path: &Path, index: &str, required: &[&str]) -> Option<Vec<Part>> {
+fn local_parts(path: &Path, index: &str, required: &[&str], stacked: bool) -> Option<Vec<Part>> {
     if !path.is_absolute() || bytes(&path.join(index)) > 64 * 1024 * 1024 {
         return None;
     }
@@ -728,10 +805,7 @@ fn local_parts(path: &Path, index: &str, required: &[&str]) -> Option<Vec<Part>>
     let manifest: Index =
         serde_json::from_reader(std::io::BufReader::new(File::open(path.join(index)).ok()?))
             .ok()?;
-    let mut names = manifest
-        .weight_map
-        .into_values()
-        .collect::<std::collections::BTreeSet<_>>();
+    let mut names: BTreeSet<_> = manifest.weight_map.values().map(String::as_str).collect();
     if names.is_empty()
         || names.len() > 2048
         || names
@@ -740,9 +814,59 @@ fn local_parts(path: &Path, index: &str, required: &[&str]) -> Option<Vec<Part>>
     {
         return None;
     }
-    names.extend(required.iter().map(|s| s.to_string()));
-    names.insert(index.to_string());
-    local_files(path, names)
+    if stacked {
+        // Config dtype alone cannot distinguish the stacked and split layouts.
+        // Read only headers, once per expert shard, never the tensor payload.
+        let mut shards = BTreeMap::new();
+        for layer in 0..40 {
+            for (name, shape) in [
+                ("gate_up_proj", [256, 1024, 2048]),
+                ("down_proj", [256, 2048, 512]),
+            ] {
+                let key = format!("model.language_model.layers.{layer}.mlp.experts.{name}");
+                let file = manifest.weight_map.get(&key)?;
+                shards
+                    .entry(file)
+                    .or_insert_with(Vec::new)
+                    .push((key, shape));
+            }
+        }
+        for (file, tensors) in shards {
+            let p = path.join(file);
+            if !p.is_file()
+                || p.is_symlink()
+                || !super::storage::canonical(&p).ok()?.starts_with(path)
+            {
+                return None;
+            }
+            let mut f = File::open(p).ok()?;
+            let mut len = [0u8; 8];
+            f.read_exact(&mut len).ok()?;
+            let len = u64::from_le_bytes(len);
+            if !(1..=16 * 1024 * 1024).contains(&len) {
+                return None;
+            }
+            let payload = f.metadata().ok()?.len().checked_sub(len + 8)?;
+            let mut header = vec![0; len as usize];
+            f.read_exact(&mut header).ok()?;
+            let h: serde_json::Value = serde_json::from_slice(&header).ok()?;
+            for (key, shape) in tensors {
+                let t = &h[key];
+                let off = &t["data_offsets"];
+                let end = off[1].as_u64()?;
+                if t["dtype"] != "BF16"
+                    || t["shape"] != serde_json::json!(shape)
+                    || end > payload
+                    || end.checked_sub(off[0].as_u64()?)? != 2 * shape.iter().product::<u64>()
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    names.extend(required.iter().copied());
+    names.insert(index);
+    local_files(path, names.into_iter().map(str::to_owned).collect())
 }
 
 // Hy4.1 Flash accepts a set of GGUF v3 shards, optional Engram scales and
@@ -1406,6 +1530,80 @@ fn fetch(url: &str, temp: &Path, size: u64, cancel: &dyn Fn() -> bool) -> Result
 mod tests {
     use super::*;
     #[test]
+    fn qwen_local_variants_are_not_silently_classified_as_fp8() {
+        let dir = env::temp_dir().join(format!("fh-q4-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        for name in [
+            "part.safetensors",
+            "tiktoken.model",
+            "tokenizer_config.json",
+        ] {
+            fs::write(dir.join(name), b"x").unwrap();
+        }
+        fs::write(
+            dir.join("model.safetensors.index.json"),
+            r#"{"weight_map":{"w":"part.safetensors"}}"#,
+        )
+        .unwrap();
+        let mut config = serde_json::json!({"model_type":"qwen4_moe","text_config":{
+            "num_hidden_layers":40,"hidden_size":2048,"vocab_size":248320,"num_experts":256,
+            "dtype":"bfloat16","moe_intermediate_size":512}});
+        fs::write(dir.join("config.json"), config.to_string()).unwrap();
+        assert!(Model::from_directory(&dir).is_err());
+        config["quantization_config"] = serde_json::json!({"quant_method":"fp8"});
+        fs::write(dir.join("config.json"), config.to_string()).unwrap();
+        assert_eq!(Model::scan_directory(&dir).unwrap().id, "fastq4-fp8");
+        fs::write(
+            dir.join("source-artifact-manifest.json"),
+            r#"{"schema":"ninfer.artifact-manifest"}"#,
+        )
+        .unwrap();
+        assert!(Model::scan_directory(&dir).is_err());
+        assert!(Model::from_directory(&dir).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn adjacent_draft_must_be_unique_and_complete() {
+        if env::var_os("FASTLLM_HUB_FASTQ4_DFLASH_DIR").is_some() {
+            return;
+        }
+        let dir = env::temp_dir().join(format!("fh-pair-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("model")).unwrap();
+        let root = super::super::storage::canonical(&dir).unwrap();
+        let main = Model {
+            id: "fastq4".into(),
+            family: "qwen4".into(),
+            local: Some(root.join("model")),
+            ..Model::default()
+        };
+        let mut d = Model::with_bundles(Vec::new())
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == "fastq4-dflash2")
+            .unwrap();
+        d.file = "local-draft".into();
+        d.files
+            .iter_mut()
+            .find(|f| f.name == "model.safetensors")
+            .unwrap()
+            .size = 4;
+        let make = |path: &Path| {
+            fs::create_dir(path).unwrap();
+            fs::write(path.join("config.json"), r#"{"architectures":["DFlash2DraftModel"],"hidden_size":2048,"vocab_size":248320,"num_hidden_layers":5,"dflash_config":{"block_size":8,"target_layer_ids":[19,23,27,31,35]}}"#).unwrap();
+            fs::write(path.join("model.safetensors"), b"data").unwrap();
+        };
+        let p = root.join(&d.file);
+        assert!(main.adjacent_draft(&d).is_none());
+        make(&p);
+        assert_eq!(main.adjacent_draft(&d), Some(p.clone()));
+        fs::write(p.join("model.safetensors"), b"x").unwrap();
+        assert!(main.adjacent_draft(&d).is_none());
+        fs::write(p.join("model.safetensors"), b"data").unwrap();
+        make(&root.join(d.repo.rsplit('/').next().unwrap()));
+        assert!(main.adjacent_draft(&d).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn hy_flash_formats_and_draft() {
         let dir = env::temp_dir().join(format!("fh-hy-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
@@ -1530,7 +1728,7 @@ mod tests {
         let dir = env::temp_dir().join(format!("fh-model-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
         let index = "weights.index.json";
-        let read = || local_parts(&dir, index, &["config.json"]);
+        let read = || local_parts(&dir, index, &["config.json"], false);
         let set = |part: &str| {
             fs::write(
                 dir.join(index),

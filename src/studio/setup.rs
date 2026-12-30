@@ -31,6 +31,7 @@ fn estimate(m: &Model, cards: &[u32], host: u32, hybrid: bool, dual: bool) -> Va
     let (mapped, experts, reserve, base, min_gpu) = match m.id.as_str() {
         "fastq4" => (19 * mib, 18 * mib, 4 * mib, 3 * mib, 8 * mib),
         "fastq4-fp8" => (19 * mib, 31 * mib, 4 * mib, 3 * mib, 8 * mib),
+        Model::LOCAL_QWEN => (38 * mib, 61 * mib, 6 * mib, 3 * mib, 12 * mib),
         "fastnano" => (0, 52 * mib, 5 * mib, 3 * mib, 11 * mib),
         "muse-30b-w8a8" => {
             return json!({"level":"review","reason":"仅支持 SM75 双卡。无法直连时可通过主存中转。"})

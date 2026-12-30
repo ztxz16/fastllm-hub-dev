@@ -229,6 +229,7 @@ pub fn alias(id: &str) -> &str {
     match id {
         "fastq4" => "qwen4-35b-nvfp4",
         "fastq4-fp8" => "qwen4-35b-fp8",
+        "fastq4-bf16" => "qwen4-35b-bf16",
         "fastnano" => "nano",
         "fastdsv41" => "deepseek-v41",
         "fasthy4flash" => "hy4.1-flash",
@@ -243,6 +244,7 @@ pub fn model_id(name: &str) -> String {
         "muse-dflash2" => "muse-1.5-dflash2".into(),
         "qwen4" | "qwen4-35b" | "qwen4-35b-nvfp4" | "qwen4-35b-a3b-nvfp4" => "fastq4".into(),
         "qwen4-fp8" | "qwen4-35b-fp8" | "qwen4-35b-a3b-fp8" => "fastq4-fp8".into(),
+        "qwen4-bf16" | "qwen4-35b-bf16" | "qwen4-35b-a3b-bf16" => "fastq4-bf16".into(),
         "nano" | "nemo-nano" => "fastnano".into(),
         "muse" | "muse-glimmer" => "muse-1.5-fp8".into(),
         "muse-glimmer-30b" | "muse-glimmer-30b-fp8-block" => "fastmuse".into(),

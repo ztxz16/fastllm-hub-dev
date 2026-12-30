@@ -90,7 +90,7 @@ export FASTLLM_HUB_AGENT_HOME="$HOME/.local/share/fastllm-hub-agents"
 mkdir -p "$FASTLLM_HUB_AGENT_HOME/jobs" "$FASTLLM_HUB_AGENT_HOME/cache"
 chmod 700 "$FASTLLM_HUB_AGENT_HOME"
 # 可选，离线预置与 Hub 清单匹配的原始包
-# cp fastagent-0.1.2-linux-x86_64.tar.gz "$FASTLLM_HUB_AGENT_HOME/cache/"
+# cp fastagent-0.1.3-linux-x86_64.tar.gz "$FASTLLM_HUB_AGENT_HOME/cache/"
 fastllm-hub serve 17861
 ```
 

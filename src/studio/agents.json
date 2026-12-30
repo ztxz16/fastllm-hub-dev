@@ -2,9 +2,13 @@
   {
     "id": "fastagent",
     "name": "FastAgent",
-    "fastplugin": ["0.1.2"],
+    "fastplugin": ["0.1.3", "0.1.2"],
     "entry": "bin/studio",
     "versions": [
+      [
+        "0.1.3",
+        "6e2783241c4d227be19784c349b91261168e38f747e559b476d5382ce433008d"
+      ],
       [
         "0.1.2",
         "7e35ca75275af335851e620b1746506373b6eb8f4d62b075c63f79ac65cec9ab"
@@ -15,6 +19,10 @@
       ]
     ],
     "files": {
+      "0.1.3": [
+        "9fbbcd9bdbcbaada9f26af7f8ebc625c2d3b178ca38b9be0ff1418ed25190346",
+        "1094dfa17b726933de7fdb663b901825dd782d3247e49bd0c28a87d5c5127811"
+      ],
       "0.1.2": [
         "40c45446216ad9e59f2734dd3c5c6cfd61ea820f20554c50242ce4e9b9b94f9a",
         "1094dfa17b726933de7fdb663b901825dd782d3247e49bd0c28a87d5c5127811"

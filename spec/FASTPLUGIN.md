@@ -12,7 +12,7 @@
 
 ## 从模型库启动
 
-Hub 推荐 FastAgent 0.1.2。已有 0.1.1 的节点安装新包后需执行 `fastllm-hub agent select fastagent 0.1.2`，或从版本管理页切换。切回 0.1.1 会关闭媒体工具，保留普通工作区。Hub 根据当前选中的已校验版本决定是否传入插件配置。
+Hub 推荐 FastAgent 0.1.3。已使用旧版的节点安装新包后需执行 `fastllm-hub agent select fastagent 0.1.3`，或从版本管理页切换。切回 0.1.1 会关闭媒体工具，保留普通工作区。Hub 根据当前选中的已校验版本决定是否传入插件配置。
 
 1. 在运行 Hub 的 Linux 机器上安装所需引擎及其 CUDA 依赖。将服务程序放到 Hub 数据目录或程序所在目录下的 `engines/fastqwenimage/fastqwenimage`、`engines/fasth3image/fasth3image`、`engines/fastmagi2/fastmagi2`、`engines/fastnomas/fastnomas` 或 `engines/fasth3/fasth3`。视频服务还需按引擎说明准备 FFmpeg。模型库使用已下载的完整权重。
 2. 按[部署说明](HEADLESS.md)启用 Agent，提供 Node.js 22.16 或更新版本。Hub 依次查找 Agent 根目录下的 `node/bin/node`、`/usr/bin/node`、`/usr/local/bin/node`。运行账户需能执行该程序。普通文本会话无需安装媒体依赖。

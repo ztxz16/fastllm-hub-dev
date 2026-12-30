@@ -151,7 +151,7 @@ FastQ4、FastNano、FastMuse 每个 SM 独立打包，Hub 仅显示与节点可�
 
 ### 首装包和运行库
 
-打包 FastAgent 前核对版本清单与归档内的 `bin/studio`、`bin/studio-box.sh`。声明 [FastPlugin](FASTPLUGIN.md) 支持的版本须包含三个配置入口。当前推荐的 Linux x86_64 原包为 `fastagent-0.1.2-linux-x86_64.tar.gz`，应列入 `agentArchives`。0.1.1 仅供回退，不提供媒体工具。媒体引擎及其依赖在各自仓库独立构建与更新。
+打包 FastAgent 前核对版本清单与归档内的 `bin/studio`、`bin/studio-box.sh`。声明 [FastPlugin](FASTPLUGIN.md) 支持的版本须包含三个配置入口。当前推荐的 Linux x86_64 原包为 `fastagent-0.1.3-linux-x86_64.tar.gz`，应列入 `agentArchives`。0.1.1 仅供回退，不提供媒体工具。媒体引擎及其依赖在各自仓库独立构建与更新。
 
 使用 Node.js 24、Git 和完整版 Hub 组装。构建脚本读取独立核对的公钥文件，将频道和公钥固定到程序中，并映射开发机上的目录。签名种子单独保管，编译无需种子。示例在各自的构建机运行，输出在 `.local/build-<系统>/<目标>/release/`。
 

@@ -61,6 +61,13 @@ impl Progress {
     pub fn checking(&mut self) {
         self.advance(Stage::Checking, None);
     }
+    pub fn restart(&mut self, elapsed: u64) {
+        *self = Self {
+            expected: self.expected,
+            last_activity: elapsed,
+            ..Self::default()
+        };
+    }
     pub fn observe(&mut self, kind: &str, lines: &[u8]) {
         for raw in lines.split(|b| matches!(b, b'\r' | b'\n')) {
             let Ok(line) = std::str::from_utf8(raw) else {

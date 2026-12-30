@@ -203,6 +203,8 @@ fastllm-hub run qwen4 --prompt "用一句话介绍自己"
 
 内存裸数字按 MiB。`16384`、`16384M`、`16G`、`16GiB` 等价，按 1024 换算，限整数。需要 15.5 GiB 时填 `15872M`。自动预算会计入可回收的当前模型显存和其他服务预留，每卡通常取可用显存减 1 GiB 与总显存 90% 的较小值。双卡受预算较小的卡约束。预算用于选择方案，驱动和临时工作区仍可能使实际占用波动。
 
+单卡混推使用自动显存预算时，如果加载阶段明确报告 GPU 显存不足，Hub 会重新检查原卡和主存的可用量，尝试将约四分之一的 GPU 专家缓存移到主存。只有上下文、并发、精度等运行设置保持一致时才会重试一次。重试记录写入引擎日志，保存的启动项保持不变。显式指定显存上限或使用多卡时不会自动重试。
+
 ### 上下文、吞吐与精度
 
 | 参数 | 可用值 | 影响和建议 |
@@ -483,7 +485,7 @@ fastllm-hub agent state
 fastllm-hub agent threads
 ```
 
-`agent list` 查看安装情况，`agent plugins` 查看插件信息。`agent install NAME VERSION` 安装清单中的版本，`agent select NAME VERSION` 切换已安装版本，例如 `agent select fastagent 0.1.2`。需要额外浏览器时，在 Linux 节点上运行 `agent browser install`，也可提供本地 `CHROME_ZIP VENDOR_TGZ` 两个包。
+`agent list` 查看安装情况，`agent plugins` 查看插件信息。`agent install NAME VERSION` 安装清单中的版本，`agent select NAME VERSION` 切换已安装版本，例如 `agent select fastagent 0.1.3`。需要额外浏览器时，在 Linux 节点上运行 `agent browser install`，也可提供本地 `CHROME_ZIP VENDOR_TGZ` 两个包。
 
 `open`、`send`、`state`、`threads`、`diff`、`interrupt` 和 `close` 操作 FastAgent 工作区。`send` 创建任务并返回会话标识，默认关闭联网搜索并使用审阅权限。`diff` 查看待审阅补丁，`interrupt` 中断当前任务，`close` 关闭空闲工作区。其他 Agent 的交互方式及工作区权限见[节点配置](HEADLESS.md#启用-agent)。
 

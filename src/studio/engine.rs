@@ -102,25 +102,7 @@ impl Engine {
     }
 }
 impl Launch {
-    pub fn start(
-        self,
-        cancel: Arc<AtomicBool>,
-        weights: Vec<File>,
-        progress: Arc<Mutex<super::startup::Progress>>,
-        top_k: u32,
-    ) -> Result<Engine> {
-        let started = Instant::now();
-        if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".into());
-        }
-        let device = self
-            .plan
-            .as_ref()
-            .map(|p| p.devices.clone())
-            .or_else(|| std::env::var("CUDA_VISIBLE_DEVICES").ok())
-            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ','))
-            .map(|s| format!("CUDA · GPU {s}"))
-            .unwrap_or_else(|| "CUDA".into());
+    fn spawn(&self, retry: bool) -> Result<(ChildGuard, u16)> {
         let mut cmd = super::models::engine_command(&self.program)?;
         if self.kind == "fastdsv41" {
             let home = self.log.parent().ok_or("缺少 Hub 数据目录")?;
@@ -130,7 +112,22 @@ impl Launch {
         super::hidden(&mut cmd);
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(err)?;
         let port = listener.local_addr().map_err(err)?.port();
-        let log = File::create(&self.log).map_err(err)?;
+        let log = if retry {
+            let mut log = fs::OpenOptions::new()
+                .append(true)
+                .open(&self.log)
+                .map_err(err)?;
+            let plan = self.plan.as_ref().ok_or("缺少重试方案")?;
+            writeln!(
+                log,
+                "\nHub: retry after CUDA OOM, GPU budget {} MiB",
+                plan.input["gpu_mib"]
+            )
+            .map_err(err)?;
+            log
+        } else {
+            File::create(&self.log).map_err(err)?
+        };
         cmd.stdin(Stdio::null())
             .stdout(log.try_clone().map_err(err)?)
             .stderr(log);
@@ -195,8 +192,31 @@ impl Launch {
         if let Some(p) = &self.plan {
             writeln!(child.0.stdin.take().ok_or("配置通道不可用")?, "{}", p.input).map_err(err)?;
         }
+        Ok((child, port))
+    }
+
+    pub fn start(
+        mut self,
+        cancel: Arc<AtomicBool>,
+        weights: Vec<File>,
+        progress: Arc<Mutex<super::startup::Progress>>,
+        top_k: u32,
+    ) -> Result<Engine> {
+        let started = Instant::now();
+        let device = self
+            .plan
+            .as_ref()
+            .map(|p| p.devices.clone())
+            .or_else(|| std::env::var("CUDA_VISIBLE_DEVICES").ok())
+            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ','))
+            .map(|s| format!("CUDA · GPU {s}"))
+            .unwrap_or_else(|| "CUDA".into());
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        let (mut child, mut port) = self.spawn(false)?;
         let http = client(2);
-        let health = format!("http://127.0.0.1:{port}/health");
+        let mut health = format!("http://127.0.0.1:{port}/health");
         let mut next_sample = 0;
         let mut reader = File::open(&self.log).ok();
         let mut tail = super::startup::LogTail::default();
@@ -214,6 +234,27 @@ impl Launch {
                     .chars()
                     .take(230)
                     .collect::<String>();
+                if self.plan.as_mut().is_some_and(|p| {
+                    p.retry_after_oom(
+                        &last,
+                        &self.program,
+                        &self.kind,
+                        &self.path,
+                        self.draft.as_deref(),
+                    )
+                    .is_some()
+                }) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("已取消".into());
+                    }
+                    (child, port) = self.spawn(true)?;
+                    health = format!("http://127.0.0.1:{port}/health");
+                    progress
+                        .lock()
+                        .unwrap()
+                        .restart(started.elapsed().as_secs());
+                    continue;
+                }
                 return Err(format!(
                     "启动失败 ({code})。{last} 请查看 {}",
                     self.log.display()

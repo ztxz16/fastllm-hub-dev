@@ -64,6 +64,85 @@ pub(super) struct Selected {
     pub plan: Value,
     pub devices: String,
     pub visible: String,
+    reserved: Reservations,
+}
+
+impl Selected {
+    // Only retry a failed automatic single-GPU placement. Keep the original
+    // device, checkpoint, and all non-placement choices from the preview.
+    pub fn retry_after_oom(
+        &mut self,
+        message: &str,
+        program: &Path,
+        kind: &str,
+        model: &Path,
+        draft: Option<&Path>,
+    ) -> Option<()> {
+        if !self.can_rebudget(message) {
+            return None;
+        }
+        let (cards, host) = self.reserved.resources(None).ok()?;
+        let gpu = cards
+            .iter()
+            .find(|g| g.uuid == self.visible && self.input["sm"] == g.sm)?;
+        self.rebudget(gpu.available(), host, |input| {
+            probe(program, kind, Some((model, input, draft)))
+        })
+    }
+
+    fn can_rebudget(&self, message: &str) -> bool {
+        if self.input["cards"] != 1
+            || self.input["budget_locked"] != 0
+            || self.plan["mode"] != "hybrid"
+        {
+            return false;
+        }
+        let message = message.to_ascii_lowercase();
+        message.contains("expert budget exceeds free vram")
+            || (message.contains("out of memory")
+                && (message.contains("cudamalloc(")
+                    || message.contains("cuda out of memory")
+                    || message.contains("cuda error: out of memory")))
+    }
+
+    fn rebudget(
+        &mut self,
+        gpu: u32,
+        host: u32,
+        inspect: impl FnOnce(&Value) -> Result<Value>,
+    ) -> Option<()> {
+        let estimate = &self.plan["estimate_mib"];
+        let cache = estimate["expert_cache"].as_u64().filter(|&m| m > 0)?;
+        // Leave a quarter of the expert cache on the host. A locked retry
+        // cannot grow back into the reserve or trigger a second retry.
+        let limit = estimate["peak"]
+            .as_u64()?
+            .checked_sub(cache.div_ceil(4))?
+            .min(gpu as u64);
+        let mut input = self.input.clone();
+        input.as_object_mut()?.remove("candidate");
+        input["budget_locked"] = json!(1);
+        input["gpu_mib"] = json!(limit);
+        input["host_mib"] = json!(input["host_mib"].as_u64()?.min(host as u64));
+        let view = inspect(&input).ok()?;
+        let choices = view["plans"].as_array()?;
+        if choices.len() > 3 {
+            return None;
+        }
+        let mut expected = self.plan.clone();
+        let index = choices.iter().position(|p| {
+            expected["estimate_mib"] = p["estimate_mib"].clone();
+            *p == expected
+                && consistent(p, &input)
+                && p["estimate_mib"]["expert_cache"]
+                    .as_u64()
+                    .is_some_and(|n| n < cache)
+        })?;
+        input["candidate"] = json!(index);
+        self.input = input;
+        self.plan = choices[index].clone();
+        Some(())
+    }
 }
 #[derive(Clone, Serialize, Debug)]
 pub(super) struct Gpu {
@@ -1259,6 +1338,7 @@ impl Planner {
             0
         };
         Ok(Selected {
+            reserved,
             mapped_bytes,
             options,
             input,
@@ -1600,6 +1680,49 @@ mod tests {
             input[k] = v;
             assert_ne!(run(input, true, &desc)["speculative"], "dflash2");
         }
+    }
+    #[test]
+    fn oom_only_moves_experts_and_never_retries_a_locked_budget() {
+        let oom = "fasthy4flash: cudaMalloc(&mem->gpu.back(), bytes) failed out of memory";
+        let mut s = Selected {
+            mapped_bytes: 0,
+            options: json!({"vision":"on"}),
+            input: json!({"vision":"on","cards":1,"budget_locked":0,"gpu_mib":66073,"host_mib":64000,"candidate":0}),
+            plan: json!({"context":8192,"concurrency":1,"chunk":512,"draft_tokens":0,
+                "parallel":"single","mode":"hybrid","kv":"bf16","prefix_cache":false,
+                "estimate_mib":{"peak":66037,"host":28070,"expert_cache":51200}}),
+            devices: "1".into(),
+            visible: "GPU-bbbb".into(),
+            reserved: Reservations::default(),
+        };
+        assert!(s.can_rebudget(oom));
+        assert!(!s.can_rebudget("host out of memory"));
+        assert!(!s.can_rebudget("cudaMallocHost(&p, size) failed out of memory"));
+        assert!(!s.can_rebudget("invalid checkpoint"));
+        s.input["cards"] = json!(2);
+        assert!(!s.can_rebudget(oom));
+        s.input["cards"] = json!(1);
+        s.input["budget_locked"] = json!(1);
+        assert!(!s.can_rebudget(oom));
+        s.input["budget_locked"] = json!(0);
+        let mut smaller = s.plan.clone();
+        smaller["estimate_mib"] = json!({"peak":52725,"host":41382,"expert_cache":37888});
+        let mut changed = smaller.clone();
+        changed["context"] = json!(4096);
+        let view = json!({"plans":[changed,smaller]});
+        assert!(s.rebudget(66073, 40000, |_| Ok(view.clone())).is_none());
+        assert!(s.rebudget(50000, 64000, |_| Ok(view.clone())).is_none());
+        assert!(s.can_rebudget(oom));
+        s.rebudget(66073, 65000, |input| {
+            assert_eq!(input["gpu_mib"], 53237);
+            assert_eq!(input["host_mib"], 64000);
+            assert_eq!(input["vision"], "on");
+            Ok(view)
+        })
+        .unwrap();
+        assert_eq!(s.input["candidate"], 1);
+        assert_eq!(s.plan, smaller);
+        assert!(!s.can_rebudget(oom));
     }
     #[test]
     fn rejects_silent_downgrades() {

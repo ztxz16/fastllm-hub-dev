@@ -58,7 +58,10 @@ export function fromReport(input) {
 }
 export function configKey(s) {
     // Decoded keys are in format order. Do not split configurations by the sender's memory estimates.
-    return JSON.stringify([s.id, s.revision, s.mode, s.draft, s.options]);
+    const key = [s.id, s.revision, s.mode, s.draft, s.options];
+    if (s.engineBuild || s.draftRevision)
+        key.push(s.engineBuild, s.draftRevision);
+    return JSON.stringify(key);
 }
 export function runKey(r) {
     const s = parseShare(r.code);

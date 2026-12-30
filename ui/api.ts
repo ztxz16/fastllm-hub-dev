@@ -118,7 +118,9 @@ export function fixedLaunchOptions(options: LaunchOptions = {}): LaunchOptions {
 }
 export type LaunchPreset = { id: string; name: string; options: LaunchOptions }
 export type Preflight = {
-  limits?: Partial<Record<'context' | 'concurrency' | 'chunk' | 'threads' | 'draft_tokens', number>> | null
+  limits?: (Partial<Record<'context' | 'concurrency' | 'chunk' | 'threads' | 'draft_tokens', number>> &
+    { vision?: boolean; resident?: boolean }) | null
+  engram?: string[]
   checking?: boolean
   warning?: string | null
   gpus?: { sm: number; available: number }[]
@@ -153,7 +155,9 @@ export type LaunchPlan = {
     number
   >
 }
+export type EngineBuild = { version: string; source: string }
 export type LaunchPreview = {
+  engine_build?: EngineBuild | null
   status: 'ready'
   plan_id: string
   engine: string
@@ -227,6 +231,7 @@ export type ModelImport = { id: string; state: StudioState } | { media: MediaMod
 export type InstallOptions = { storage?: string; draft_revision?: string }
 export type SetupOptions = InstallOptions & {
   shared?: {
+    draft_revision?: string
     revision?: string
     options: LaunchOptions
     mode: string
@@ -236,6 +241,7 @@ export type SetupOptions = InstallOptions & {
   }
 }
 export type Fit = {
+  engine_build?: EngineBuild | null
   capacity?: Preflight
   full_gpu_mib?: number
   level: 'gpu' | 'hybrid' | 'review' | 'blocked'
@@ -244,6 +250,7 @@ export type Fit = {
   package?: {
     id: string
     version: string
+    source?: string
     bytes: number
     sm: number
     runtime: string[]
@@ -688,7 +695,7 @@ type Routes = {
   'launch.parse': [{ id: string; text: string }, LaunchOptions | MediaOptions]
   'preset.save': [LaunchPreset & { replace?: boolean; previous?: string; instance?: string }, PresetResult]
   'preset.delete': [{ id: string; name: string }, PresetResult]
-  'engine.plan': [{ id: string; options?: LaunchOptions }, { plan_id: string }]
+  'engine.plan': [{ id: string; options?: LaunchOptions; single?: boolean }, { plan_id: string }]
   'engine.plan.read': [{ id: string }, LaunchPreview | { status: 'planning' }]
   'engine.start': [
     { id: string; context: number } | ({ id: string; preset?: string } & PlanChoice),

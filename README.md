@@ -13,6 +13,8 @@
 
 模型、下载、GPU 和进程都由运行 Hub 的机器管理。网页和桌面共用操作界面，命令行使用同一套[自动规划和启动配置](spec/LAUNCH_V1.md)。
 
+收到[速度图或配置码](spec/BENCH.md)后，在模型库首页直接粘贴，核对硬件和下载量后确认运行。
+
 ## 快速开始
 
 Linux 绿色包按 NVIDIA 显卡的计算能力分发。使用 `nvidia-smi --query-gpu=name,compute_cap --format=csv` 查询，例如 8.6 选择 `sm86`。解压后保留 `engines/`、`agents/` 和共享库的目录结构。模型权重单独下载。Windows 客户端需要 WebView2，本机推理还需匹配的 Windows 引擎。

@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
+import { parseShare, shareBase } from './share'
+import scanLicense from 'jsqr/LICENSE?raw'
 import { saveReport } from './saveReport'
 import { Download, Copy, Languages } from 'lucide-react'
 import { markdown, type BenchReport } from './bench'
@@ -72,6 +74,8 @@ function Contribution({ value }: { value: BenchReport }) {
 export function BenchCard({ value, close }: { value: BenchReport; close: () => void }) {
   const [en, english] = useState(false),
     [msg, note] = useState('')
+  const [link, setLink] = useState(false)
+  const canLink = !!value.share_code && !!parseShare(shareBase + value.share_code)
   const canvas = useRef<HTMLCanvasElement>(null)
   const code = useRef<HTMLInputElement>(null)
   async function copyCode() {
@@ -79,15 +83,15 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
     code.current.select()
     try {
       await navigator.clipboard.writeText(code.current.value)
-      note('已复制配置码 · 在模型库选择「导入分享码」')
+      note('已复制配置码 · 模型库 → 导入配置码')
     } catch {
       note('已选中配置码，请手动复制')
     }
   }
   useEffect(() => {
-    draw(canvas.current!, value, en)
+    draw(canvas.current!, value, en, link && canLink)
     note('')
-  }, [value, en])
+  }, [value, en, link, canLink])
   async function save(kind: 'png' | 'json' | 'md') {
     try {
       const md = markdown(value, en)
@@ -137,6 +141,19 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
           关闭
         </button>
       </div>
+      {canLink && (
+        <div className="db-sharebar">
+          <label>
+            <input type="checkbox" checked={link} onChange={(e) => setLink(e.target.checked)} />
+            扫码打开安装引导
+          </label>
+          <small>
+            {link
+              ? '手机扫码可查看配置和安装指引。电脑上也可直接把图片粘贴到模型库。'
+              : '默认二维码直接保存配置码，可离线识别。'}
+          </small>
+        </div>
+      )}
       <canvas ref={canvas} role="img" aria-label={markdown(value, en)} />
       {value.build && (
         <small>
@@ -163,7 +180,10 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
           </button>
         </div>
       )}
-      <small>仅本地生成，包含硬件与运行参数，已排除路径、对话、密钥和设备编号。分享前请核对配置。</small>
+      <small>
+        {value.share_code && '收到速度图后，可在模型库首页直接粘贴图片。'}
+        图片在本机生成，含硬件与运行参数，不含路径、对话、密钥或设备编号。
+      </small>
       <Contribution
         key={value.share_code + '-' + value.rounds.map((r) => r.last_us).join('-')}
         value={value}
@@ -177,7 +197,11 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
       <small role="status">{msg}</small>
       <details>
         <summary>二维码组件许可</summary>
-        <pre>{qrNotice}</pre>
+        <pre>
+          {qrNotice}
+          {'\n\njsQR 1.4.0 · Apache-2.0\n'}
+          {scanLicense}
+        </pre>
       </details>
     </section>
   )

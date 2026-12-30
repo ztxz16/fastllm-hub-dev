@@ -9,11 +9,12 @@ export function hardware(r) {
 export function describe(r, en) {
     const c = r.config;
     const shared = r.share_code && parseShare(r.share_code);
-    const adaptive = shared && shared.id === 'fastmuse' && shared.draft && !shared.options.draft_tokens;
+    const adaptive = shared && shared.options.engine === 'fastmuse' && shared.draft && !shared.options.draft_tokens;
     return [
         r.engine,
         c.mode,
         c.memory,
+        c.precision && !['auto', 'native'].includes(c.precision) && c.precision.toUpperCase(),
         'KV ' + c.kv,
         'CTX ' + c.context,
         '×' + c.slots,

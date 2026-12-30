@@ -57,8 +57,8 @@ import { agentRoute } from './agentThreads'
 import { modelLabel } from './metrics'
 import { useAdvice } from './ModelFit'
 import { LibraryHome, RunningModels, useLaunchPresets, type LaunchEntry } from './Library'
-import { activeDownload, InstallPlan, type FileCommand } from './Downloads'
-import type { SharedLaunch } from './share'
+import { activeDownload, InstallPlan, TransferProgress, type FileCommand } from './Downloads'
+import { parseShare, type SharedLaunch } from './share'
 import { draftName, isResourceError, nextTitle } from './launchResources'
 import type { Entry } from '../vendor/fastllm-bench/core/catalog.js'
 import { useReplay } from './useReplay'
@@ -419,6 +419,25 @@ export function Studio({ blocked }: { blocked: boolean }) {
     | null
   >(null)
   const [shareText, setShareText] = useState('')
+  const [shareImage, setShareImage] = useState<File>()
+  useEffect(() => {
+    if (panel !== 'import') setShareImage(undefined)
+    if (page !== 'library' || panel || !online) return
+    const paste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('input,textarea,[contenteditable]'))) return
+      const data = event.clipboardData
+      if (!data) return
+      const value = parseShare(data.getData('text/plain'))
+      const file = Array.from(data.files).find(f => f.type.startsWith('image/'))
+      if (!value && !file) return
+      event.preventDefault()
+      setShareImage(value ? undefined : file)
+      setShareText(value?.code ?? '')
+      setPanel('import')
+    }
+    window.addEventListener('paste', paste)
+    return () => window.removeEventListener('paste', paste)
+  }, [page, panel, online])
   const [reference, setReference] = useState<Entry>()
   const [autoMeasure, setAutoMeasure] = useState(true)
   const replay = useReplay(info, online)
@@ -442,14 +461,24 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const [error, alert] = useState('')
   const [route, routeTo] = useState(agentRoute)
   useEffect(() => {
+    const importLink = () => {
+      if (!location.hash.startsWith('#import/')) return false
+      const code = location.hash.slice('#import/'.length)
+      history.replaceState(null, '', location.pathname + location.search)
+      setShareImage(undefined)
+      setShareText(code.slice(0, 257))
+      setPanel('import')
+      return true
+    }
     const sync = () => {
       const agent = agentRoute()
       routeTo(agent)
       setPage(currentPage())
       setSection(workSection())
       showDrawer(false)
-      setPanel(null)
+      if (!importLink()) setPanel(null)
     }
+    importLink()
     window.addEventListener('hashchange', sync)
     return () => window.removeEventListener('hashchange', sync)
   }, [])
@@ -477,6 +506,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
   const inventory = [...list, ...(info?.assets ?? []), ...(info?.drafts ?? [])]
   const download = inventory.find(activeDownload)
   const setup = info?.setup
+  const setupModel = setup && list.find((m) => m.id === setup.id)
   const preparing = !!setup && setup.stage !== 'failed'
   const [downloadCheck, checkDownload] = useState<{
     model: LocalModel
@@ -1128,12 +1158,15 @@ export function Studio({ blocked }: { blocked: boolean }) {
           <div className={'guide-stage ' + setup.stage} role="status">
             {preparing ? <LoaderCircle size={16} className="fh-spin" /> : <CircleAlert size={16} />}
             <span>
-              <b>{list.find((m) => m.id === setup.id)?.name}</b> ·{' '}
+              <b>{setupModel?.name}</b> ·{' '}
               {setup.error ||
                 {
                   installing: '安装引擎和运行库',
                   checking: '检查引擎与设备',
-                  downloading: '下载并校验权重',
+                  downloading:
+                    setupModel && activeDownload(setupModel) && page !== 'manage' ? (
+                      <TransferProgress m={setupModel} compact />
+                    ) : '下载并校验权重',
                   planning: '计算启动方案',
                   failed: '准备中断',
                 }[setup.stage]}
@@ -1324,6 +1357,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
                   install={(model) => checkDownload({ model })}
                   online={online}
                   loaded={saved.loaded}
+                  share={() => setPanel('import')}
                   add={() => setPanel('addEntry')}
                   copy={({ model, preset }) => newEntry(model, preset)}
                   remove={confirmDeleteConfig}
@@ -1640,14 +1674,18 @@ export function Studio({ blocked }: { blocked: boolean }) {
       )}
       {(panel === 'import' || reproducing) && info && (
         <Modal
-          title={reproducing ? '复现社区配置' : '导入分享码'}
+          title={reproducing ? '复现社区配置' : '导入配置码'}
           close={() => setPanel(reproducing ? 'community' : null)}
         >
           <Suspense fallback={<p>正在读取模型库…</p>}>
             <ShareImport
+              image={shareImage}
               text={reproducing ? (reference?.s.code ?? '') : shareText}
               measure={reproducing ? { enabled: autoMeasure, toggle: setAutoMeasure } : undefined}
-              change={reproducing ? undefined : setShareText}
+              change={reproducing ? undefined : (value) => {
+                if (value) setShareImage(undefined)
+                setShareText(value)
+              }}
               back={reproducing ? () => setPanel('community') : undefined}
               advice={advice}
               refresh={refreshAdvice}
@@ -1656,6 +1694,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
               info={info}
               busy={pending || busy || loading || !online}
               preview={configureLaunch}
+              run={(m, selection) => control('engine.start', m, { selection })}
               runtime={() => go('runtime')}
               download={(model, includeDraft) => {
                 setPanel(null)
@@ -1692,6 +1731,9 @@ export function Studio({ blocked }: { blocked: boolean }) {
             <LaunchPanel
               key={target.id}
               shared={shared}
+              draftRevision={info?.drafts?.find((d) =>
+                d.id === target.draft_id && d.status === 'installed' && d.managed
+              )?.revision}
               openResources={openResources}
               editing={editing}
               temporary={temporary}

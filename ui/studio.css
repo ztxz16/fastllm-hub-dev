@@ -924,9 +924,25 @@
   .fh-modal:has(.fh-community){padding:14px;max-height:97dvh}
 }
 .fh-import {display:grid;gap:12px;line-height:1.65;font-size:13px;overflow-wrap:anywhere}
+.fh-upgrade {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:6px}
+.fh-upgrade small {flex:1 1 220px}
+.fh-share-head, .fh-share-head button {display:flex;align-items:center;gap:6px}
+.fh-share-head {justify-content:space-between;margin-bottom:7px;flex-wrap:wrap}
+.fh-share-input input[hidden] {display:none}
+.fh-share-input textarea {width:100%}
+.fh-import summary {cursor:pointer;color:var(--accent);font-weight:600;margin-top:4px}
 .fh-import textarea {font:13px/1.5 monospace;word-break:break-all}
 .fh-import section {border-radius:10px;padding:12px 15px;background:#f3f7f6}
 .fh-import strong {color:var(--accent);font-size:14px}
+.fh-import [data-match="missing"] {background:#eef5ff}
+.fh-import [data-match="missing"] strong {color:#265aa0}
+.fh-import [data-match="adapt"] {background:#fff7e5}
+.fh-import [data-match="adapt"] strong, .fh-import small.fh-build-warning {color:#905208}
+.fh-import [data-match="blocked"] {background:#fef2f1}
+.fh-import [data-match="blocked"] strong {color:#9f3028}
+.fh-diff {width:100%;margin-top:10px;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
+.fh-diff :is(th,td) {padding:5px 8px;border-top:1px solid #e7dabc}
+.fh-diff td:last-child {color:#176250;font-weight:600}
 .fh-import small {font-size:12px;color:#596c68}
 .fh-import .fh-row {flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .fh-modal select,

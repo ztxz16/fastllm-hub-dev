@@ -57,16 +57,26 @@ const diskLeft = (m: LocalModel, id?: string) => Math.max(0, remaining(m) - (m.r
 function eta(seconds: number) {
   const minutes = Math.ceil(seconds / 60)
   if (seconds < 60) return '不到 1 分钟'
-  return minutes < 60 ? minutes + ' 分钟' : Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分钟'
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return '约 ' + [hours && hours + ' 小时', rest && rest + ' 分钟'].filter(Boolean).join(' ')
 }
 
-export function TransferProgress({ m }: { m: LocalModel }) {
+export function TransferProgress({ m, compact = false }: { m: LocalModel; compact?: boolean }) {
   const task = m.task
   const s = taskState(m)
-  const verify = s === 'verifying' || task?.action === 'verify' || task?.action === 'repair'
+  const transfer = task?.action === 'download' && (s === 'downloading' || s === 'verifying')
+  const verify = !transfer && (s === 'verifying' || task?.action === 'verify' || task?.action === 'repair')
   const done = verify ? (task?.checked ?? 0) : m.bytes
-  const fraction = m.size ? Math.min(100, (100 * done) / m.size) : 0
-  const speed = s === 'downloading' && !!m.speed && task?.action !== 'repair'
+  const fraction = m.size ? (done >= m.size ? 100 : Math.min(99.9, (100 * done) / m.size)) : 0
+  const speed = s === 'downloading' && task?.action !== 'repair' ? m.speed : 0
+  const remaining = left(m)
+  const time = speed && speed > 0 && remaining > 0 ? ' · 传输还需' + eta(remaining / speed) : ''
+  const status = s === 'queued' ? '等待第 ' + task?.position + ' 位' : states[s]
+  const summary = transfer ? '已下载' : status
+  const checked = task ? '已校验 ' + task.files + '/' + m.file_count + ' 个文件' : ''
+  const progress = transfer ? ' · ' + checked : ''
+  if (compact) return <>{summary} · {fraction.toFixed(1)}%{progress}{time}</>
   return (
     <div className="fh-progress dl-progress">
       <div
@@ -77,18 +87,13 @@ export function TransferProgress({ m }: { m: LocalModel }) {
         <i style={{ width: fraction + '%' }} />
       </div>
       <small>
-        {s === 'queued' ? '等待第 ' + task?.position + ' 位' : states[s]} · {verify ? 'SHA-256 · ' : ''}
+        {summary} · {verify ? 'SHA-256 · ' : ''}
         {fmt(done)} / {fmt(m.size)} · {fraction.toFixed(1)}%
-        {speed && (
-          <>
-            {' '}
-            · {fmt(m.speed!)}/s {left(m) > 0 && ' · 传输还需约 ' + eta(left(m) / m.speed!)}
-          </>
-        )}
+        {!!speed && ' · ' + fmt(speed) + '/s' + time}
       </small>
       {task && activeDownload(m) && s !== 'queued' && (
         <small>
-          已校验 {task.files} / {m.file_count} 个文件{task.current && ' · ' + task.current}
+          {checked}{task.current && ' · ' + task.current}
         </small>
       )}
     </div>
@@ -346,7 +351,7 @@ export function InstallPlan({
             <Play />
             {shared
               ? transfer || pkg
-                ? '补齐并按分享配置运行'
+                ? '下载并按分享配置运行'
                 : '按分享配置运行'
               : pkg
                 ? '安装引擎并启动'

@@ -89,7 +89,8 @@ export function compare(reference, report) {
         notes.push('权重版本未完全记录');
     else if (actual.s.revision !== reference.s.revision)
         notes.push('权重版本不同');
-    if (configKey({ ...actual.s, revision: null }) !== configKey({ ...reference.s, revision: null }))
+    const omitBuild = { revision: null, engineBuild: null, draftRevision: null };
+    if (configKey({ ...actual.s, ...omitBuild }) !== configKey({ ...reference.s, ...omitBuild }))
         notes.push('启动参数不同');
     if (run.driver !== ref.driver)
         notes.push('驱动版本不同');
@@ -101,8 +102,16 @@ export function compare(reference, report) {
         notes.push('引擎或 Runtime 版本不同');
     if (reference.s.mode === 'hybrid')
         notes.push('混推还受主机性能影响');
-    if (reference.s.options.speculative === 'dflash2')
-        notes.push('草稿权重版本未核对');
+    const a = actual.s.engineBuild;
+    const b = reference.s.engineBuild;
+    if (a && b && (a.version !== b.version || a.source !== b.source))
+        notes.push('引擎构建不同');
+    if (reference.s.options.speculative === 'dflash2' || reference.s.draftRevision || actual.s.draftRevision) {
+        if (!reference.s.draftRevision || !actual.s.draftRevision)
+            notes.push('草稿权重版本未核对');
+        else if (actual.s.draftRevision !== reference.s.draftRevision)
+            notes.push('草稿权重版本不同');
+    }
     if (reference.origin === 'local')
         notes.push('参考值来自本地导入');
     const lengths = (r) => JSON.stringify(r.timings.map(([prompt, cached, tokens]) => [prompt, cached, tokens]));

@@ -5,6 +5,51 @@ export const models = {
     fastnano: ['NemoChonk Nano 95B A7B', 'MXFP4 / FP8', 'fastnano'],
     fastmuse: ['Muse Glimmer 30B', 'FP8 Block', 'fastmuse'],
     fastdsv41: ['DeepSeek V4.1 Flash', 'FP4 / FP8', 'fastdsv41'],
+    'fastq4-bf16': ['Qwen4 35B A3B', 'BF16', 'fastq4'],
+    fasthy4flash: ['Tencent Hy4.1 Flash', 'INT4', 'fasthy4flash'],
+    'hy4.1-flash-nvfp4': ['Tencent Hy4.1 Flash', 'NVFP4', 'fasthy4flash'],
+    'hy4.1-flash-bf16': ['Tencent Hy4.1 Flash', 'BF16', 'fasthy4flash'],
+    'hy4.1-flash-q4_k_m': ['Tencent Hy4.1 Flash', 'GGUF Q4_K_M', 'fasthy4flash'],
+    'hy4.1-flash-q3_k': ['Tencent Hy4.1 Flash', 'GGUF Q3_K', 'fasthy4flash'],
+    'hy4.1-flash-iq2_xxs': ['Tencent Hy4.1 Flash', 'GGUF GSQ-RCO IQ2_XXS', 'fasthy4flash'],
+    'hy4.1-flash-iq2_s': ['Tencent Hy4.1 Flash', 'GGUF GSQ-RCO IQ2_S', 'fasthy4flash'],
+    'hy4.1-flash-q2_k_xl': ['Tencent Hy4.1 Flash', 'GGUF GSQ-RCO Q2_K_XL', 'fasthy4flash'],
+    'hy4.1-flash-q3_k_s': ['Tencent Hy4.1 Flash', 'GGUF GSQ-RCO Q3_K_S', 'fasthy4flash'],
+    'muse-1.5-fp8': ['Muse Glimmer 1.5 30B', 'FP8 Block', 'fastmuse'],
+    'muse-1.5-int4': ['Muse Glimmer 1.5 30B', 'INT4', 'fastmuse'],
+    'muse-1.5-nvfp4': ['Muse Glimmer 1.5 30B', 'NVFP4', 'fastmuse'],
+    'muse-1.5-gguf-q4_k_m': ['Muse Glimmer 1.5 30B', 'GGUF Q4_K_M', 'fastmuse'],
+    'muse-1.5-gguf-q8_0': ['Muse Glimmer 1.5 30B', 'GGUF Q8_0', 'fastmuse'],
+    'muse-1.5-gguf-bf16': ['Muse Glimmer 1.5 30B', 'GGUF BF16', 'fastmuse'],
+    'muse-1.5-ista-iq2_s': ['Muse Glimmer 1.5 30B', 'GGUF GSQ-RCO ISTA IQ2_S', 'fastmuse'],
+    'muse-1.5-ista-iq2_xs': ['Muse Glimmer 1.5 30B', 'GGUF GSQ-RCO ISTA IQ2_XS', 'fastmuse'],
+    'muse-1.5-ista-iq3_s': ['Muse Glimmer 1.5 30B', 'GGUF GSQ-RCO ISTA IQ3_S', 'fastmuse'],
+    'muse-1.5-ista-iq3_xxs': ['Muse Glimmer 1.5 30B', 'GGUF GSQ-RCO ISTA IQ3_XXS', 'fastmuse'],
+    'muse-1.5-xylolabs-iq2_xs': ['Muse Glimmer 1.5 30B', 'GGUF GSQ-RCO Xylolabs IQ2_XS', 'fastmuse'],
+    'muse-1.5-xylolabs-iq2_xxs': ['Muse Glimmer 1.5 30B', 'GGUF GSQ-RCO Xylolabs IQ2_XXS', 'fastmuse'],
+    'muse-1.5-xylolabs-iq3_xxs': ['Muse Glimmer 1.5 30B', 'GGUF GSQ-RCO Xylolabs IQ3_XXS', 'fastmuse'],
+    'muse-1.5-xylolabs-q3_k_xl': ['Muse Glimmer 1.5 30B', 'GGUF GSQ-RCO Xylolabs Q3_K_XL', 'fastmuse'],
+    'qwen4-gguf-q4_k_m': ['Qwen4 35B A3B', 'GGUF Q4_K_M', 'fastq4'],
+    'qwen4-gguf-q8_0': ['Qwen4 35B A3B', 'GGUF Q8_0', 'fastq4'],
+    'qwen4-gguf-q2_k': ['Qwen4 35B A3B', 'GGUF Q2_K', 'fastq4'],
+    'qwen4-gguf-q4_k': ['Qwen4 35B A3B', 'GGUF Q4_K', 'fastq4'],
+    'qwen4-gsq-iq3_xxs': ['Qwen4 35B A3B', 'GGUF GSQ-RCO IQ3_XXS', 'fastq4'],
+    'qwen4-gsq-iq2_s': ['Qwen4 35B A3B', 'GGUF GSQ-RCO IQ2_S', 'fastq4'],
+    'qwen4-gsq-iq3_s': ['Qwen4 35B A3B', 'GGUF GSQ-RCO IQ3_S', 'fastq4'],
+    'qwen4-gsq-q2_k_xl': ['Qwen4 35B A3B', 'GGUF GSQ-RCO Q2_K_XL', 'fastq4'],
+    'qwen4-gsq-q3_k': ['Qwen4 35B A3B', 'GGUF GSQ-RCO Q3_K', 'fastq4'],
+    'qwen4-gsq-q3_k_xl': ['Qwen4 35B A3B', 'GGUF GSQ-RCO Q3_K_XL', 'fastq4'],
+    'qwen4-gsq-q3_k_xxs': ['Qwen4 35B A3B', 'GGUF GSQ-RCO Q3_K_XXS', 'fastq4'],
+    'qwen4-gsq-q4_k_s': ['Qwen4 35B A3B', 'GGUF GSQ-RCO Q4_K_S', 'fastq4'],
+    'qwen4-ud-q2_k_xl': ['Qwen4 35B A3B', 'GGUF UD-Q2_K_XL', 'fastq4'],
+    'qwen4-ud-q3_k_xl': ['Qwen4 35B A3B', 'GGUF UD-Q3_K_XL', 'fastq4'],
+    'qwen4-ud-q4_k_xl': ['Qwen4 35B A3B', 'GGUF UD-Q4_K_XL', 'fastq4'],
+    'deepseek-1214-ud-q3_k_xl': ['DeepSeek V4.1 Flash 1214', 'GGUF UD-Q3_K_XL', 'fastdsv41'],
+    'deepseek-1214-ud-iq3_xxs': ['DeepSeek V4.1 Flash 1214', 'GGUF UD-IQ3_XXS', 'fastdsv41'],
+    'deepseek-1214-ud-iq3_s': ['DeepSeek V4.1 Flash 1214', 'GGUF UD-IQ3_S', 'fastdsv41'],
+    'deepseek-1214-ud-iq2_xxs': ['DeepSeek V4.1 Flash 1214', 'GGUF UD-IQ2_XXS', 'fastdsv41'],
+    'deepseek-1214-ud-q2_k_xl': ['DeepSeek V4.1 Flash 1214', 'GGUF UD-Q2_K_XL', 'fastdsv41'],
+    'deepseek-1214-ud-q4_k_xl': ['DeepSeek V4.1 Flash 1214', 'GGUF UD-Q4_K_XL', 'fastdsv41'],
 };
 const known = (id) => Object.hasOwn(models, id);
 // FLH2 model IDs and FLH1/2 field order are fixed, independent of catalog order.
@@ -21,6 +66,12 @@ const choices = {
     parallel: ['auto', 'tp', 'pp'],
     engram: ['auto', 'mmap', 'cpu'],
 };
+const extended = {
+    ...choices,
+    speculative: [...choices.speculative, 'dfly'],
+    precision: [...choices.precision, 'bf16', 'a8'],
+    vision: ['auto', 'off', 'on'],
+};
 const limits = {
     context: [2048, 1048576],
     concurrency: [1, 128],
@@ -35,10 +86,11 @@ const limits = {
     hybrid: [0, 1],
 };
 const keys = Object.keys(choices);
+const extendedKeys = Object.keys(extended);
 const numbers = Object.keys(limits);
 // Keep implicit defaults in the comparison when a key is absent in a decoded launch.
 export const settingFields = [
-    ...keys.filter((k) => k !== 'parallel'),
+    ...extendedKeys.filter((k) => k !== 'parallel'),
     ...numbers.filter((k) => k !== 'peak' && k !== 'host' && k !== 'hybrid'),
 ];
 // Detect transcription errors. The checksum does not establish trust.
@@ -68,21 +120,54 @@ const radices = [
     ...numbers.map((k) => limits[k][1] + 1),
     modelIds.length,
 ];
-function compact(id, values, revision) {
+// FLH3 has a fixed model digit so adding models never changes existing codes.
+const registry = new Map(Object.keys(models).map((id) => [checksum(id), id]));
+if (registry.size !== Object.keys(models).length)
+    throw Error('Duplicate model identifier');
+const extendedRadices = [
+    ...extendedKeys.map((k) => extended[k].length),
+    ...numbers.map((k) => limits[k][1] + 1),
+    2 ** 32,
+];
+const git = /^[0-9a-f]{40}$/;
+const versionTag = /^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[a-zA-Z0-9.-]{1,16})?$/;
+export function weightRevision(m, e) {
+    const rev = e.build && 'model_revision' in e.build ? e.build.model_revision : m.revision;
+    return m.managed && typeof rev === 'string' && git.test(rev) ? rev : null;
+}
+function compact(id, values, revision, v3, build, draft) {
     let packed = revision === 'local' ? 0n : BigInt('0x' + revision) + 1n;
-    const fields = [...values, modelIds.indexOf(id)];
+    const bases = v3 ? extendedRadices : radices;
+    if (build)
+        packed = (packed << 160n) | BigInt('0x' + build.source);
+    if (draft)
+        packed = (packed << 160n) | BigInt('0x' + draft);
+    const fields = [...values, v3 ? checksum(id) : modelIds.indexOf(id)];
     for (const [i, value] of fields.entries()) {
-        if (value < 0 || value >= radices[i])
+        if (value < 0 || value >= bases[i])
             return null;
-        packed = packed * BigInt(radices[i]) + BigInt(value);
+        packed = packed * BigInt(bases[i]) + BigInt(value);
     }
     const token = base58(packed);
-    return 'FLH2-' + token + checkDigits(token);
+    if (!v3)
+        return 'FLH2-' + token + checkDigits(token);
+    const body = 'FLH3-' + (build?.version ?? '') + '~' + (draft ? 'd' : 'n') + token;
+    return body + checkDigits(body);
 }
 function unpack(code) {
-    if (code.startsWith('FLH2-')) {
-        const token = code.slice(5, -6);
-        if (!token || token.length > 72 || token.startsWith('1') || checkDigits(token) !== code.slice(-6))
+    const v3 = code.startsWith('FLH3-');
+    if (v3 || code.startsWith('FLH2-')) {
+        const bases = v3 ? extendedRadices : radices;
+        const body = code.slice(0, -6);
+        const split = v3 ? body.indexOf('~') : 4;
+        const version = body.slice(5, split);
+        if (v3 && (split < 5 || (version && !versionTag.test(version)) || !/^[dn]$/.test(body[split + 1] ?? '')))
+            return null;
+        const token = body.slice(split + (v3 ? 2 : 1));
+        if (!token ||
+            token.length > (v3 ? 138 : 72) ||
+            token.startsWith('1') ||
+            checkDigits(v3 ? body : token) !== code.slice(-6))
             return null;
         let packed = 0n;
         for (const c of token) {
@@ -91,23 +176,35 @@ function unpack(code) {
                 return null;
             packed = packed * 58n + BigInt(digit);
         }
-        const fields = new Array(radices.length);
-        for (let i = radices.length - 1; i >= 0; i--) {
-            const radix = BigInt(radices[i]);
+        const fields = new Array(bases.length);
+        for (let i = bases.length - 1; i >= 0; i--) {
+            const radix = BigInt(bases[i]);
             fields[i] = Number(packed % radix);
             packed /= radix;
         }
+        function popHash() {
+            const hex = BigInt.asUintN(160, packed).toString(16).padStart(40, '0');
+            packed >>= 160n;
+            return hex;
+        }
+        const draftRevision = v3 && body[split + 1] === 'd' ? popHash() : null;
+        const engineBuild = version ? { version, source: popHash() } : null;
         if (packed > 1n << 160n)
             return null;
-        const id = modelIds[fields.pop()];
+        const index = fields.pop();
+        const id = v3 ? registry.get(index) : modelIds[index];
+        if (!id)
+            return null;
         const revision = packed ? (packed - 1n).toString(16).padStart(40, '0') : 'local';
-        return { id, values: fields, revision };
+        return { id, values: fields, revision, engineBuild, draftRevision, v3 };
     }
     if (!/^FLH1-[a-z0-9-]+(?:\.[a-z0-9]+)+$/.test(code))
         return null;
     const [first, ...fields] = code.split('.');
     const id = first.slice(5);
-    if (!known(id) || fields.pop() !== checksum(code.slice(0, code.lastIndexOf('.'))).toString(36))
+    if (!known(id) ||
+        !modelIds.includes(id) ||
+        fields.pop() !== checksum(code.slice(0, code.lastIndexOf('.'))).toString(36))
         return null;
     const revision = fields.pop();
     if (!revision || !/^(local|[0-9a-f]{40})$/.test(revision) || fields.length !== keys.length + numbers.length)
@@ -115,7 +212,7 @@ function unpack(code) {
     const values = fields.map((n) => parseInt(n, 36));
     if (values.some((n, i) => !Number.isSafeInteger(n) || n.toString(36) !== fields[i]))
         return null;
-    return { id, values, revision };
+    return { id, values, revision, v3: false, engineBuild: null, draftRevision: null };
 }
 export function shareCode(m, e) {
     const p = e.plan, o = e.options;
@@ -123,12 +220,22 @@ export function shareCode(m, e) {
         !known(m.id) ||
         m.engine !== models[m.id][2] ||
         typeof e.prefix_cache !== 'boolean' ||
-        (m.quant !== models[m.id][1] && !(m.local && m.quant === 'Safetensors')) ||
+        m.quant !== models[m.id][1] ||
         !['gpu', 'hybrid'].includes(p.mode) ||
         !['single', 'tp', 'pp'].includes(p.parallel))
         return null;
-    const revision = m.managed && m.revision && /^[a-f0-9]{40}$/.test(m.revision) ? m.revision : 'local';
-    const muse = m.id === 'fastmuse' && p.speculative === 'dflash2';
+    const revision = weightRevision(m, e) ?? 'local';
+    const b = e.build?.engine;
+    const build = b &&
+        typeof b.version === 'string' &&
+        versionTag.test(b.version) &&
+        typeof b.source === 'string' &&
+        git.test(b.source)
+        ? b
+        : null;
+    const d = e.build?.draft_revision;
+    const draft = ['dflash2', 'dspark'].includes(p.speculative) && typeof d === 'string' && git.test(d) ? d : null;
+    const muse = m.engine === 'fastmuse' && p.speculative === 'dflash2';
     if (muse && (o?.draft_tokens == null || (o.draft_tokens !== 0 && o.draft_tokens !== p.draft_tokens)))
         return null;
     const flags = {
@@ -141,7 +248,8 @@ export function shareCode(m, e) {
         kv: p.kv === 'native' ? 'auto' : p.kv,
         precision: p.precision === 'native' ? 'auto' : p.precision,
         parallel: p.parallel === 'single' ? 'auto' : p.parallel,
-        engram: o?.engram ?? 'auto',
+        engram: p.engram ?? o?.engram ?? 'auto',
+        vision: o?.vision ?? 'auto',
     };
     const values = {
         context: e.context,
@@ -156,32 +264,41 @@ export function shareCode(m, e) {
         host: p.estimate_mib?.host ?? 0,
         hybrid: Number(p.mode === 'hybrid'),
     };
+    const v3 = !!(build ||
+        draft ||
+        !modelIds.includes(m.id) ||
+        flags.vision !== 'auto' ||
+        !choices.speculative.some((v) => v === flags.speculative) ||
+        !choices.precision.some((v) => v === flags.precision));
     const fields = [
-        ...keys.map((k) => choices[k].indexOf(flags[k])),
+        ...(v3 ? extendedKeys : keys).map((k) => extended[k].indexOf(flags[k])),
         ...numbers.map((k) => values[k]),
     ];
     if (!fields.every((n) => Number.isSafeInteger(n)))
         return null;
-    const code = compact(m.id, fields, revision);
+    const code = compact(m.id, fields, revision, v3, build, draft);
     return code && parseShare(code) ? code : null;
 }
 export function parseShare(input) {
     if (typeof input !== 'string' || input.length > 256)
         return null;
-    const raw = input.trim();
+    const raw = input.trim().replace(/\r?\n/g, '');
     const code = raw.startsWith(shareBase) ? raw.slice(shareBase.length) : raw;
     const decoded = unpack(code);
     if (!decoded)
         return null;
-    const { id, values, revision } = decoded;
+    const { id, values, revision, engineBuild, draftRevision, v3 } = decoded;
+    const fields = v3 ? extendedKeys : keys;
     const options = { engine: models[id][2] };
     let dynamicMuse = false;
-    for (const [i, k] of keys.entries()) {
-        const v = choices[k][values[i]];
+    for (const [i, k] of fields.entries()) {
+        const v = extended[k][values[i]];
+        if (!v3 && values[i] >= choices[k].length)
+            return null;
         if (v === undefined)
             return null;
         if (v === 'dflash2-auto') {
-            if (id !== 'fastmuse')
+            if (models[id][2] !== 'fastmuse')
                 return null;
             dynamicMuse = true;
             options.speculative = 'dflash2';
@@ -191,13 +308,23 @@ export function parseShare(input) {
     }
     const amounts = {};
     for (const [i, k] of numbers.entries()) {
-        const n = values[keys.length + i], [min, max] = limits[k];
+        const n = values[fields.length + i], [min, max] = limits[k];
         if (n < min || n > max)
             return null;
         amounts[k] = n;
     }
     const { peak, host, hybrid, ...params } = amounts;
     if (params.resident > params.context ||
+        (options.vision === 'on' &&
+            (params.concurrency !== 1 || options.prefix_cache !== 'off' || options.speculative !== 'off')) ||
+        (options.speculative === 'dfly' &&
+            (options.engine !== 'fasthy4flash' ||
+                params.concurrency !== 1 ||
+                params.draft_tokens > 7 ||
+                options.parallel === 'pp')) ||
+        (['bf16', 'a8'].includes(options.precision ?? '') &&
+            (options.engine !== 'fastmuse' || !models[id][1].startsWith('GGUF'))) ||
+        (draftRevision && options.speculative !== 'dflash2' && options.speculative !== 'dspark') ||
         (options.speculative === 'off' ? params.draft_tokens || options.threshold : !params.draft_tokens))
         return null;
     Object.assign(options, params);
@@ -206,6 +333,8 @@ export function parseShare(input) {
     return {
         id,
         code,
+        engineBuild,
+        draftRevision,
         revision: revision === 'local' ? null : revision,
         options,
         peak,
@@ -230,7 +359,9 @@ export function shareSummary(s, en = false) {
         s.draft
             ? o.speculative?.toUpperCase() +
                 (o.draft_tokens
-                    ? ' ×' + s.draft + (s.id === 'fastmuse' ? '' : (en ? ' @ ' : ' 阈值 ') + (o.threshold ?? 'auto'))
+                    ? ' ×' +
+                        s.draft +
+                        (o.engine === 'fastmuse' ? '' : (en ? ' @ ' : ' 阈值 ') + (o.threshold ?? 'auto'))
                     : ' auto:' + s.draft)
             : en
                 ? 'Draft off'
@@ -239,6 +370,7 @@ export function shareSummary(s, en = false) {
         o.gpu_mib && 'GPU ' + o.gpu_mib + ' MiB',
         o.host_mib && 'RAM ' + o.host_mib + ' MiB',
         o.profile,
+        o.vision && (en ? 'Vision ' : '视觉 ') + o.vision,
         o.engram && 'Engram ' + o.engram,
         o.threads && o.threads + (en ? ' threads' : ' 线程'),
         o.resident && 'Resident ' + o.resident,

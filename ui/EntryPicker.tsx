@@ -149,7 +149,7 @@ export default function EntryPicker({
         </button>
         <button className="fh-text" onClick={share}>
           <FileDown />
-          导入分享码
+          导入配置码
         </button>
         <button className="fh-text" onClick={community}>
           <Library />

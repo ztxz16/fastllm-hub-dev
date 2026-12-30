@@ -6,7 +6,9 @@ import {
   Check,
   Copy,
   Download,
-  Film, Orbit,
+  FileDown,
+  Film,
+  Orbit,
   Image as ImageIcon,
   Plus,
   Trash2,
@@ -209,6 +211,7 @@ export function LibraryHome({
   info,
   presets,
   manage,
+  share,
   add,
   start,
   configure,
@@ -228,6 +231,7 @@ export function LibraryHome({
   info: StudioState
   presets: LaunchPreset[]
   manage: (tab: 'managed' | 'download') => void
+  share: () => void
   add: () => void
   start: (item: LaunchEntry) => void
   configure: (item: LaunchEntry, resources?: boolean) => void
@@ -264,6 +268,10 @@ export function LibraryHome({
       <div className="lib-heading lib-home-title">
         <h1>启动项</h1>
         <div className="lib-actions">
+          <button className="fh-btn" disabled={!online} onClick={share}>
+            <FileDown />
+            导入配置码
+          </button>
           <button className="fh-btn" onClick={() => manage('managed')}>
             <FolderCog />
             模型管理
@@ -293,7 +301,7 @@ export function LibraryHome({
             <Box />
           </span>
           <h2>添加第一个启动项</h2>
-          <p>选择模型和启动配置。同一个模型可以保存多套参数，分别指定显卡和内存。</p>
+          <p>选择一个模型，或直接在此页粘贴速度图、配置码或分享链接。</p>
           <div className="lib-actions">
             <button className="fh-btn primary" disabled={!online} onClick={add}>
               <Plus />

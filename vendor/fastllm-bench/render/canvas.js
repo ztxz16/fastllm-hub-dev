@@ -1,6 +1,6 @@
 import { fmt, hardware, describe } from './text.js';
 import qrcode from 'qrcode-generator';
-import { shareBase } from '../core/share.js';
+import { parseShare, shareBase } from '../core/share.js';
 export const qrNotice = `qrcode-generator, Copyright (c) 2009 Kazuhiko Arase
 MIT License
 
@@ -21,7 +21,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
-export function draw(canvas, r, en) {
+export function draw(canvas, r, en, link = false) {
     const w = 1200, h = r.share_code ? 1032 : 858;
     canvas.width = w * 1.5;
     canvas.height = h * 1.5;
@@ -79,23 +79,39 @@ export function draw(canvas, r, en) {
     text(t('内置固定输入 · 单路串行 · 温度 0 · 输出上限 128 · Prefill 按未命中输入 / TTFT 估算', 'Built-in prompt · 1 stream · T=0 · max 128 · Prefill estimated as uncached tokens / TTFT'), 58, 735, 20, mid);
     box(56, 767, 1088, 1, teal);
     text('fastllm.com.cn', 56, 822, 29, mint, 700);
-    if (!r.share_code) {
+    const shared = r.share_code && parseShare(r.share_code);
+    if (!shared) {
         text('FASTLLM   /   BENCHMARK   01', 1144, 820, 18, mid, 600, 590, true);
         return;
     }
-    text(t('扫码复制配置，在 FastLLM Hub 检查硬件', 'Scan to copy settings and check your hardware'), 56, 882, 32, ink, 700, 830);
-    text(t('模型库  /  导入分享码  ·  可直接粘贴链接或配置码', 'Model library  /  Import share code  ·  Paste the link or code'), 56, 925, 22, mid, 500, 830);
-    text(r.revision
-        ? 'Model revision  ·  ' + r.revision.slice(0, 12)
-        : t('外部权重  ·  未核对版本', 'External weights  ·  Revision unknown'), 880, 820, 18, mid, 500, 500, true);
+    const url = shareBase + shared.code;
+    const online = link && !!parseShare(url);
+    text(online
+        ? t('扫码查看配置与安装指南', 'Scan for setup and installation')
+        : t('扫码获取配置码', 'Scan for the configuration code'), 56, 882, 32, ink, 700, 830);
+    text(t('FastLLM Hub  /  模型库  /  导入配置码', 'FastLLM Hub  /  Model library  /  Import configuration code'), 56, 925, 22, mid, 500, 830);
+    text([
+        shared.engineBuild && 'v' + shared.engineBuild.version + ' · ' + shared.engineBuild.source.slice(0, 8),
+        r.revision ? 'Model · ' + r.revision.slice(0, 12) : t('权重版本未核对', 'Weights unverified'),
+    ]
+        .filter(Boolean)
+        .join('   /   '), 880, 820, 18, mid, 500, 500, true);
     c.save();
     c.font = '600 22px "Cascadia Mono",Consolas,monospace';
     c.textAlign = 'left';
     c.fillStyle = mint;
-    c.fillText(r.share_code, 56, 986, 830);
+    const code = shared.code;
+    if (code.length > 64) {
+        const cut = Math.ceil(code.length / 2);
+        c.font = '600 18px "Cascadia Mono",Consolas,monospace';
+        c.fillText(code.slice(0, cut), 56, 965, 830);
+        c.fillText(code.slice(cut), 56, 994, 830);
+    }
+    else
+        c.fillText(code, 56, 986, 830);
     c.restore();
     const qr = qrcode(0, 'M');
-    qr.addData(shareBase + r.share_code, 'Byte');
+    qr.addData(online ? url : code, 'Byte');
     qr.make();
     const count = qr.getModuleCount();
     // Use whole backing pixels and leave a quiet zone of at least four modules.

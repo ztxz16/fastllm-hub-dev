@@ -18,7 +18,7 @@ import {
 import { useLaunchArgs } from './LaunchArgs'
 import { optionsKey } from './Library'
 import './launch.css'
-import { benchOptions, planChanges, shareCode, type SharedLaunch } from './share'
+import { benchOptions, differences, shareCode, type SharedLaunch } from './share'
 
 const profiles = {
   auto: ['高速', '优先单路响应速度，目标上下文 128K。默认开启前缀缓存和动态推测解码。'],
@@ -109,6 +109,7 @@ function Estimate({ plan: p, budget }: { plan: LaunchPlan; budget: number }) {
 export function LaunchPanel({
   model,
   shared,
+  draftRevision,
   editing,
   temporary,
   entryMode = false,
@@ -130,6 +131,7 @@ export function LaunchPanel({
   openResources?: boolean
   onSaved: (preset: LaunchPreset, resourcesChanged: boolean) => void
   shared?: SharedLaunch
+  draftRevision?: string
   initial?: LaunchOptions
   active?: LocalModel
   disabled: boolean
@@ -161,12 +163,13 @@ export function LaunchPanel({
   const preview = waiting || error ? undefined : last
   const plan = preview?.plans[index]
   const impact = preview?.kvmem?.[index]
-  const changes = shared && preview && plan && planChanges(shared, plan, preview.devices.length, options)
+  const changes = shared && preview && plan && differences(shared, plan, preview.devices.length, options)
   const command = preview?.commands?.[index]
   const code =
     plan &&
     shareCode(model, {
       plan,
+      build: { engine: preview?.engine_build, draft_revision: preview?.dflash ? draftRevision : undefined },
       options: benchOptions({ draft_tokens: 0, ...options }),
       context: plan.context,
       concurrency: plan.concurrency,
@@ -795,7 +798,7 @@ export function LaunchPanel({
                 {changes && (
                   <small role="status">
                     {changes.length
-                      ? '与分享配置不同 · ' + changes.join('、')
+                      ? '与分享配置不同 · ' + changes.map(([name, from, to]) => name + ' ' + from + ' → ' + to).join('、')
                       : '本机规划通过 · 与分享的启动参数一致'}
                   </small>
                 )}

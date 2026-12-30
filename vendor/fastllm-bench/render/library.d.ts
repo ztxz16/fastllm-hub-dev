@@ -2,6 +2,7 @@ import { type Catalog, type GPU, type Entry } from '../core/catalog.js';
 type Options = {
     node?: GPU[];
     use?: (code: string, entry: Entry) => void;
+    review?: (code: string) => void;
     availability?: (entry: Entry) => {
         issue?: string;
         note?: string;

@@ -1,5 +1,5 @@
 import { summarizeBench, workload } from './metrics.js';
-import { models, shareCode } from './share.js';
+import { models, shareCode, weightRevision } from './share.js';
 export const safe = (s) => typeof s === 'string' && /^[a-zA-Z0-9 ._+(),·-]{1,92}$/.test(s) ? s : null;
 // Project only portable fields. Commands are supplied separately by the local UI.
 export function makeReport(source, rounds, localCommand) {
@@ -27,8 +27,8 @@ export function makeReport(source, rounds, localCommand) {
                 : 'Local model'
             : (safe(m.name) ?? safe(m.id) ?? 'Model'),
         engine: safe(m.engine),
-        quant: typeof m.quant === 'string' && /^[A-Za-z0-9 /._+-]{1,24}$/.test(m.quant) ? m.quant : null,
-        revision: m.managed && m.revision && /^[0-9a-f]{40}$/.test(m.revision) ? m.revision : null,
+        quant: typeof m.quant === 'string' && /^[A-Za-z0-9 /._+-]{1,48}$/.test(m.quant) ? m.quant : null,
+        revision: weightRevision(m, e),
         hub: safe(source.version),
         os: safe(source.os),
         ram_mib: source.ram ?? null,

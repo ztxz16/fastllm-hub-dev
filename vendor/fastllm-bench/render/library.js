@@ -280,7 +280,7 @@ export function mountLibrary(host, data, opts = {}) {
                 void (async () => {
                     try {
                         await navigator.clipboard.writeText(text);
-                        note.textContent = '已复制，可在 Hub 的「模型库 → 导入分享码」中使用。';
+                        note.textContent = '已复制，可在 Hub 的「模型库 → 导入配置码」中使用。';
                     }
                     catch {
                         detail.open = true;
@@ -294,6 +294,8 @@ export function mountLibrary(host, data, opts = {}) {
             actions.append(action('复制配置码', () => copy(s.code)));
             if (opts.use)
                 actions.append(action(e.availability?.issue ? '检查方案' : '使用配置', () => opts.use(s.code, e), 'fb-primary'));
+            else if (opts.review)
+                actions.append(action('查看配置', () => opts.review(s.code), 'fb-primary'));
             else
                 actions.append(action('复制复现链接', () => copy(shareBase + s.code), 'fb-primary'));
             bottom.append(el('span', sourceText), actions);

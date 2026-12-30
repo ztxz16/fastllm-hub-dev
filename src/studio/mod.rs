@@ -571,6 +571,18 @@ impl Studio {
             })?;
         Ok((self.with_draft(model), program, path))
     }
+    fn draft_revision(&self, model: &Model) -> Option<String> {
+        let path = model.draft.as_ref()?;
+        self.models
+            .iter()
+            .find(|d| {
+                Some(d.id.as_str()) == model.draft_id()
+                    && *path == d.entry(&d.path(&self.dir))
+                    && d.managed(&self.dir)
+                    && crate::catalog::digest(&d.revision, 40)
+            })
+            .map(|d| d.revision.clone())
+    }
     fn pid(&self) -> Option<u32> {
         self.engine.as_ref()?.child.as_ref().map(|ch| ch.0.id())
     }
@@ -675,11 +687,7 @@ impl Studio {
                 .as_ref()
                 .is_some_and(|p| p.plan["speculative"] == model.external_spec())
         {
-            self.models
-                .iter()
-                .find(|d| Some(d.id.as_str()) == model.draft_id())
-                .filter(|d| model.draft.as_ref() == Some(&d.entry(&d.path(&self.dir))))
-                .and_then(revision)
+            self.draft_revision(&model)
         } else {
             None
         };
@@ -954,6 +962,7 @@ impl Studio {
                 let intent: planner::Intent = parse(params)?;
                 let (model, program, path) = self.resolve(&intent.id)?;
                 return self.planner.begin(
+                    self.home.clone(),
                     intent,
                     model,
                     program,

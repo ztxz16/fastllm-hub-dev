@@ -20,7 +20,7 @@ pub(super) struct Intent {
     #[serde(default)]
     options: Options,
     // A single-card benchmark must not be silently moved to two GPUs.
-    #[serde(skip)]
+    #[serde(default)]
     pub(super) single: bool,
 }
 #[derive(Default, PartialEq, Deserialize, Serialize)]
@@ -540,6 +540,7 @@ pub(super) fn capacity(desc: &Value, devices: &[Gpu], host: u32) -> Result<(Vec<
         "precision",
         "memory",
         "kv",
+        "engram",
         "limits",
     ] {
         if let Some(value) = desc.get(field) {
@@ -1200,6 +1201,7 @@ impl Planner {
     }
     pub fn begin(
         &mut self,
+        _home: PathBuf,
         intent: Intent,
         model: Model,
         program: PathBuf,
@@ -1228,7 +1230,11 @@ impl Planner {
             key: key.clone(),
             created: Instant::now(),
             job: Some(thread::spawn(move || {
-                plan(
+                #[cfg(feature = "release-tools")]
+                let build = super::updates::engine_build(&_home, model.kind(), &program);
+                #[cfg(not(feature = "release-tools"))]
+                let build: Option<Value> = None;
+                let mut preview = plan(
                     model,
                     program,
                     path,
@@ -1236,7 +1242,9 @@ impl Planner {
                     pid,
                     intent.single,
                     reserved,
-                )
+                )?;
+                preview.view["engine_build"] = json!(build);
+                Ok(preview)
             })),
             preview: None,
         });

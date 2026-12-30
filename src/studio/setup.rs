@@ -168,6 +168,8 @@ fn inspect(
     let mut descriptions = BTreeMap::new();
     #[cfg(feature = "release-tools")]
     let offers = std::sync::OnceLock::new();
+    #[cfg(feature = "release-tools")]
+    let mut versions = BTreeMap::new();
     let sms: Vec<_> = devices.iter().map(|g| g.sm).collect();
     for m in models.iter().filter(|m| m.is_text_target()) {
         let kind = m.kind();
@@ -200,6 +202,16 @@ fn inspect(
             Ok(row)
         };
         let mut row = check().unwrap_or_else(|e| json!({"level":"blocked","reason":e}));
+        // An older engine may fail the format probe. Keep its identity for upgrade advice.
+        #[cfg(feature = "release-tools")]
+        if let Some(program) = programs.get(kind) {
+            row["engine_build"] = versions
+                .entry(kind)
+                .or_insert_with(|| {
+                    super::updates::engine_build(&_home, kind, program).unwrap_or(Value::Null)
+                })
+                .clone();
+        }
         row["snapshot"] = json!(m.fingerprint());
         rows.insert(&m.id, row);
     }
@@ -240,6 +252,7 @@ pub(super) struct Request {
 #[serde(deny_unknown_fields)]
 struct Shared {
     revision: Option<String>,
+    draft_revision: Option<String>,
     options: Value,
     mode: String,
     draft: u32,
@@ -299,6 +312,20 @@ impl Shared {
             {
                 return Err(format!("分享参数 {k} 超出引擎支持范围"));
             }
+        }
+        if o["vision"] == "on" && capacity["limits"]["vision"] == false {
+            return Err("此引擎版本不支持图片输入".into());
+        }
+        if o["resident"].as_u64().unwrap_or_default() > 0 && capacity["limits"]["resident"] == false
+        {
+            return Err("此引擎版本不支持常驻 KV 设置".into());
+        }
+        if o["engram"] == "cpu"
+            && capacity["engram"]
+                .as_array()
+                .is_some_and(|a| !a.contains(&o["engram"]))
+        {
+            return Err("此引擎版本不支持常驻 N-gram".into());
         }
         for k in ["parallel", "speculative", "precision", "memory", "kv"] {
             if let Some(v) = o[k].as_str().filter(|v| !matches!(*v, "auto" | "off")) {
@@ -466,6 +493,15 @@ impl Studio {
             s.validate(&m, !installed || m.managed(&self.dir))?;
             s.check(&row["capacity"])?;
             let needs = m.draft_id().is_some() && s.options["speculative"] == m.external_spec();
+            if let Some(expected) = &s.draft_revision {
+                if !needs
+                    || !crate::catalog::digest(expected, 40)
+                    || (req.draft_revision.as_ref() != Some(expected)
+                        && self.draft_revision(&self.with_draft(&m)).as_ref() != Some(expected))
+                {
+                    return Err("分享的草稿版本和本机不一致，请手动检查。".into());
+                }
+            }
             if needs && self.with_draft(&m).draft.is_none() && req.draft_revision.is_none() {
                 return Err("缺少匹配的推测草稿，请重新导入配置。".into());
             }
@@ -631,6 +667,11 @@ impl Studio {
                 }
                 let options = if let Some(shared) = &req.shared {
                     shared.validate(&model, model.managed(&self.dir))?;
+                    if shared.draft_revision.is_some()
+                        && shared.draft_revision != self.draft_revision(&model)
+                    {
+                        return Err("无法核对已安装的草稿版本，请重新检查配置。".into());
+                    }
                     shared.options.clone()
                 } else if s.draft.is_some() {
                     json!({"speculative":model.external_spec()})
@@ -640,6 +681,7 @@ impl Studio {
                 let mut intent: planner::Intent = parse(json!({"id":req.id,"options":options}))?;
                 intent.single = req.shared.as_ref().is_some_and(Shared::single);
                 let result = self.planner.begin(
+                    self.home.clone(),
                     intent,
                     model,
                     program,

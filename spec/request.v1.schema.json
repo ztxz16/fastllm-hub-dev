@@ -616,6 +616,7 @@
             "id": {
               "$ref": "#/definitions/id"
             },
+            "single": {"type": "boolean"},
             "options": {
               "$ref": "#/definitions/launchOptions"
             }
@@ -1207,6 +1208,7 @@
               "additionalProperties": false,
               "required": ["options", "mode", "draft", "peak", "host"],
               "properties": {
+                "draft_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
                 "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
                 "options": {
                   "allOf": [

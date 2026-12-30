@@ -817,9 +817,38 @@ fn install(
 // never change the identity of a benchmark already in progress.
 pub(super) fn engine_build(home: &Path, name: &str, program: &Path) -> Option<Value> {
     let dir = root(home);
-    let state = store(&dir).ok()?;
-    let g = state.slots.get(name)?.active.as_ref()?;
-    build_metadata(&dir, g, program)
+    if let Some(meta) = store(&dir)
+        .ok()
+        .and_then(|state| build_metadata(&dir, state.slots.get(name)?.active.as_ref()?, program))
+    {
+        return Some(meta);
+    }
+    portable_build(&models::portable_root()?.join("engines"), name, program)
+}
+// A portable manifest describes only the executables shipped alongside it.
+// Never attribute its version to an override or a replaced engine library.
+fn portable_build(root: &Path, name: &str, program: &Path) -> Option<Value> {
+    let entry = format!("{name}{}", env::consts::EXE_SUFFIX);
+    if !ENGINES.contains(&name) || root.join(name).join(&entry) != program {
+        return None;
+    }
+    let manifest: Value = read_json(&root.join(".portable")).ok()?;
+    let b = &manifest["builds"][name];
+    let package = b["package"].as_str()?;
+    let source = b["source"].as_str()?;
+    let version = Version::parse(b["version"].as_str()?).ok()?;
+    if !catalog::token(package) || !catalog::digest(source, 40) || !version.build.is_empty() {
+        return None;
+    }
+    let files: BTreeMap<String, catalog::Blob> = serde_json::from_value(b["files"].clone()).ok()?;
+    let digest = &files.get(&entry)?.sha256;
+    for (file, blob) in &files {
+        if !safe_name(file) || !matches_blob(&program.with_file_name(file), blob) {
+            return None;
+        }
+    }
+    Some(json!({"package":package, "version":version,"source":source,
+        "entry_sha256":digest,"dependencies":null}))
 }
 fn build_metadata(dir: &Path, g: &Generation, program: &Path) -> Option<Value> {
     let digest = &g.files.get(&g.entry)?.sha256;
@@ -1090,7 +1119,7 @@ impl Offers {
             .flat_map(|pkg| &pkg.system_libraries)
             .collect();
         Ok(
-            json!({"id":p.id,"version":p.version,"sm":p.target.sm,"runtime":p.requires,
+            json!({"id":p.id,"version":p.version,"source":p.source,"sm":p.target.sm,"runtime":p.requires,
             "bytes":bytes,"space":space,"libraries":libraries,"digest":self.digest}),
         )
     }
@@ -1256,6 +1285,27 @@ impl Drop for Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn portable_version_requires_the_shipped_files() {
+        let dir = Staging(env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let entry = format!("fastq4{}", env::consts::EXE_SUFFIX);
+        let path = dir.0.join("fastq4").join(&entry);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let lib = path.with_file_name("libfastq4core.so");
+        fs::write(&path, b"bin").unwrap();
+        fs::write(&lib, b"lib").unwrap();
+        let meta = json!({"builds":{"fastq4":{"package":"fastq4-linux-x86_64-sm120",
+            "version":"0.1.1","source":"a".repeat(40),
+            "files":{(entry):describe(b"bin"),"libfastq4core.so":describe(b"lib")}}}});
+        fs::write(dir.0.join(".portable"), meta.to_string()).unwrap();
+        assert_eq!(
+            portable_build(&dir.0, "fastq4", &path).unwrap()["version"],
+            "0.1.1"
+        );
+        assert!(portable_build(&dir.0, "fastq4", &lib).is_none());
+        fs::write(&lib, b"old").unwrap();
+        assert!(portable_build(&dir.0, "fastq4", &path).is_none());
+    }
     #[test]
     fn portable_metadata_is_advisory_and_bound_to_platform_and_channel() {
         let name = "fastllm-hub-linux-x86_64-sm70.tar.gz";

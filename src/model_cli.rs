@@ -1352,6 +1352,7 @@ pub fn run(input: &[&str]) -> Result<()> {
                     "memory",
                     "chunk",
                     "parallel",
+                    "engram",
                     "threshold",
                     "resident",
                 ],
@@ -1366,6 +1367,7 @@ pub fn run(input: &[&str]) -> Result<()> {
                     "offload",
                     "threads",
                     "engram",
+                    "vision",
                     "draft_tokens",
                 ],
             );

@@ -169,6 +169,7 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
     written.set(path, f.content.sha256)
   }
   const selected = []
+  const builds = {}
   for (const id of engines) {
     const matches = feed.packages.filter(
       (p) =>
@@ -191,6 +192,12 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
       for (const f of lib.files) restore(shared, f, false)
     }
     selected.push(p.id)
+    builds[id] = {
+      package: p.id,
+      version: p.version,
+      source: p.source,
+      files: Object.fromEntries(p.files.map((f) => [f.file, f.content])),
+    }
   }
   for (const file of written.keys()) {
     const needed = execFileSync('readelf', ['-Wd', '--', file], {
@@ -205,7 +212,7 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
       )
     }
   }
-  writeFileSync(join(root, '.portable'), JSON.stringify({ sm: options.sm, packages: selected }) + '\n')
+  writeFileSync(join(root, '.portable'), JSON.stringify({ sm: options.sm, packages: selected, builds }) + '\n')
   agents(folder, options, output, temp)
   // The isolated Agent user must be able to traverse packages even with a restrictive build umask.
   chmodSync(folder, 0o755)

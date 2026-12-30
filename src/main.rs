@@ -8,7 +8,7 @@ mod service_client;
 
 fn help() -> String {
     let mode = server::MODE;
-    let usage = format!("FastLLM Hub · protocol 1 · {mode}\n  serve [PORT]                         localhost, default 17861, 0 selects an available port\n");
+    let usage = format!("FastLLM Hub · protocol 1 · {mode}\n  serve [PORT]                       空节点，默认本机 17861，0 自动选端口\n");
     let usage = usage + model_cli::HELP;
     #[cfg(feature = "release-tools")]
     let usage = usage + cli::HELP;
@@ -50,6 +50,12 @@ fn run() -> Result<()> {
             fastllm_hub::studio::browser_setup(archives)?
         }
         [] | ["--help"] | ["help"] => println!("{}", help()),
+        ["help", flag] if flag.starts_with("--") => println!("{}", model_cli::option_help(flag)?),
+        ["help", topic] => println!("{}", model_cli::guide(topic)?.trim_end()),
+        [topic, "--help"] => match model_cli::guide(topic) {
+            Ok(section) => println!("{section}"),
+            Err(_) => println!("{}", help()),
+        },
         ["--version"] => println!("fastllm-hub {}", env!("CARGO_PKG_VERSION")),
         #[cfg(feature = "release-tools")]
         ["update", "init", channel, key, repos @ ..] if repos.len() <= 2 => {
@@ -118,9 +124,8 @@ fn run() -> Result<()> {
             server::serve(port.parse().map_err(|_| "invalid port")?)?
         }
         ["run" | "serve" | "list" | "ps" | "stop" | "bench" | "update" | "model" | "pull"
-        | "doctor" | "downloads" | "storage" | "preset" | "agent" | "api-key" | "--connect", ..] => {
-            model_cli::run(&refs)?
-        }
+        | "doctor" | "downloads" | "storage" | "preset" | "agent" | "api-key" | "api" | "media"
+        | "metrics" | "--connect", ..] => model_cli::run(&refs)?,
         #[cfg(feature = "release-tools")]
         other => cli::run(other)?,
         #[cfg(not(feature = "release-tools"))]

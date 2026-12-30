@@ -16,60 +16,135 @@ use std::{
     time::Duration,
 };
 
+mod deploy;
+
 pub const HELP: &str = r#"
-  update status | check | install PACKAGE | rollback NAME | pin NAME | unpin NAME
-  list                              available models and installation status
-  doctor [--model MODEL] [--json]   diagnose the current inference node
-  pull MODEL                        download or resume a catalog model
-  model verify MODEL                verify downloaded file hashes
-  model repair MODEL                verify and replace damaged managed files
-  storage library DIR | import DIR | detach MODEL
+  help cli | help run | help media   查看离线手册、文本调参或媒体部署
+  help --chunk                       按参数名查说明，例如 help --gpu-memory
+
+快速启动
+  fastllm-hub doctor --model qwen4
+  fastllm-hub pull qwen4
+  fastllm-hub run qwen4 --profile speed --dry-run
+  fastllm-hub serve qwen4 --port 8000
+  fastllm-hub ps --connect 8000
+
+模型和下载
+  list [text|draft|media|all]        文本模型（默认）、草稿、媒体权重或全部
+  doctor [--model MODEL] [--json]    检查引擎、硬件、权重与磁盘
+  pull MODEL                         前台下载或续传
+  storage library DIR | import PATH | detach MODEL
   storage list | add DIR | default ID | remove ID
   storage scan ID | import ID KEY
-  downloads list                    show download and verification tasks
-  downloads add MODEL [--with-draft]
-  downloads add|pause|resume|next|cancel MODEL
-                                    manage the running Hub node queue
-  model remove MODEL confirm        remove a Hub-managed download
-  model discard MODEL confirm       discard a partial download
-  run MODEL|DIR [OPTIONS]           start in the foreground or use a running node
-  run MODEL --prompt TEXT          generate once and exit
-  serve MODEL|DIR [--port 8000]    start Web UI and authenticated inference API
-  probe ENGINE_PORT                  check Engine API and metrics
-  attach ENGINE_PORT [--port PORT] expose a local Engine API v1 through Hub
-  agent list | plugins | install NAME VERSION | select NAME VERSION
-  agent browser install [CHROME_ZIP VENDOR_TGZ]   optional, on the Linux node
-  agent open | state | threads | send TEXT | diff | interrupt | close
-  ps | stop | bench [card] | api-key      manage the current node
-  preset list [MODEL]
+  downloads list                     查看后台任务
+  downloads add MODEL [--with-draft] 加入队列，可同时下载配套草稿
+  downloads pause|resume|next|cancel MODEL
+  model verify|repair MODEL          校验或修复受管文件
+  model remove|discard MODEL confirm 删除已下载权重或丢弃续传文件
+  update status | check | install PACKAGE | rollback NAME | pin NAME | unpin NAME
+
+启动与调参
+  run MODEL|DIR|FILE.gguf [OPTIONS]  复用已有节点或前台启动，默认端口 17861
+  run MODEL --prompt TEXT            单次提问，--max-tokens 1～4096，默认 512
+  serve MODEL|DIR [--port 8000]      启动独立模型服务和带密钥的推理 API
+  preset list [MODEL]                查看已保存的启动项
   preset save NAME [MODEL] [OPTIONS] [--replace]
   preset delete NAME [MODEL]
+  --connect PORT                     连接本机运行中的服务
+  --dry-run                          只预览方案和启动命令
+  --json                             输出结构化结果
+  --candidate 0|1|2                  选择预览方案，默认 0
+  --preset NAME                      先应用预设，再覆盖显式参数
 
-  --connect PORT                   use the local Hub service (default 17861)
-  --dry-run                        plan without changing the current engine
-  --json                           machine-readable output
-  --candidate 0|1|2                select a plan (default 0)
-  --preset NAME                    apply saved options before explicit flags
-  --profile speed|long|api         高速（默认）、长上下文、多并发
+文本启动选项（未指定的项自动规划）
+  --profile speed|long|api           高速（默认）、长上下文、多并发
   --engine auto|fastq4|fastnano|fastdsv41|fastmuse|fasthy4flash
-  --devices auto|0|0,1             --parallel auto|tp|pp
-  --context 64K                    --concurrency 4
-  --gpu-memory 16G                 --host-memory 128G
-  --vision auto|on|off              (Hy4.1 Flash)
-  --prefix-cache auto|on|off       --offload auto|allow|deny
+  --devices auto|0|0,1               --parallel auto|tp|pp
+  --context 64K                      每请求上下文，--concurrency 4 设置同时请求数
+  --gpu-memory 16G                   每卡预算，--host-memory 128G 为整机预算
+  --vision auto|on|off               混元图片输入
+  --prefix-cache auto|on|off         --offload auto|allow|deny
   --speculative auto|off|mtp|dflash2|dspark|dfly
-  --draft-tokens 3                 --threshold auto|0|0.1|0.2|0.3|0.5
-  --kv auto|fp16|bf16|fp8|fp4     --precision auto|w4a4|w4a8|fp8|bf16|a8
-  --gguf-a8                       FastMuse GGUF 等同于 --precision a8
-  --chunk 4096                     --resident 16K
-  --memory auto|strict|pooled      --engram auto|cpu|mmap
-  --threads 16                     --max-tokens 512 (with --prompt)
+  --draft-tokens 3                   --threshold auto|0|0.1|0.2|0.3|0.5
+  --kv auto|fp16|bf16|fp8|fp4       --precision auto|w4a4|w4a8|fp8|bf16|a8
+  --gguf-a8                          Muse GGUF 的 --precision a8 简写
+  --chunk 4096                       预填充分块
+  --resident 16K                     GPU 常驻 KV 长度，单位为 token
+  --memory auto|strict|pooled        --engram auto|cpu|mmap
+  --threads 16                       引擎主机线程数
 
-  fastllm-hub run qwen4 --profile speed --gpu-memory 16G --dry-run
-  fastllm-hub run muse --context 16K --concurrency 2 --dry-run
-  fastllm-hub serve nano --context 64K --concurrency 2 --port 8000
-  fastllm-hub ps --connect 8000
+服务与测速
+  ps | stop                          查看或卸载文本模型
+  bench | bench card --json          单轮测速或导出四轮数据
+  metrics                            最近请求的首字耗时、Prefill、Decode 与缓存
+  api status|on|off|rotate           查看、开启、关闭或轮换推理 API 密钥
+  api-key                            读取当前密钥，请勿写入共享日志
+  probe ENGINE_PORT                  检查本机 Engine API
+  attach ENGINE_PORT [--port PORT]   将外部引擎接入 Hub
+
+媒体部署与 Agent
+  media sources | list               查看可用媒体权重或已保存的启动项
+  media plan SOURCE|NAME [OPTIONS]   预览图片、视频或世界模型的资源计划
+  media save NAME SOURCE|NAME [OPTIONS] [--replace]
+  media start|stop NAME              在运行中的 Hub 上启动或停止媒体服务
+  media remove NAME confirm          删除媒体启动项，保留权重
+  --devices 0,1 --gpu-memory 24G --host-memory 64G --generate-only on|off
+  --parallel auto|tp|sp --vae-precision auto|bf16|fp16|fp32
+  agent list | plugins | install NAME VERSION | select NAME VERSION
+  agent browser install [CHROME_ZIP VENDOR_TGZ]
+  agent open | state | threads | send TEXT | diff | interrupt | close
+
 "#;
+
+// The embedded guide and the published CLI reference share one source.
+const GUIDE: &str = include_str!("../spec/CLI_V1.md");
+
+pub(super) fn guide(topic: &str) -> Result<&'static str> {
+    let section = match topic {
+        "cli" => return Ok(GUIDE),
+        "run" => "启动参数",
+        "serve" | "api" => "服务和端口",
+        "list" | "model" | "storage" | "downloads" | "pull" => "模型和下载",
+        "media" => "媒体部署",
+        "preset" => "预设和复现",
+        "agent" => "Agent",
+        "metrics" | "bench" | "doctor" => "测速和排查",
+        "update" => "环境与更新",
+        _ => return Err("请使用 help cli、help run、help media 或 help --参数名".into()),
+    };
+    let (_, rest) = GUIDE
+        .split_once(&format!("\n## {section}"))
+        .ok_or("未找到手册章节")?;
+    Ok(rest.split("\n## ").next().unwrap_or_default().trim())
+}
+
+pub(super) fn option_help(flag: &str) -> Result<String> {
+    let key = format!("`{flag}`");
+    let mut section = "";
+    let mut lines = Vec::new();
+    for line in GUIDE.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            section = heading;
+        } else if line.starts_with("| `--")
+            && line
+                .split('|')
+                .nth(1)
+                .is_some_and(|cell| cell.contains(&key))
+        {
+            lines.push(format!(
+                "{section} · {}",
+                line.trim_matches('|')
+                    .trim()
+                    .replace('`', "")
+                    .replace(" | ", " · ")
+            ));
+        }
+    }
+    if lines.is_empty() {
+        return Err(format!("未找到 {flag}，请查看 fastllm-hub --help"));
+    }
+    Ok(lines.join("\n"))
+}
 
 const DEFAULT: u16 = 17861;
 #[derive(Default)]
@@ -116,6 +191,9 @@ impl Args {
                 continue;
             }
             if flag == "--gguf-a8" && value.is_none() {
+                if a.words.first().is_some_and(|s| s == "media") {
+                    return Err("--gguf-a8 仅用于 FastMuse GGUF 文本模型".into());
+                }
                 launch::insert(&mut a.options, "--precision", "a8")?;
                 continue;
             }
@@ -166,6 +244,9 @@ impl Args {
                             .ok_or("输出上限应为 1 到 4096")?,
                     )
                 }
+                _ if a.words.first().is_some_and(|s| s == "media") => {
+                    launch::insert_media(&mut a.options, flag, value)?
+                }
                 _ => launch::insert(&mut a.options, flag, value)?,
             }
         }
@@ -174,7 +255,9 @@ impl Args {
             return Err("仅 downloads add 支持 --with-draft".into());
         }
         let starting = matches!(verb, "run" | "serve");
-        let save = verb == "preset" && a.words.get(1).is_some_and(|s| s == "save");
+        let save =
+            matches!(verb, "preset" | "media") && a.words.get(1).is_some_and(|s| s == "save");
+        let media_plan = verb == "media" && a.words.get(1).is_some_and(|s| s == "plan");
         if (a.port.is_some() && (!starting || a.connect.is_some()))
             || (a.model.is_some() && verb != "doctor")
             || (a.connect.is_some() && verb == "serve")
@@ -185,7 +268,7 @@ impl Args {
                 && (a.dry
                     || a.candidate.is_some()
                     || a.preset.is_some()
-                    || (!save && a.options != json!({}))))
+                    || (!save && !media_plan && a.options != json!({}))))
         {
             return Err("参数组合无效，参见 fastllm-hub --help".into());
         }
@@ -634,6 +717,9 @@ fn print_preview(p: &Value, as_json: bool) {
             };
             println!("[{i}] {} · {} · context {} · concurrency {} · prefix {} · {} {draft} {} · KV {} · precision {} · peak {} MiB / GPU · host {} MiB",
                 text(&plan["mode"]),text(&plan["parallel"]),plan["context"],plan["concurrency"],plan["prefix_cache"],text(&plan["speculative"]),plan["draft_tokens"],text(&plan["kv"]),text(&plan["precision"]),plan["estimate_mib"]["peak"],plan["estimate_mib"]["host"]);
+            if let Some(command) = p["commands"][i].as_str() {
+                println!("    {command}");
+            }
         }
     }
 }
@@ -1011,24 +1097,12 @@ pub fn run(input: &[&str]) -> Result<()> {
         }
         ["storage", args @ ..] => return storage(&mut node, args, a.json),
         ["agent", args @ ..] => return agent(&mut node, args, port),
+        ["media", args @ ..] => return deploy::media(&mut node, args, &a),
+        ["api", op] => return deploy::api(&mut node, op, a.json),
+        ["metrics"] => return deploy::metrics(&mut node, a.json),
         ["run" | "serve", model] => return start(node, a, model, v == "serve"),
-        ["list"] => {
-            let s = node.state()?;
-            if a.json {
-                println!("{}", s["models"])
-            } else {
-                for m in s["models"].as_array().ok_or("模型列表无效")? {
-                    let id = text(&m["id"]);
-                    println!(
-                        "{:<24} {:<14} {:<12} {}",
-                        launch::alias(id),
-                        id,
-                        text(&m["status"]),
-                        text(&m["name"])
-                    )
-                }
-            }
-        }
+        ["list"] => return deploy::list(&node.state()?, "text", a.json),
+        ["list", group] => return deploy::list(&node.state()?, group, a.json),
         ["pull", model] => return pull(&mut node, &launch::model_id(model), a.json),
         ["downloads", "list"] => {
             let state = node.state()?;
@@ -1290,6 +1364,85 @@ pub fn run(input: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guide_covers_launch_schema_and_command_topics() {
+        let schema: Value =
+            serde_json::from_str(include_str!("../spec/request.v1.schema.json")).unwrap();
+        for props in [
+            &schema["definitions"]["launchOptions"]["properties"],
+            &schema["definitions"]["mediaEntry"]["properties"]["options"]["properties"],
+        ] {
+            for key in props.as_object().unwrap().keys() {
+                let flag = format!("--{}", key.replace("_mib", "_memory").replace('_', "-"));
+                assert!(
+                    option_help(&flag).is_ok_and(|s| s.contains(&flag)),
+                    "{flag}"
+                );
+            }
+        }
+        for topic in [
+            "cli",
+            "run",
+            "serve",
+            "api",
+            "media",
+            "preset",
+            "agent",
+            "metrics",
+            "downloads",
+            "doctor",
+        ] {
+            assert!(!guide(topic).unwrap().is_empty());
+        }
+        assert!(option_help("--chunk").unwrap().contains("预填充"));
+        assert!(option_help("--does-not-exist").is_err());
+        for flag in HELP
+            .split_whitespace()
+            .map(|v| v.trim_matches(['[', ']']))
+            .filter(|v| v.starts_with("--"))
+        {
+            assert!(option_help(flag).is_ok(), "缺少参数说明 {flag}");
+        }
+    }
+    #[test]
+    fn deployment_options_are_scoped() {
+        let a = Args::parse(&[
+            "media",
+            "save",
+            "video",
+            "source",
+            "--devices",
+            "0,1",
+            "--parallel",
+            "sp",
+            "--gpu-memory=24GiB",
+            "--host-memory",
+            "64G",
+            "--generate-only",
+            "on",
+            "--vae-precision",
+            "auto",
+            "--connect",
+            "8000",
+        ])
+        .unwrap();
+        assert_eq!(
+            a.options,
+            json!({"devices":[0,1],"parallel":"sp","gpu_mib":24576,
+            "host_mib":65536,"generate_only":true,"vae_precision":null})
+        );
+        assert_eq!(a.connect, Some(8000));
+        for bad in [
+            &["media", "start", "video", "--devices", "0"][..],
+            &["media", "plan", "img", "--replace"],
+            &["media", "plan", "img", "--gguf-a8"],
+            &["media", "plan", "img", "--parallel", "pp"],
+            &["run", "qwen4", "--parallel", "sp"],
+            &["api", "on", "--context", "8K"],
+        ] {
+            assert!(Args::parse(bad).is_err(), "{bad:?}");
+        }
+    }
     #[test]
     fn doctor_arguments() {
         let a = Args::parse(&["doctor", "--model", "qwen4", "--json"]).unwrap();

@@ -130,6 +130,10 @@ pub fn insert(options: &mut Value, flag: &str, raw: &str) -> Result<()> {
     insert_flag(options, flag, raw, false)
 }
 
+pub fn insert_media(options: &mut Value, flag: &str, raw: &str) -> Result<()> {
+    insert_flag(options, flag, raw, true)
+}
+
 fn insert_flag(options: &mut Value, flag: &str, raw: &str, media: bool) -> Result<()> {
     let name = flag
         .strip_prefix("--")

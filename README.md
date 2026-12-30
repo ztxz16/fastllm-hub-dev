@@ -1,43 +1,92 @@
-# FastLLM Hub · 本地大模型与智能体工作台
+# FastLLM Hub
 
-Local AI & Agent Workspace · [fastllm.com.cn](https://fastllm.com.cn) · [GitHub 发行页](https://github.com/ztxz16/fastllm-hub/releases) · [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub) · [安装与更新](spec/RELEASE.md) · [测速与分享](spec/BENCH.md)
+在自己的显卡上运行大模型。可以从桌面启动对话，也可以在没有显示器的 Linux 服务器上，直接用一条命令启动模型和推理 API。
 
-FastLLM Hub 用同一份 React / TypeScript 界面提供 Tauri 2 桌面端和无桌面服务器的浏览器端。Rust 管理下载、文件校验、推理进程和流式输出。引擎独立运行。五个引擎按 [Engine API v1 与 Metrics v1](spec/ENGINE_V1.md) 独立构建与发布。
+[下载与版本](https://github.com/ztxz16/fastllm-hub/releases) · [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub) · [官网](https://fastllm.com.cn) · [命令行手册](spec/CLI_V1.md) · [从源码构建](#从源码构建)
 
-源码仓库为 [ztxz16/fastllm-hub-dev](https://github.com/ztxz16/fastllm-hub-dev)。旧地址已用于独立发行仓库。旧版源码克隆在拉取或推送前，请运行 `git remote set-url origin https://github.com/ztxz16/fastllm-hub-dev.git` 并用 `git remote -v` 核对地址。
+| 使用方式 | 从这里开始 |
+|---|---|
+| 桌面应用 | [选择安装包](spec/PORTABLE.md) → 模型库 → 新增启动项 → 启动 → 对话 |
+| 纯命令行 | [准备权重](spec/CLI_V1.md#模型和下载) → `run MODEL --dry-run` 预览 → `serve MODEL` 启动 → `bench` 测速 |
+| 无桌面服务器上的网页 | 服务器运行 `./fastllm-hub serve 17861`，通过 [SSH 本地转发](spec/HEADLESS.md#启动和访问)访问 |
+| 接入已有应用 | [推理 API](spec/ENGINE_API.md) 支持 Chat Completions、Completions、Responses 和 Messages，具体能力随模型变化 |
 
-## 开始使用
+模型、下载、GPU 和进程都由运行 Hub 的机器管理。网页和桌面共用操作界面，命令行使用同一套[自动规划和启动配置](spec/LAUNCH_V1.md)。
 
-桌面端使用运行应用的电脑。Web 端使用启动 `fastllm-hub serve` 的服务器。模型、引擎、下载、推理和硬件监控都在运行 Hub 的机器上完成。使用发行包时先看[便携包快速启动](spec/PORTABLE.md)。
+## 快速开始
 
-Linux 节点的[模型库](spec/MODELS.md)支持 Qwen4 35B A3B、[Muse Glimmer 1.5 30B](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview、DeepSeek V4.1 Flash 1214 和[腾讯混元 Hy4.1 Flash](spec/FASTHY4FLASH.md)。选择模型后 Hub 会根据权重格式和显卡匹配独立引擎。
+Linux 绿色包按 NVIDIA 显卡的计算能力分发。使用 `nvidia-smi --query-gpu=name,compute_cap --format=csv` 查询，例如 8.6 选择 `sm86`。解压后保留 `engines/`、`agents/` 和共享库的目录结构。模型权重单独下载。Windows 客户端需要 WebView2，本机推理还需匹配的 Windows 引擎。
 
-1. 在本机打开桌面应用，或按[无桌面部署](spec/HEADLESS.md)启动 Web 服务并用浏览器打开服务地址。首页为[模型库](spec/MODELS.md)。首次使用可以下载模型，也可以只读导入本地权重。
-2. 点击「新增启动项」，选择模型，按需设置[启动配置和资源限制](spec/LAUNCH_V1.md)，也可[导入分享码](spec/BENCH.md)。保存后从首页启动，就绪后选择「开始对话」或「Agent」。
-3. 进入「仪表盘」查看每轮吞吐、首字时间、输入输出及缓存命中。可按量化版本、15 分钟、1 小时、24 小时筛选。浏览器可直接打开 [默认服务的仪表盘](http://127.0.0.1:17861/#dashboard)。
-4. 在 [Agent 工作台](http://127.0.0.1:17861/#agents) 打开 [FastAgent](http://127.0.0.1:17861/#agents/fastagent)、[Codex](http://127.0.0.1:17861/#agents/codex)、[DeepSeek Harness](http://127.0.0.1:17861/#agents/dsh) 或 [OpenCode](http://127.0.0.1:17861/#agents/opencode)。在工作台或各自侧栏可安装、切换或切回已保留的版本。首次使用见[节点配置](spec/HEADLESS.md#启用-agent)。
-5. 点击侧栏底部的运行状态进入「运行管理」，核对启动时间、进程、设备和权重目录。每个后台可同时运行一个文本服务、一个图片服务、一个视频服务、一个世界模型服务和一个模型下载任务。Agent、对话和 API 共享引擎报告的并发容量。调整运行配置需要重启模型，切换前会检查在途请求。
+### 已有权重
 
-同一 Web 服务下的浏览器共享运行状态和仪表盘。对话记录保留在各自的客户端和浏览器来源中，最多携带最近 40 条非空历史消息。
-
-## 统一命令行
-
-[FastLLM Hub CLI v1](spec/CLI_V1.md) 支持模型别名、本机目录、启动预设和预览。图形界面可直接复制选中方案的启动命令。五个独立引擎也可使用相同的启动参数。
+在解压目录执行。把路径改成模型目录或 GGUF 首个分片。
 
 ```sh
-fastllm-hub list
-fastllm-hub run muse --context 16K --concurrency 2 --dry-run
-fastllm-hub run qwen4 --profile api --context 64K --concurrency 2 --dry-run
-fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
+./fastllm-hub doctor
+./fastllm-hub run /data/models/Hy4.1-flash-INT4 --devices 0 --context 8K --dry-run
+./fastllm-hub serve /data/models/Hy4.1-flash-INT4 --devices 0 --context 8K --port 8000
 ```
 
-另开终端运行 `fastllm-hub ps --connect 8000`、`fastllm-hub bench --connect 8000` 或 `fastllm-hub stop --connect 8000`。
+### 从模型库下载
 
-遇到安装或启动问题时，打开「运行管理 → 环境诊断」，或运行 `fastllm-hub doctor --model qwen4`。可按模型检查文件、磁盘和引擎，导出不含原始日志的 JSON 报告。
+在桌面或网页中，进入「模型库 → 模型管理 → 模型库」，选精度并下载。回到首页新增启动项，选择模型和场景。已有文件也可直接导入，取消关联会保留原文件。
 
-## Agent 子页面
+在终端可以完成相同的文本部署流程。下面使用 Qwen4 NVFP4，下载前先检查设备和磁盘。
 
-在「模型库 → 新增启动项」中选择模型，或导入本地权重文件夹。从「工作台」可生成视频、创建或编辑图片、探索世界模型。支持 MiniMax-H3、Pika-H3-Flex、MAGI-2 NVFP4、Qwen-Image-2.1、MiniMax-H3-Image 和 HY-NOMAS。启动文本模型及对应的媒体模型后，FastAgent 0.1.2 可调用这些工具。详见[工作台](spec/MODELS.md#工作台)和[媒体引擎部署](spec/FASTPLUGIN.md)。
+```sh
+./fastllm-hub list
+./fastllm-hub doctor --model qwen4
+./fastllm-hub pull qwen4
+./fastllm-hub preset save 日常 qwen4 --profile speed
+./fastllm-hub run qwen4 --preset 日常 --dry-run
+./fastllm-hub serve qwen4 --preset 日常 --port 8000
+```
+
+两种方式任选一种。等待 `ready` 后，在同机另一个终端执行以下命令。带 Web 的版本可直接打开 [http://127.0.0.1:8000/](http://127.0.0.1:8000/)。
+
+```sh
+./fastllm-hub ps --connect 8000
+./fastllm-hub bench --connect 8000
+./fastllm-hub metrics --connect 8000
+./fastllm-hub api status --connect 8000
+```
+
+推理地址为 `http://127.0.0.1:8000/v1`。用 `./fastllm-hub api-key --connect 8000` 在可信终端读取密钥。`stop --connect 8000` 卸载模型，Ctrl+C 退出前台服务。Hub 的管理端口仅适用于可信单用户本机环境，请勿直接暴露到公网。
+
+## 调参从场景开始
+
+直接查单个参数用 `./fastllm-hub help --chunk`。完整中文手册已内置，运行 `./fastllm-hub help cli` 即可离线阅读。
+
+| 场景 | 目标 | 预览示例 |
+|---|---|---|
+| 高速 | 单人交互，优先动态推测，目标 128K | `./fastllm-hub run qwen4 --profile speed --dry-run` |
+| 长上下文 | 在资源允许时尽量接近模型上限 | `./fastllm-hub run qwen4 --profile long --dry-run` |
+| 多并发 | 默认目标 4 路，可指定容量 | `./fastllm-hub run qwen4 --profile api --concurrency 2 --dry-run` |
+
+加 `--devices 0` 固定显卡，`--gpu-memory 24G` 设定**每卡**显存预算，`--host-memory 64G` 设定整机主存预算。`--dry-run` 会列出候选和对应启动命令，方便检查是否用到混推、预填充分块、KV 精度与推测解码。
+
+「启动配置」可以快速选择自动、64K、128K、256K 或 1M，也可手填 token 数。模型上限和预算决定可用长度。选择「长上下文」并保持长度自动，Hub 会尝试用足可用容量。
+
+显存紧张时，试试 `./fastllm-hub run qwen4 --context 128K --kvmem 16K --dry-run`。这会保留 128K 上下文，让 16K KV 常驻 GPU，其余使用主存。图形界面在「启动配置 → 高级参数 → KVMem」设置，预览会提示显存和主存变化。详见[界面设置](spec/MODELS.md#选择上下文和-kvmem)和[命令行用法](spec/CLI_V1.md#kvmem-分层缓存)。
+
+[参数范围和取舍](spec/CLI_V1.md#启动参数) · [各模型配置示例](spec/CLI_V1.md#按模型调参) · [保存与复现](spec/CLI_V1.md#预设和复现) · [测速和排查](spec/CLI_V1.md#测速和排查)
+
+## 模型与工作台
+
+| 类型 | 支持的模型 | 入口 |
+|---|---|---|
+| 文本、代码、工具调用 | Qwen4 35B A3B、[Muse Glimmer 1.5 30B](spec/FASTMUSE.md)、NemoChonk Nano 95B A7B Preview、DeepSeek V4.1 Flash、[混元 Hy4.1 Flash](spec/FASTHY4FLASH.md) | [模型库](spec/MODELS.md) · `list` |
+| 图片 | Qwen-Image-2.1、MiniMax-H3-Image | [工作台](spec/MODELS.md#工作台) · `list media` |
+| 视频 | MiniMax-H3、Pika-H3-Flex、MAGI-2 NVFP4 | [媒体部署](spec/CLI_V1.md#媒体部署) · `media sources` |
+| 世界模型 | HY-NOMAS | [媒体引擎](spec/FASTPLUGIN.md) · `media list` |
+
+- **模型管理** 支持选择模型库目录、从 ModelScope 断点续传、校验与修复、复用相同文件、只读导入外部权重。用 `list draft` 查看外置草稿。具体架构和精度支持以实际引擎与预检为准。
+- **对话和 Agent** 共用运行中的文本模型。支持 [FastAgent](spec/HEADLESS.md#fastagent)、DeepSeek Harness、Codex 和 OpenCode。文本模型和媒体服务就绪后，FastAgent 可使用可用的媒体工具。一个节点同时管理一个文本服务及图片、视频、世界模型各一个服务。
+- **仪表盘** 显示显存、设备活动、首字时间、Prefill、Decode 和缓存命中。可[导出测速图、分享配置或按相同设备复现](spec/BENCH.md)。无桌面时用 `metrics --json` 获取同源数据。
+- **更新** 在「运行管理 → 更新中心」查看绿色包版本。模型和应用分开管理。更换目录前请保留 Agent 数据，详见[安装与更新](spec/PORTABLE.md)。
+
+<details>
+<summary>Agent 工作区与会话</summary>
 
 - FastAgent 使用原生 Studio。项目、会话、文件审阅和撤销记录保存在节点，模型和上下文由 Hub 管理。支持在隔离环境中执行命令，默认审阅后写入。[安装与使用](spec/HEADLESS.md#fastagent)
 - DeepSeek Harness 默认打开随所选版本发布的官方 Web 工作区。顶部可返回 FastLLM Hub、切换版本、停止工作区或访问旧版会话。官方会话保存在推理节点。[启用节点工作区](spec/HEADLESS.md#节点工作区)后，可从原生目录选择器打开项目、浏览文件和保存修改。
@@ -47,37 +96,14 @@ fastllm-hub serve qwen4 --port 8000 --context 64K --concurrency 2
 - 选择本机项目文件夹后，在输入框键入 @ 引用文件，或直接拖放多个 UTF-8 文本。模型只接收选中的内容和最近的会话上下文。会话与已发附件保存在当前客户端的本地存储中。刷新后需重新选择文件夹以引用其他文件。请勿发送密钥或敏感内容。
 - 支持代码块复制和标准 unified diff 补丁的分文件预览与下载。只读模式仅提供建议。Codex 和 OpenCode 选定项目后可写入文件，终端命令仍关闭。Agent 进程由 Linux 节点运行，通过当前模型声明的兼容协议推理。Codex 使用官方 CLI 和本地模型，不接入 ChatGPT 账号或同步云端会话。
 
-## 模型选择与更新
-
-- 节点空闲时，模型库根据兼容 GPU 的可用显存、主存和权重布局估算运行方式。启动前由引擎读取实际权重并核对预算。下载优先复用本机受管模型中内容相同的文件，确认页分别显示预计下载量和新增占用。
-- 在「运行管理」的更新中心检查绿色包版本，选择 GitHub 或 ModelScope 下载与本机匹配的整包，无需配置发布密钥。独立组件更新仍可使用管理员配置的签名源。
+</details>
 
 ## 运行环境
 
-| 配置项 | 用途 |
-| --- | --- |
-| FASTLLM_HUB_HOME | 数据根目录。Windows 默认为 `%LOCALAPPDATA%\FastLLM Hub`，Linux 默认为 `$XDG_DATA_HOME/fastllm-hub` 或 `~/.local/share/fastllm-hub` |
-| FASTLLM_HUB_FASTQ4 | fastq4 可执行文件绝对路径。默认查找数据目录或程序旁的 `engines/fastq4/fastq4` |
-| FASTLLM_HUB_QWEN4_DIR | 已有 NVFP4 权重目录的绝对路径 |
-| FASTLLM_HUB_QWEN4_FP8_DIR | 已有 FP8 权重目录的绝对路径 |
-| FASTLLM_HUB_FASTQ4_DFLASH_DIR | Qwen4 专用 DFlash2 草稿目录 |
-| FASTLLM_HUB_FASTMUSE / FASTLLM_HUB_FASTMUSE_DIR | fastmuse 程序与可选的 Muse Glimmer 本地权重目录的绝对路径。省略权重目录时可用 `fastllm-hub pull muse` 下载 1.5 FP8 |
-| FASTLLM_HUB_FASTMUSE_DFLASH_DIR | 本地 Muse DFlash2 草稿目录或 GGUF 草稿文件，需与主模型版本及格式匹配 |
-| FASTLLM_HUB_FASTNANO / FASTLLM_HUB_FASTNANO_DIR | fastnano 程序与 NemoChonk Nano 95B A7B Preview 原始四分片权重目录的绝对路径 |
-| FASTLLM_HUB_FASTDSV41 / FASTLLM_HUB_FASTDSV41_DIR | fastdsv41 程序与 DeepSeek V4.1 Flash Safetensors 权重目录的绝对路径 |
-| FASTLLM_HUB_FASTDSV41_DSPARK_FILE | 可选的 1214 GGUF 模型配套 DSpark 草稿文件的绝对路径 |
-| FASTLLM_HUB_FASTHY4FLASH / FASTLLM_HUB_FASTHY4FLASH_DIR | fasthy4flash 程序与腾讯混元 Hy4.1 Flash 权重目录的绝对路径 |
-| FASTLLM_HUB_AGENT_HOME | 可选的 Linux x86_64 节点专用目录，存放 FastAgent 数据、可选的 Node.js、缓存、临时任务、各 Agent 版本、Harness 工作区与 Codex 线程 |
+普通文本推理无需安装 Python、Node.js 或 npm。Linux 绿色包包含 Agent 所需的运行组件，下载权重需要 curl，部分媒体工作流需要 ffmpeg。`FASTLLM_HUB_HOME` 指定 Hub 数据目录，`CUDA_VISIBLE_DEVICES` 限制可见显卡。管理员可按需[指定程序、权重和外置草稿路径](spec/CLI_V1.md#环境与更新)。
 
-程序也可放在数据目录或 Hub 旁的 `engines/<引擎名>/<引擎名>`。显式配置的程序优先，再查已验签安装版本，最后查目录。手动挂载的本地权重只读，启动前复核索引和文件大小。
-
-在「模型库 → 模型管理 → 模型库文件夹」中更改下载位置。新模型和草稿都放在这里，已有文件和续传任务留在原处。自己下载的权重通过「导入本地模型」逐个关联，在「本地模型」中单独管理，取消关联会保留原文件。Qwen4 和 Muse 可同时下载匹配的 DFlash2 草稿。Hub 通过系统 curl 从 ModelScope 下载[固定快照](src/studio/models.json)，支持排队、暂停续传、空间检查和损坏分片修复。下载在目标盘暂存，通过 SHA-256 校验后才启用。程序包不包含模型权重。
-
-## API 服务
-
-打开 [API 服务](http://127.0.0.1:17861/#api)，开启后复制本机 Base URL、模型 ID 和密钥。运行中的引擎可通过公共网关提供 Chat Completions、单提示 Completions、无状态 Responses 及 Messages。通过 `/v1/capabilities` 查看当前支持范围，通过 `/v1/metrics` 读取仪表盘。详见[原生与转换协议说明](spec/ENGINE_API.md)。密钥仅用于推理 API，工作台管理接口仍限可信单用户本机访问。
-
-## 指标口径
+<details>
+<summary>仪表盘统计口径</summary>
 
 Agent 工作台单独记录每次任务的总耗时和 CLI 报告的输出 token 数。任务耗时包含进程启动。展开工作区的「模型调用」可查看模型调用次数、累计推理时间、输入、命中与输出。仪表盘按真实模型请求计数，一个任务可对应多条记录。
 
@@ -86,51 +112,45 @@ Agent 工作台单独记录每次任务的总耗时和 CLI 报告的输出 token
 - 后台在 `metrics-v1.json` 中保存最近 24 小时最多 512 轮推理统计。错误与取消在明细中显示，不参与速度和用量汇总。直连引擎的请求只进入原生计数，不进入历史明细。统计文件不保存正文和密钥。
 - 在仪表盘点击「性能测试」执行固定英文提示词，温度 0，最多输出 128 tokens。按实际输入输出、命中和上下文对比最近两轮。节点资源由后台采集。引擎区域显示本次启动的累计值、逻辑 KV 与可用的推测和图回放计数。前缀复用及可用指标以当前服务上报为准。
 
-## 开发者功能
-
-[统一发布规范](spec/RELEASE.md) · [Agent 和 CUA](spec/EXTENSIONS.md) · [发布目录 Schema](spec/catalog.v1.schema.json) · [请求 Schema](spec/request.v1.schema.json)
-
-「开发者演练」保留共享库、差分更新规划和工具审批演示，使用示例数据，不执行 Agent 或 CUA。命令行的离线打包、签名和暂存需要启用 release-tools 的完整版 CLI。精简服务器只提供 Web 和 API。
-
-```sh
-fastllm-hub check examples/catalog.json
-fastllm-hub plan examples/catalog.json examples/device.json fastq4 fastnano
-```
+</details>
 
 ## 从源码构建
 
-后端使用 Rust stable、Cargo、原生 C 编译器与链接器。桌面需要对应平台的 [Tauri 系统开发依赖](https://v2.tauri.app/start/prerequisites/)。前端开发和测试使用 Node.js 24 与 npm。Windows 可使用 npm.cmd。两份依赖锁文件都在仓库内。
+[源码仓库](https://github.com/ztxz16/fastllm-hub-dev) 与 [发行仓库](https://github.com/ztxz16/fastllm-hub) 分开维护。单独克隆 Hub 可构建 CLI、Web 和桌面客户端。推理引擎独立编译，也可使用匹配的发行包。早期源码克隆可用 `git remote -v` 核对远端，源码应指向 `ztxz16/fastllm-hub-dev`。
 
-仅构建 CLI 和本机 API 时，在根目录运行 `cargo build --locked --release`。不需要前端、桌面库或 Node.js，此构建不包含浏览器页面。
+准备 Rust stable、Cargo、原生 C 编译器与链接器。按需要选一条构建路线。
 
-构建带 Web 界面的服务端和桌面应用
+```sh
+# 仅 CLI 和本机服务，无需前端依赖
+cargo build --locked --release -p fastllm-hub
+```
+
+Web 和桌面端需要 Node.js 24 与 npm。桌面另需 [Tauri 系统开发依赖](https://v2.tauri.app/start/prerequisites/)。Windows 可用 `npm.cmd`。
 
 ```sh
 npm ci --ignore-scripts
 npm run build
-cargo build --locked --release --workspace --features web
+# 带 Web 页面的服务
+cargo build --locked --release -p fastllm-hub --features web
+# 需要桌面端时再构建
+cargo build --locked --release -p fastllm-hub-desktop
 ```
 
-产物位于 `target/release/`。Windows 发布时将 `fastllm-hub-desktop.exe` 命名为 `FastLLM Hub.exe`，命令行程序保留 `fastllm-hub.exe`。前端热更新使用 `cargo run --locked -- serve` 和另一个终端的 `npm run dev`，访问 http://127.0.0.1:5173/ 。`npm run desktop` 构建静态页面并启动调试版桌面。
+产物位于 `target/release/`。`npm run desktop` 启动桌面调试版。前端热更新可在两个终端分别执行 `cargo run --locked -- serve` 和 `npm run dev`，访问 [开发页面](http://127.0.0.1:5173/)。
 
-## 代码入口
+<details>
+<summary>代码入口、协议与维护者工具</summary>
 
-| 文件 | 职责 |
-| --- | --- |
-| src/catalog.rs | 发布目录、组件合并、运行库依赖、兼容性与下载计划 |
-| src/release.rs、src/cli.rs | 本地打包、差分恢复、签名和临时目录发布 |
-| src/studio/、ui/Studio.tsx | 模型下载与校验、进程管理、对话和运行界面 |
-| src/studio/agents.rs、src/studio/harness.rs、src/studio/surface.rs、src/studio/codex.rs、src/studio/bridge.rs、ui/Agents.tsx、ui/agentThreads.ts、ui/AgentReview.tsx | 版本管理、Agent 任务执行与历史结果 |
-| src/studio/planner.rs、ui/Launch.tsx、spec/LAUNCH_V1.md | 自动规划、参数预设和启动前复核 |
-| src/studio/gateway.rs、ui/ApiService.tsx | 本机推理入口、协议转发与密钥管理 |
-| src/studio/metrics.rs、src/studio/hardware.rs、ui/Dashboard.tsx | 请求统计、资源采集与性能测试 |
-| src/control.rs、src/server.rs | 版本化接口、任务状态机和回环 HTTP |
-| desktop/ | Tauri 窗口、内嵌服务或固定回环地址的客户端 |
-| ui/api.ts、ui/main.tsx | 类型化请求、目标设备演练、审批和事件视图 |
-| examples/、spec/ | 样例、可机读协议与接入说明 |
+[引擎与指标规范](spec/ENGINE_V1.md) · [扩展接口](spec/EXTENSIONS.md) · [控制请求](spec/request.v1.schema.json) · [统一发布](spec/RELEASE.md) · [发布目录](spec/catalog.v1.schema.json)
 
-单独克隆 Hub 即可构建。安装开发依赖后可用 `npm run check` 检查前端类型，用 `cargo test --locked` 执行源码内单测。
+| 入口 | 用途 |
+|---|---|
+| `src/model_cli.rs`、`src/model_cli/` | 用户命令行和本机节点控制 |
+| `src/studio/launch.rs`、`planner.rs`、`ui/Launch.tsx` | 解析参数、规划设备与资源、生成预览和启动命令 |
+| `src/studio/`、`ui/Studio.tsx` | 模型管理、服务、推理 API、Agent 与媒体工具 |
+| `src/server.rs`、`src/control.rs`、`desktop/` | 回环服务、控制协议与桌面入口 |
+| `src/catalog.rs`、`src/release.rs`、`src/cli.rs` | 组件目录、离线发布与校验工具 |
 
-维护者可将私有验收仓库 `fastllm-acceptance` 克隆到 Hub 的相邻目录，运行 `npm ci --ignore-scripts --prefix ../fastllm-acceptance/hub` 安装协议检查依赖。随后运行 `npm test` 检查前端和协议，用 `npm run test:rust` 运行 Rust 集成测试。缺少验收仓库时，这些命令会明确提示并退出。
+`cargo test --locked` 运行源码内测试，`npm run check` 检查前端类型。独立回归套件位于相邻的 `fastllm-acceptance/hub`，维护者安装其依赖后可使用 `npm test` 和 `npm run test:rust`。`release-tools` 提供离线打包和签名工具。macOS 端到端支持尚未确认。
 
-macOS 的端到端支持尚未确认。
+</details>

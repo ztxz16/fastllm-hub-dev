@@ -2,6 +2,28 @@
 
 `fastllm-hub` 内嵌页面和 API。Linux x86_64 绿色包解压后保留同级的 `engines/` 和 `agents/` 即可使用预装组件。自行部署单文件时另行准备引擎和 CUDA 运行库。下载需要系统 curl，基础服务无需显示器、桌面会话、WebView、浏览器、Node.js 或 Python。Windows x64 包使用 `fastllm-hub.exe`。
 
+## 仅使用终端
+
+在解压目录执行 `./fastllm-hub help cli` 查看完整的[命令行手册](CLI_V1.md)。同一套命令适用于带网页和不带网页的服务端。下例使用现有的混元权重，在单卡上先检查预算再启动。
+
+```sh
+./fastllm-hub run /data/models/Hy4.1-flash-INT4 --devices 0 --context 8K --dry-run
+./fastllm-hub serve /data/models/Hy4.1-flash-INT4 --devices 0 --context 8K --port 8000
+```
+
+另开终端运行 `./fastllm-hub ps --connect 8000`。就绪后用 `./fastllm-hub bench --connect 8000` 测速，`./fastllm-hub metrics --connect 8000` 查看近期请求。参阅[模型和下载](CLI_V1.md#模型和下载)、[资源与推测参数](CLI_V1.md#启动参数)、[预设与系统服务](CLI_V1.md#预设和复现)、[媒体服务](CLI_V1.md#媒体部署)。
+
+### 长上下文与显存
+
+单卡 Qwen4 可用以下命令比较同一上下文下的全量 GPU KV 与分层 KV。两次都采用内存池，预览不会启动模型。
+
+```sh
+./fastllm-hub run qwen4 --devices 0 --context 128K --memory pooled --dry-run
+./fastllm-hub run qwen4 --devices 0 --context 128K --memory pooled --kvmem 16K --dry-run
+```
+
+显存宽裕时可保留默认设置。若需要分层，先核对整机主存预算，再将选定参数用于 `serve`。运行 `./fastllm-hub help --kvmem` 可查看单位和范围。详见 [KVMem 分层缓存](CLI_V1.md#kvmem-分层缓存)。
+
 ## 启动和访问
 
 在 Linux 服务器上选择与显卡匹配的包，以下以 SM86 为例。普通用户即可运行。
@@ -37,7 +59,7 @@ export FASTLLM_HUB_FASTHY4FLASH_DIR=/data/models/Hy4.1-flash-INT4
 ./fastllm-hub serve
 ```
 
-[混元](FASTHY4FLASH.md) 手动部署时保留程序旁的 `engine/libhy4_engine.so`，对应安装时的 `$ORIGIN/engine`。fastq4 和 libfastq4core.so 放在一起。fastdsv41 应保留 libdsv41_engine.so 的运行时搜索路径。[fastmuse](FASTMUSE.md) 受管模式使用单张与引擎包 SM 匹配的卡。FastLLM Hub 以单实例启动，旧版直接启动时 fastq4 关闭思考，fastnano 限制一个槽位，fastdsv41 采用混推与 mmap Engram、8192 MiB 主机池和 6144 MiB 补充设备池，保留引擎默认的前缀缓存设置。
+[混元](FASTHY4FLASH.md) 手动部署时保留程序旁的 `engine/libhy4_engine.so`，对应安装时的 `$ORIGIN/engine`。将 `fastq4` 与 `libfastq4core.so` 放在一起。FastDSV41 应保留 `libdsv41_engine.so` 的运行时搜索路径。[FastMuse](FASTMUSE.md) 普通文本模型使用单卡，W8A8 需要两张 SM75 显卡做 TP。具体设备和并发容量以 `run MODEL --dry-run` 的预览为准。
 
 大模型冷加载最长等待一小时，期间可取消。桌面和 Web 显示当前阶段、读取量和耗时。命令行在阶段变化时和加载期间定期向标准错误输出进度，`--json` 保持静默。各引擎所需主存、显存和权重大小不同，请先确认节点容量。下载、校验和模型推理都在服务器端执行。已有权重可用环境变量配置，无对应模型时省略该变量，见[运行环境](../README.md#运行环境)。
 
@@ -72,7 +94,7 @@ chmod 700 "$FASTLLM_HUB_AGENT_HOME"
 fastllm-hub serve 17861
 ```
 
-打开「Agent 工作台 → FastAgent → 版本管理」并安装版本，启动上下文至少 4096 的模型。安装及浏览器配置优先使用本地缓存，缺失时从 [Hub 发布源](RELEASE.md#6-安装与切换)取得签名目录中的集成包。私有频道沿用节点的只读凭据。Hub 对照[内置清单](../src/studio/agents.json)校验归档及两个运行文件的 SHA-256，选择版本时再次校验。自行打包后需将本次产物的校验值写入清单并重新构建 Hub。
+打开「Agent 工作台 → FastAgent → 版本管理」并安装版本，启动上下文至少 4096 的模型。安装及浏览器配置优先使用本地缓存，缺失时从 [Hub 发布源](RELEASE.md#6-独立组件的安装与切换)取得签名目录中的集成包。私有频道沿用节点的只读凭据。Hub 对照[内置清单](../src/studio/agents.json)校验归档及两个运行文件的 SHA-256，选择版本时再次校验。自行打包后需将本次产物的校验值写入清单并重新构建 Hub。
 
 工作区通过私有 Unix 套接字连接，托管时只使用当前模型。Hub 将节点项目目录加入可选列表，FastAgent 的默认工作目录、会话和补丁保存在 Agent 根目录的 `fastagent/`，安装目录为 `packages/fastagent/<版本>`。切换前先完成或中断任务。FastAgent 与 Harness 同时只打开一个原生工作区。启用联网搜索可能会向外部服务发送搜索词。默认安装不含 Chromium 组件。
 
@@ -143,4 +165,4 @@ CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --re
 
 产物位于 `target/x86_64-unknown-linux-musl/release/fastllm-hub`。使用前先构建前端。测试默认检查本机 server 产物，设置 `FASTLLM_HUB_SERVER` 可指定其他可在当前系统执行的版本。
 
-精简版只带 Web 和 API，省去打包、签发、验签和还原命令。需要同时使用离线发布工具时，前端构建完成后运行 `cargo build --locked --release -p fastllm-hub --features web`，产物在 `target/release/`。两种构建都不需要图形桌面。
+精简版保留模型 CLI、Web 和 API，省去打包、签发、验签和还原命令。需要同时使用离线发布工具时，前端构建完成后运行 `cargo build --locked --release -p fastllm-hub --features web`，产物在 `target/release/`。仅需终端和 API 时可直接运行 `cargo build --locked --release -p fastllm-hub`，无需构建前端。

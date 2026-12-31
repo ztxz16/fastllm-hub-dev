@@ -21,110 +21,194 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
-export function draw(canvas, r, en, link = false) {
-    const w = 1200, h = r.share_code ? 1032 : 858;
-    canvas.width = w * 1.5;
-    canvas.height = h * 1.5;
+/** The artwork is local. A failed decode still produces a readable, scannable report. */
+export async function loadArtwork(url) {
+    const image = new Image();
+    image.src = url;
+    try {
+        await image.decode();
+        return image;
+    }
+    catch {
+        return null;
+    }
+}
+const paper = '#060d11';
+const ice = '#f1fbfc';
+const mint = '#65f7d5';
+const muted = '#a4b9c1';
+const hairline = '#284048';
+const face = '"Inter","Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
+function drawQR(c, value, left, top, size) {
+    const qr = qrcode(0, 'M');
+    qr.addData(value, 'Byte');
+    qr.make();
+    // Keep every module pixel-aligned in the exported image, including after scaling the artwork.
+    c.save();
+    const scale = c.getTransform().a;
+    c.resetTransform();
+    const count = qr.getModuleCount();
+    const width = Math.round(size * scale);
+    const step = Math.floor(width / (count + 8));
+    const pad = Math.floor((width - count * step) / 2);
+    const x = Math.round(left * scale), y = Math.round(top * scale);
+    c.fillStyle = '#fff';
+    c.beginPath();
+    c.roundRect(x, y, width, width, 12 * scale);
+    c.fill();
+    c.fillStyle = '#020909';
+    for (let j = 0; j < count; j++)
+        for (let i = 0; i < count; i++)
+            if (qr.isDark(j, i))
+                c.fillRect(x + pad + i * step, y + pad + j * step, step, step);
+    c.restore();
+}
+export function draw(canvas, r, en, link = false, art) {
+    const shared = r.share_code ? parseShare(r.share_code) : null;
+    const online = link && shared && parseShare(shareBase + shared.code);
+    const width = 1200, height = shared ? 1380 : 1080;
+    canvas.width = width * 1.5;
+    canvas.height = height * 1.5;
     const c = canvas.getContext('2d');
     c.scale(1.5, 1.5);
-    const ink = '#eff9fd', mid = '#a2b9c6', sub = '#7a99ab', mint = '#62efd0', blue = '#87bcff', teal = '#154846', bg = '#091827';
-    function box(x, y, w, h, color, radius = 0) {
-        c.fillStyle = color;
-        c.beginPath();
-        c.roundRect(x, y, w, h, radius);
-        c.fill();
-    }
-    function text(v, x, y, size, color = ink, bold = 500, max = 1090, right = false) {
-        c.fillStyle = color;
-        c.textAlign = right ? 'right' : 'left';
-        c.font = bold + ' ' + size + 'px "Inter","Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
-        c.fillText(v, x, y, max);
-    }
     const t = (cn, us) => (en ? us : cn);
-    const a = r.rounds[0], v = r.median;
-    box(0, 0, w, h, bg);
+    const first = r.rounds[0], warm = r.median;
+    function box(x, y, w, h, fill) {
+        c.fillStyle = fill;
+        c.fillRect(x, y, w, h);
+    }
+    function text(value, x, y, size, fill = ice, weight = 500, max = 1080, right = false) {
+        c.fillStyle = fill;
+        c.textAlign = right ? 'right' : 'left';
+        c.font = weight + ' ' + size + 'px ' + face;
+        const measured = c.measureText(value).width;
+        if (measured > max)
+            c.font = weight + ' ' + Math.max(size * 0.76, (size * max) / measured) + 'px ' + face;
+        c.fillText(value, x, y, max);
+    }
+    box(0, 0, width, height, paper);
+    if (art)
+        c.drawImage(art, 0, 0, width, 600);
+    const fade = c.createLinearGradient(0, 0, 0, 600);
+    fade.addColorStop(0, '#020709ed');
+    fade.addColorStop(0.12, '#0207098c');
+    fade.addColorStop(0.26, '#04101600');
+    fade.addColorStop(0.7, '#04101500');
+    fade.addColorStop(1, paper);
+    box(0, 0, width, 600, fade);
+    const shade = c.createLinearGradient(0, 0, 790, 0);
+    shade.addColorStop(0, '#040b10de');
+    shade.addColorStop(0.6, '#060c1196');
+    shade.addColorStop(0.85, '#040a1044');
+    shade.addColorStop(1, '#040a1000');
+    box(0, 0, width, 600, shade);
+    // Hub's three stacked layers, drawn at print resolution.
+    c.save();
+    c.translate(52, 34);
+    c.scale(0.12, 0.12);
+    c.fillStyle = mint;
+    c.fill(new Path2D('M77 167 254 70l181 97-181 96Z'));
+    c.fillStyle = '#3dbda8';
+    c.fill(new Path2D('M77 255l51-28 126 68 129-68 52 28-181 96Z'));
+    c.fillStyle = '#d4ffef';
+    c.fill(new Path2D('M77 344l51-28 126 68 129-68 52 28-181 96Z'));
+    c.restore();
+    text('FastLLM Hub', 123, 78, 37, ice, 750);
+    text(t('本地自测', 'LOCAL TEST') + '    /    ' + r.date, 1140, 73, 23, '#d3e0e5', 600, 470, true);
+    // Keep the measured number and unit together, including on very fast devices.
+    c.save();
+    c.translate(68, 184);
+    c.transform(1, 0, -0.28, 1, 0, 0);
     for (let i = 0; i < 3; i++)
-        box(56 + i * 11, 51 - i * 6, 7, 16 + i * 6, mint, 3);
-    text('FastLLM Hub', 100, 66, 28, ink, 700);
-    text('v' + r.hub + '   /   ' + r.os, 300, 65, 20, mid);
-    text(t('本地自测  ·  未经独立认证', 'LOCAL TEST  ·  UNVERIFIED') + '    /    ' + r.date, 1142, 64, 19, mid, 600, 600, true);
-    const model = r.model + (r.quant && !r.model.includes(r.quant) ? ' · ' + r.quant : '');
-    text(model, 54, 143, 48, ink, 700);
-    text(hardware(r), 56, 188, 26, mid, 500);
-    text(describe(r, en), 56, 226, 22, mid);
-    box(56, 264, 1088, 220, '#112939', 22);
-    text(t('单路生成  /  第 2–4 轮中位数', 'DECODE  /  MEDIAN OF ROUNDS 2–4'), 84, 313, 21, mint, 600, 415);
-    text(fmt(v.decode), 80, 410, 90, ink, 700, 300);
-    text('tok/s', 411, 406, 26, mid);
-    text('TTFT  ' + fmt(v.ttft, 2) + ' ms     ·     ' + t('命中 ', 'Hit ') + fmt(v.hit * 100) + '%', 86, 453, 21, mid);
-    const peak = Math.max(...r.rounds.map((s) => s.decode));
+        box(i * 14, 0, 9, 24, [mint, '#40baa7', '#24695e'][i]);
+    c.restore();
+    text(t('单路生成   /   DECODE', 'DECODE   /   SINGLE STREAM'), 122, 207, 28, mint, 700, 450);
+    const number = fmt(warm.decode);
+    c.save();
+    c.translate(43, 402);
+    c.transform(1, 0, -0.15, 1, 0, 0);
+    c.font = '900 238px "Arial Black","Segoe UI",Arial,sans-serif';
+    c.textAlign = 'left';
+    const digits = c.measureText(number);
+    const scale = Math.min(1, 566 / digits.width);
+    const metal = c.createLinearGradient(0, -175, 0, 5);
+    metal.addColorStop(0, '#ffffff');
+    metal.addColorStop(0.6, '#eefffc');
+    metal.addColorStop(1, '#78f3dd');
+    c.fillStyle = metal;
+    c.scale(scale, 1);
+    c.shadowColor = '#001216';
+    c.shadowBlur = 18;
+    c.fillText(number, 0, 0);
+    c.restore();
+    c.save();
+    c.shadowColor = '#000';
+    c.shadowBlur = 9;
+    text('tok/s', 56 + scale * digits.width, 399, 45, mint, 700);
+    c.restore();
+    text(t('第 2–4 轮中位数', 'MEDIAN OF ROUNDS 2–4'), 62, 458, 25, '#c7d9dc', 550);
+    const suffix = ' · ' + r.quant;
+    const name = r.quant && r.model.endsWith(suffix) ? r.model.slice(0, -suffix.length) : r.model;
+    text(name, 58, 575, 64, ice, 750);
+    text([r.quant, hardware(r)].filter(Boolean).join('   /   '), 61, 626, 29, '#c1d3d9', 600);
+    const prefix = r.config.prefix == null ? '—' : r.config.prefix ? 'ON' : 'OFF';
+    text(describe(r, en) + ' · ' + t('前缀缓存 ', 'Prefix ') + prefix, 61, 667, 24, muted);
+    box(60, 701, 1080, 1, hairline);
+    function value(x, label, v, unit, max) {
+        text(label, x, 754, 24, muted, 550, max);
+        text(v, x - 2, 824, 61, ice, 750, max - 90);
+        const w = Math.min(max - 90, c.measureText(v).width);
+        if (v !== '—')
+            text(unit, x + w + 12, 822, 25, mint, 650, 78);
+    }
+    value(60, t('首轮预填充 ≈', 'PREFILL  /  R1 ≈'), fmt(first.prefill), 'tok/s', 371);
+    value(476, t('首字延迟 · 后三轮', 'TTFT  /  R2–4'), fmt(warm.ttft, 2), 'ms', 326);
+    value(849, t('缓存命中 · 后三轮', 'CACHE HIT  /  R2–4'), fmt(warm.hit * 100), '%', 290);
+    for (const x of [429, 802])
+        box(x, 741, 1, 86, hairline);
+    text(t('四轮生成速度', 'DECODE BY ROUND') + '  ·  tok/s', 60, 894, 22, muted, 600, 285);
     r.rounds.forEach((q, i) => {
-        const y = 305 + i * 45;
-        text('0' + (i + 1), 579, y + 7, 18, mid, 600);
-        box(620, y - 9, 366, 17, '#213f51', 6);
-        box(620, y - 9, Math.max(2, (366 * q.decode) / peak), 17, i ? mint : blue, 6);
-        text(fmt(q.decode), 1106, y + 7, 20, i ? ink : blue, 600, 110, true);
+        const x = 385 + i * 195;
+        text('0' + (i + 1), x, 894, 21, mint, 700, 40);
+        text(fmt(q.decode), x + 48, 895, 29, ice, 700, 122);
     });
-    text(t('第 1 轮', 'ROUND 1'), 58, 545, 21, blue, 700);
-    text('Prefill ≈ ' + fmt(a.prefill) + ' tok/s', 266, 545, 24, ink, 600);
-    text('TTFT   ' + fmt(a.ttft, 2) + ' ms', 625, 545, 24, ink, 600);
-    text(t('命中 ', 'Hit ') + a.cached + ' / ' + a.prompt, 1140, 545, 22, mid, 600, 230, true);
-    box(56, 580, 1088, 1, '#254151');
-    text(t('输入 / 轮', 'INPUT / ROUND'), 58, 627, 19, sub, 600);
-    text(t('输出  ·  共四轮', 'OUTPUT  ·  FOUR ROUNDS'), 365, 627, 19, sub, 600);
-    text(t('前缀缓存', 'PREFIX CACHE'), 880, 627, 19, sub, 600);
-    text(a.prompt + ' tokens', 56, 673, 29, ink, 600);
-    text(r.rounds.map((v) => v.tokens).join('   /   '), 363, 673, 29, ink, 600);
-    text(r.config.prefix == null ? '—' : r.config.prefix ? 'ON' : 'OFF', 879, 673, 29, ink, 600);
-    text(t('内置固定输入 · 单路串行 · 温度 0 · 输出上限 128 · Prefill 按未命中输入 / TTFT 估算', 'Built-in prompt · 1 stream · T=0 · max 128 · Prefill estimated as uncached tokens / TTFT'), 58, 735, 20, mid);
-    box(56, 767, 1088, 1, teal);
-    text('fastllm.com.cn', 56, 822, 29, mint, 700);
-    const shared = r.share_code && parseShare(r.share_code);
+    const outputs = r.rounds.map((v) => v.tokens);
+    const tokens = outputs.every((n) => n === first.tokens) ? first.tokens + ' × 4' : outputs.join(' / ');
+    text(t('首轮命中 ', 'R1 cache ') +
+        first.cached +
+        ' / ' +
+        first.prompt +
+        ' tokens    ·    TTFT ' +
+        fmt(first.ttft, 2) +
+        ' ms    ·    ' +
+        t('输出 ', 'Output ') +
+        tokens +
+        ' tokens    ·    T = 0', 60, 953, 23, muted);
+    box(60, 994, 1080, 1, hairline);
     if (!shared) {
-        text('FASTLLM   /   BENCHMARK   01', 1144, 820, 18, mid, 600, 590, true);
+        text('fastllm.com.cn', 60, 1053, 27, mint, 700, 300);
+        text('Hub v' + (r.hub || '—') + '   /   ' + (r.os || '—') + '   /   ' + t('未经独立认证', 'UNVERIFIED'), 1140, 1051, 22, muted, 500, 725, true);
         return;
     }
-    const url = shareBase + shared.code;
-    const online = link && !!parseShare(url);
+    text(online ? t('扫码查看配置', 'Scan for setup') : t('扫码获取配置码', 'Scan for the code'), 59, 1080, 46, ice, 750, 717);
     text(online
-        ? t('扫码查看配置与安装指南', 'Scan for setup and installation')
-        : t('扫码获取配置码', 'Scan for the configuration code'), 56, 882, 32, ink, 700, 830);
-    text(t('FastLLM Hub  /  模型库  /  导入配置码', 'FastLLM Hub  /  Model library  /  Import configuration code'), 56, 925, 22, mid, 500, 830);
-    text([
-        shared.engineBuild && 'v' + shared.engineBuild.version + ' · ' + shared.engineBuild.source.slice(0, 8),
+        ? t('在电脑上打开链接，或把原图粘贴到 Hub 模型库', 'Open on your PC or paste this card into the Hub library')
+        : t('在 Hub 模型库中直接粘贴原图或配置码', 'Paste the card or code into the Hub model library'), 60, 1131, 25, '#c1d5d9', 500, 725);
+    text('fastllm.com.cn', 60, 1193, 35, mint, 700);
+    const versions = [
+        'Hub v' + (r.hub || '—'),
+        r.os,
+        shared.engineBuild &&
+            'Engine v' + shared.engineBuild.version + ' · ' + shared.engineBuild.source.slice(0, 8),
         r.revision ? 'Model · ' + r.revision.slice(0, 12) : t('权重版本未核对', 'Weights unverified'),
-    ]
-        .filter(Boolean)
-        .join('   /   '), 880, 820, 18, mid, 500, 500, true);
-    c.save();
-    c.font = '600 22px "Cascadia Mono",Consolas,monospace';
-    c.textAlign = 'left';
-    c.fillStyle = mint;
+    ].filter(Boolean);
+    text(versions.join('   /   '), 60, 1243, 20, muted, 500, 718);
     const code = shared.code;
-    if (code.length > 64) {
-        const cut = Math.ceil(code.length / 2);
-        c.font = '600 18px "Cascadia Mono",Consolas,monospace';
-        c.fillText(code.slice(0, cut), 56, 965, 830);
-        c.fillText(code.slice(cut), 56, 994, 830);
-    }
-    else
-        c.fillText(code, 56, 986, 830);
-    c.restore();
-    const qr = qrcode(0, 'M');
-    qr.addData(online ? url : code, 'Byte');
-    qr.make();
-    const count = qr.getModuleCount();
-    // Use whole backing pixels and leave a quiet zone of at least four modules.
-    c.save();
-    c.resetTransform();
-    const step = Math.floor(330 / (count + 8));
-    const pad = Math.floor((330 - count * step) / 2);
-    c.fillStyle = '#fff';
-    c.fillRect(1386, 1182, 330, 330);
-    c.fillStyle = '#091827';
-    for (let y = 0; y < count; y++)
-        for (let x = 0; x < count; x++)
-            if (qr.isDark(y, x))
-                c.fillRect(1386 + pad + x * step, 1182 + pad + y * step, step, step);
-    c.restore();
+    const lineCount = Math.min(4, Math.ceil(code.length / 62));
+    const lineSize = Math.ceil(code.length / lineCount);
+    c.font = '500 19px "Cascadia Mono",Consolas,monospace';
+    c.fillStyle = '#9cb5bc';
+    for (let i = 0; i < lineCount; i++)
+        c.fillText(code.slice(i * lineSize, (i + 1) * lineSize), 61, 1284 + 24 * i, 722);
+    drawQR(c, online ? shareBase + code : code, 826, 1028, 314);
 }

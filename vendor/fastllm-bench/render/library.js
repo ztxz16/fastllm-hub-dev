@@ -1,5 +1,5 @@
 import { aggregate, catalog, hardwareLabel, hardwareSet, readCatalog, search, } from '../core/catalog.js';
-import { shareBase } from '../core/share.js';
+import { draftLabel, shareBase } from '../core/share.js';
 function el(tag, text = '', cls = '') {
     const item = document.createElement(tag);
     if (text)
@@ -73,6 +73,7 @@ export function mountLibrary(host, data, opts = {}) {
         ['mtp', 'MTP'],
         ['dflash2', 'DFlash2'],
         ['dspark', 'DSpark'],
+        ['dfly', 'DFly'],
     ]);
     const sort = select('生成速度优先', [
         ['ttft', '首字延迟优先'],
@@ -200,9 +201,7 @@ export function mountLibrary(host, data, opts = {}) {
                 flag.classList.add('fb-hit');
             head.append(title, flag);
             const settings = el('div', '', 'fb-settings');
-            const spec = s.draft
-                ? s.options.speculative?.toUpperCase() + ' ' + (s.options.draft_tokens ? '×' : '动态 ≤') + s.draft
-                : '无推测';
+            const spec = draftLabel(s);
             settings.textContent = [
                 node.length ? e.gpu : null,
                 s.mode === 'gpu' ? '全显存' : 'CPU 混推',

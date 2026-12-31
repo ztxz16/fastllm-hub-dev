@@ -17,8 +17,8 @@ export async function scanShare(file) {
         ctx.drawImage(bitmap, 0, 0, w, h);
         // Speed cards place the code in the bottom right. Also accept screenshots and cropped codes.
         const crops = [[0, 0, w, h]];
-        if (Math.abs(w / h - 1200 / 1032) < 0.03) {
-            const size = Math.ceil(w * 0.25);
+        if (Math.abs(w / h - 1200 / 1032) < 0.03 || Math.abs(w / h - 1200 / 1380) < 0.03) {
+            const size = Math.ceil(w * 0.33);
             crops.unshift([w - size, h - size, size, size]);
         }
         for (const [x, y, width, height] of crops) {

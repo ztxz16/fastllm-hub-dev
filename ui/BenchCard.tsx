@@ -4,7 +4,8 @@ import scanLicense from 'jsqr/LICENSE?raw'
 import { saveReport } from './saveReport'
 import { Download, Copy, Languages } from 'lucide-react'
 import { markdown, type BenchReport } from './bench'
-import { draw, qrNotice } from '../vendor/fastllm-bench/render/canvas.js'
+import accelerator from '../vendor/fastllm-bench/render/accelerator.webp'
+import { draw, qrNotice, loadArtwork } from '../vendor/fastllm-bench/render/canvas.js'
 import { submission } from '../vendor/fastllm-bench/core/community.js'
 import { contribute } from '../vendor/fastllm-bench/core/online.js'
 
@@ -74,7 +75,17 @@ function Contribution({ value }: { value: BenchReport }) {
 export function BenchCard({ value, close }: { value: BenchReport; close: () => void }) {
   const [en, english] = useState(false),
     [msg, note] = useState('')
-  const [link, setLink] = useState(false)
+  const [link, setLink] = useState(true)
+  const [artwork, setArtwork] = useState<HTMLImageElement | null>()
+  useEffect(() => {
+    let current = true
+    loadArtwork(accelerator).then((image) => {
+      if (current) setArtwork(image)
+    })
+    return () => {
+      current = false
+    }
+  }, [])
   const canLink = !!value.share_code && !!parseShare(shareBase + value.share_code)
   const canvas = useRef<HTMLCanvasElement>(null)
   const code = useRef<HTMLInputElement>(null)
@@ -89,9 +100,9 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
     }
   }
   useEffect(() => {
-    draw(canvas.current!, value, en, link && canLink)
+    draw(canvas.current!, value, en, link && canLink, artwork)
     note('')
-  }, [value, en, link, canLink])
+  }, [value, en, link, canLink, artwork])
   async function save(kind: 'png' | 'json' | 'md') {
     try {
       const md = markdown(value, en)
@@ -126,7 +137,7 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
           <Languages />
           {en ? '中文' : 'English'}
         </button>
-        <button className="fh-btn" onClick={() => save('png')}>
+        <button className="fh-btn" disabled={artwork === undefined} onClick={() => save('png')}>
           <Download />
           导出速度图
         </button>
@@ -150,7 +161,7 @@ export function BenchCard({ value, close }: { value: BenchReport; close: () => v
           <small>
             {link
               ? '手机扫码可查看配置和安装指引。电脑上也可直接把图片粘贴到模型库。'
-              : '默认二维码直接保存配置码，可离线识别。'}
+              : '扫码只显示配置码，不打开官网。两种速度图都可在 Hub 离线导入。'}
           </small>
         </div>
       )}

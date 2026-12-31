@@ -215,12 +215,15 @@ export function search(entries, q = {}, node = []) {
             e.engine,
             s.id,
             e.gpu,
+            e.engine === 'fasthy4flash' ? '混元 Hunyuan' : e.engine === 'fastq4' ? '通义千问' : '',
+            s.options.context && s.options.context % 1024 === 0 ? s.options.context / 1024 + 'K' : '',
             e.detail,
             ...e.gpus.map((g) => g.name + ' SM' + g.sm),
         ]
             .join(' ')
             .toLowerCase();
-        return (words.every((w) => text.includes(w) || (normalize(w) !== '' && normalize(text).includes(normalize(w)))) &&
+        return (words.every((w) => text.includes(w) ||
+            (!/\d\.\d/.test(w) && normalize(w) !== '' && normalize(text).includes(normalize(w)))) &&
             (!q.gpu || hardwareSet(e.gpus) === q.gpu) &&
             (!q.model || s.id === q.model) &&
             (!q.cards || e.gpus.length === q.cards) &&

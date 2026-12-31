@@ -1,6 +1,7 @@
-// Assemble portable archives or a signed component feed. No uploads or tags.
+// Assemble portable archives, official components or a custom signed feed. No uploads or tags.
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { zstdDecompressSync } from 'node:zlib'
 import { fileDigest as digest } from './linux-bundle.mjs'
 import { tmpdir } from 'node:os'
 import { resolve, join, basename } from 'node:path'
@@ -26,7 +27,14 @@ if (!file || !path || extra.length || (flag && !['--rehearse', '--if-due'].inclu
 const output = resolve(path),
   cfg = json(file),
   rehearsal = flag === '--rehearse'
+const components = cfg.distribution === 'components'
 const portable = cfg.distribution === 'portable'
+if (components) {
+  assert(!cfg.linuxPortable && !cfg.agentArchives && !rehearsal && cfg.channel === 'stable',
+    'official components require the stable channel without archives')
+  assert(!cfg.publicKey && !cfg.testSeed && !process.env.FASTLLM_SIGNING_SEED_FILE,
+    'do not mix custom signing settings with the official channel')
+}
 const linuxOnly = portable && cfg.platforms?.length === 1 && cfg.platforms[0] === 'linux'
 if (cfg.platforms !== undefined) {
   assert.ok(portable && Array.isArray(cfg.platforms) && (linuxOnly ||
@@ -34,7 +42,7 @@ if (cfg.platforms !== undefined) {
     'expected portable platforms ["linux"] or ["linux","windows"]')
   if (linuxOnly) assert.ok(cfg.entries.every(e => e.target.os === 'linux'), 'unexpected non-Linux entry')
 }
-assert.ok(cfg.distribution === undefined || portable, 'unknown distribution mode')
+assert.ok(cfg.distribution === undefined || portable || components, 'unknown distribution mode')
 if (portable) {
   assert.ok(!cfg.publicKey && !cfg.testSeed && !cfg.previous && !cfg.renewOnly &&
     !process.env.FASTLLM_SIGNING_SEED_FILE, 'portable packages do not use component signing settings')
@@ -65,18 +73,26 @@ if (cfg.renewOnly) {
   assert.ok(prev && !rehearsal && !cfg.agentArchives?.length && cfg.minimumSequence > 0)
   assert.match(cfg.lastPublishedSha256, /^[a-f0-9]{64}$/)
 }
+if (components && prev) {
+  const old = json(prevFeed)
+  assert.equal(digest(prevFeed), cfg.lastPublishedSha256, 'previous inventory changed')
+  assert(old.sequence === cfg.minimumSequence && old.channel === channel, 'unexpected base inventory')
+  assert(cfg.renewOnly ? expires > old.expires : old.expires > Date.now() / 1000,
+    'renewal must extend the previous validity window, renew expired inventories first')
+  run('check', prevFeed)
+}
 if (flag === '--if-due') {
   assert.ok(cfg.renewOnly && days > 7, 'use a renewal recipe with ttlDays > 7')
   assert.equal(digest(prevFeed), cfg.lastPublishedSha256)
   const last = json(prevFeed)
   if (last.expires > Date.now() / 1000 + 7 * 86400) {
-    run('verify', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence)
+    if (!components) run('verify', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence)
     console.log(JSON.stringify({ channel, status: 'not due', expires: last.expires }))
     process.exit(0)
   }
 }
 if (!rehearsal) {
-  if (!portable) assert.ok(
+  if (!portable && !components) assert.ok(
     cfg.publicKey && process.env.FASTLLM_SIGNING_SEED_FILE,
     'provide a pinned public key and an external signing seed file',
   )
@@ -84,7 +100,7 @@ if (!rehearsal) {
   const notices = readFileSync(cfg.reviewedNotices, 'utf8')
   assert.ok(notices.trim(), 'empty third-party notices')
   assert.ok(!/^(?:INTERNAL ONLY\. )?UNREVIEWED\b/im.test(notices), 'notices still marked as a draft')
-  if (portable && notices.includes('THIRD_PARTY_SOURCES.tar.gz')) {
+  if ((portable || components) && notices.includes('THIRD_PARTY_SOURCES.tar.gz')) {
     assert.ok(cfg.correspondingSource && lstatSync(cfg.correspondingSource).isFile() &&
       statSync(cfg.correspondingSource).size > 0, 'attach the source archive referenced by the notices')
   }
@@ -95,20 +111,20 @@ if (!rehearsal) {
   )
   if (prev) {
     assert.ok(!existsSync(join(prev, 'INCOMPLETE')) && !existsSync(join(prev, 'REHEARSAL.txt')))
-    if (!cfg.renewOnly) run('verify', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence || 1)
-    else assert.equal(digest(cfg.reviewedNotices), digest(join(prev, 'THIRD_PARTY_NOTICES.txt')))
+    if (!components && !cfg.renewOnly) run('verify', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence || 1)
+    if (cfg.renewOnly) assert.equal(digest(cfg.reviewedNotices), digest(join(prev, 'THIRD_PARTY_NOTICES.txt')))
   } else
     assert.equal(
       cfg.initialRelease,
       true,
-      'pass previous signed directory to preserve sequence and unchanged packages',
+      'pass previous release directory to preserve sequence and unchanged packages',
     )
 }
 assert.ok(!existsSync(output), 'select an empty new destination')
 const temp = mkdtempSync(join(tmpdir(), 'fastllm-pack-'))
 const catalog = join(portable ? temp : output, 'catalog.json'),
   signature = join(output, 'catalog.sig')
-const seed = portable ? null : rehearsal
+const seed = (portable || components) ? null : rehearsal
   ? (cfg.testSeed ? resolve(cfg.testSeed) : join(temp, 'seed'))
   : resolve(process.env.FASTLLM_SIGNING_SEED_FILE)
 const work = portable ? temp : output
@@ -140,7 +156,12 @@ try {
       if (!rehearsal) {
         const data = readFileSync(item)
         if (kind !== 'models' && target.os === 'windows') assert.equal(data.subarray(0, 2).toString(), 'MZ')
-        if (kind !== 'models' && target.os === 'linux')
+        const studio = components && id === 'fastagent-studio-linux-x86_64'
+        const script = studio && ['studio-box.sh','install-browser.sh'].includes(name)
+        if (script) assert.ok(data.toString('utf8',0,2)==='#!' && data.length<131072)
+        if (components && name === 'fastllm-hub')
+          assert(data.includes('fastllm-components-v1:stable'), 'missing official component channel')
+        if (!script && kind !== 'models' && target.os === 'linux')
           assert.equal(data.subarray(0, 4).toString('hex'), '7f454c46')
         if (kind === 'models') assert.equal(name, 'models.json')
         if (seed) assert.notEqual(digest(item), digest(seed), 'signing material must remain outside the package')
@@ -157,7 +178,7 @@ try {
       }
       assert.match(
         name,
-        /^(?:models\.json|(?:fastq4|fastnano|fastmuse|fastdsv41|fasthy4flash|fastqwenimage|fasth3image|fasth3|fastmagi2|fastnomas|fastagent|fastllm-hub(?:-desktop)?|fastllm-gateway)(?:\.exe)?|lib[A-Za-z0-9_-]+\.so(?:\.\d+)*|[A-Za-z0-9_-]+\.dll)$/,
+        /^(?:models\.json|(?:studio|studio-box\.sh|install-browser\.sh|fastq4|fastnano|fastmuse|fastdsv41|fasthy4flash|fastqwenimage|fasth3image|fasth3|fastmagi2|fastnomas|fastagent|fastllm-hub(?:-desktop)?|fastllm-gateway)(?:\.exe)?|lib[A-Za-z0-9_-]+\.so(?:\.\d+)*|[A-Za-z0-9_-]+\.dll)$/,
       )
       const base = e.base && join(e.base, name)
       const artifact = JSON.parse(
@@ -185,7 +206,7 @@ try {
     )
     packages.push(descriptor)
   }
-  if (cfg.renewOnly)
+  if (!components && cfg.renewOnly)
     run('renew', prevFeed, channel, cfg.publicKey, join(prev, 'catalog.sig'), cfg.minimumSequence, cfg.lastPublishedSha256, expires, catalog)
   else run('compose', prevFeed || '-', channel, expires, catalog, ...packages)
   const feed = json(catalog)
@@ -198,7 +219,9 @@ try {
         assert.equal(statSync(to).size, blob.bytes)
         assert.equal(digest(to), blob.sha256)
       }
-  if (portable || (cfg.publicKey && (!rehearsal || cfg.testSeed))) {
+  if (components) {
+    assert(!Object.keys(feed.downloads ?? {}).length, 'standalone assets cannot enter the component channel')
+  } else if (portable || (cfg.publicKey && (!rehearsal || cfg.testSeed))) {
     const key = portable ? null : readFileSync(cfg.publicKey, 'utf8').trim()
     archives({ cfg, feed, output, temp, objects: work, key, rehearsal })
     if (!rehearsal && !cfg.renewOnly && channel === 'stable') {
@@ -224,13 +247,26 @@ try {
     writeFileSync(join(output, 'portable.json'), JSON.stringify({
       schema: 1, channel, version, downloads: feed.downloads,
     }, null, 2) + '\n', { flag: 'wx' })
+  } else if (components) {
+    run('check', catalog)
+    const changed = new Set(cfg.entries.map(p => p.id))
+    for (const p of feed.packages.filter(p => changed.has(p.id))) {
+      for (const f of p.files) {
+        const data = zstdDecompressSync(readFileSync(join(work, f.full.sha256)), {
+          maxOutputLength: f.content.bytes,
+        })
+        assert.equal(data.length, f.content.bytes)
+        assert.equal(createHash('sha256').update(data).digest('hex'), f.content.sha256)
+      }
+    }
   } else {
     const key = run('sign', catalog, channel, seed, signature)
     if (!rehearsal || cfg.testSeed) assert.equal(key, readFileSync(cfg.publicKey, 'utf8').trim())
     const pk = join(output, 'public.key')
     writeFileSync(pk, key + '\n')
     run('verify', catalog, channel, pk, signature, feed.sequence)
-    for (const p of feed.packages)
+    const changed = new Set(cfg.entries.map(p => p.id))
+    for (const p of feed.packages.filter(p => changed.has(p.id)))
       run('stage', catalog, channel, pk, signature, feed.sequence, p.id, output, join(temp, 'staged-' + p.id))
   }
   if (rehearsal)
@@ -240,7 +276,7 @@ try {
     )
   else {
     copyFileSync(cfg.reviewedNotices, join(output, 'THIRD_PARTY_NOTICES.txt'))
-    if (portable && cfg.correspondingSource)
+    if ((portable || components) && cfg.correspondingSource)
       copyFileSync(cfg.correspondingSource, join(output, 'THIRD_PARTY_SOURCES.tar.gz'))
   }
   const assets = readdirSync(output).sort()

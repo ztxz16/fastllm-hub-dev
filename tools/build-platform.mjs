@@ -10,7 +10,8 @@ if (extra.length || !['windows', 'linux'].includes(os) || !['stable', 'preview']
   throw Error('node tools/build-platform.mjs windows|linux stable|preview [TRUSTED_PUBLIC_KEY]')
 const key = publicKey === undefined ? null : readFileSync(publicKey, 'utf8').trim()
 if (key !== null) assert.match(key, /^[a-f0-9]{64}$/)
-const trust = key ? channel + ':' + key : 'fastllm-portable-v1:' + channel
+const official = !key && os === 'linux' && channel === 'stable'
+const trust = key ? channel + ':' + key : official ? 'fastllm-components-v1:stable' : 'fastllm-portable-v1:' + channel
 const windows = os === 'windows'
 const target = windows ? 'x86_64-pc-windows-msvc' : 'x86_64-unknown-linux-musl'
 const root = resolve('.local', 'build-' + os)
@@ -23,8 +24,8 @@ const prefixes = [
 ].sort(([a], [b]) => a.length - b.length)
 const env = { ...process.env }
 delete env.FASTLLM_RELEASE_TRUST
-delete env.FASTLLM_PORTABLE_CHANNEL
-env[key ? 'FASTLLM_RELEASE_TRUST' : 'FASTLLM_PORTABLE_CHANNEL'] = trust
+env.FASTLLM_PORTABLE_CHANNEL = 'fastllm-portable-v1:' + channel
+if (key || official) env.FASTLLM_RELEASE_TRUST = trust
 delete env.FASTLLM_SIGNING_SEED_FILE
 const existing = env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ?? env.RUSTFLAGS?.split(/\s+/).filter(Boolean) ?? []
 env.CARGO_ENCODED_RUSTFLAGS = [

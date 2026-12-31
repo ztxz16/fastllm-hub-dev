@@ -172,11 +172,12 @@ function engineSet(root, objects, feed, sm, libraries) {
     assert.equal(createHash('sha256').update(bytes).digest('hex'), f.content.sha256)
     assert.equal(bytes.subarray(0, 4).toString('hex'), '7f454c46', f.file)
     writeFileSync(path, bytes, { flag: 'wx' })
-    chmodSync(path, exec ? 0o755 : 0o644)
+    chmodSync(path, exec ? 0o755 : dir === shared ? 0o444 : 0o644)
     written.set(path, f.content.sha256)
   }
   const selected = []
   const builds = {}
+  const runtimes = {}
   for (const id of engines) {
     const matches = feed.packages.filter(
       (p) =>
@@ -196,7 +197,10 @@ function engineSet(root, objects, feed, sm, libraries) {
       const lib = feed.packages.find((q) => q.kind === 'runtime' && q.id === dep)
       assert.ok(lib && lib.target.os === p.target.os && lib.target.arch === p.target.arch &&
         (!lib.target.sm || lib.target.sm === sm), 'missing or incompatible runtime ' + dep)
-      for (const f of lib.files) restore(shared, f, false)
+      for (const f of lib.files) {
+        restore(shared, f, false)
+        runtimes[f.file] = f.content
+      }
     }
     selected.push(p.id)
     builds[id] = {
@@ -219,7 +223,7 @@ function engineSet(root, objects, feed, sm, libraries) {
       )
     }
   }
-  writeFileSync(join(root, '.portable'), JSON.stringify({ sm, packages: selected, builds }) + '\n')
+  writeFileSync(join(root, '.portable'), JSON.stringify({ sm, packages: selected, builds, runtimes }) + '\n')
 }
 
 export function linuxBundle({ folder, output, objects = output, feed, temp, options, archive }) {
@@ -228,7 +232,11 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
   const libraries = new Map()
   for (const sm of options.sms)
     engineSet(directory(join(root, 'sm' + sm)), objects, feed, sm, libraries)
-  writeFileSync(join(root, '.portable'), JSON.stringify({ schema: 2, sms: options.sms }) + '\n')
+  writeFileSync(join(root, '.portable'), JSON.stringify({
+    schema: 2, sms: options.sms, models: options.modelsVersion ?? json('package.json').version,
+    hub: json('package.json').version,
+    fastagent: json('src/studio/agents.json').find(a => a.id === 'fastagent').versions[0][0],
+  }) + '\n')
   agents(folder, options, output, temp)
   // The isolated Agent user must be able to traverse packages even with a restrictive build umask.
   chmodSync(folder, 0o755)

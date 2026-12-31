@@ -95,7 +95,7 @@ chmod 700 "$FASTLLM_HUB_AGENT_HOME"
 fastllm-hub serve 17861
 ```
 
-打开「Agent 工作台 → FastAgent → 版本管理」并安装版本，启动上下文至少 4096 的模型。安装及浏览器配置优先使用本地缓存，缺失时从 [Hub 发布源](RELEASE.md#6-独立组件的安装与切换)取得签名目录中的集成包。私有频道沿用节点的只读凭据。Hub 对照[内置清单](../src/studio/agents.json)校验归档及两个运行文件的 SHA-256，选择版本时再次校验。自行打包后需将本次产物的校验值写入清单并重新构建 Hub。
+打开「Agent 工作台 → FastAgent → 版本管理」并安装版本，启动上下文至少 4096 的模型。安装及浏览器配置优先使用本地缓存，缺失时从 [Hub 发布源](RELEASE.md#6-独立组件的安装与切换)取得整包频道的集成包。私有频道沿用节点的只读凭据。Hub 对照[内置清单](../src/studio/agents.json)校验归档及两个运行文件的 SHA-256，选择版本时再次校验。自行打包后需将本次产物的校验值写入清单并重新构建 Hub。
 
 工作区通过私有 Unix 套接字连接，托管时只使用当前模型。Hub 将节点项目目录加入可选列表，FastAgent 的默认工作目录、会话和补丁保存在 Agent 根目录的 `fastagent/`，安装目录为 `packages/fastagent/<版本>`。切换前先完成或中断任务。FastAgent 与 Harness 同时只打开一个原生工作区。启用联网搜索可能会向外部服务发送搜索词。默认安装不含 Chromium 组件。
 

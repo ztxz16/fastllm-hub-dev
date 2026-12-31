@@ -2,7 +2,7 @@
 
 在自己的显卡上运行大模型。可以从桌面启动对话，也可以在没有显示器的 Linux 服务器上，直接用一条命令启动模型和推理 API。
 
-[下载与版本](https://github.com/ztxz16/fastllm-hub/releases) · [ModelScope 镜像](https://modelscope.cn/models/huangyuyang/fastllm-hub) · [官网](https://fastllm.com.cn) · [命令行手册](spec/CLI_V1.md) · [从源码构建](#从源码构建)
+[下载与版本](https://github.com/ztxz16/fastllm-hub/releases) · [官网](https://fastllm.com.cn) · [命令行手册](spec/CLI_V1.md) · [从源码构建](#从源码构建)
 
 | 使用方式 | 从这里开始 |
 |---|---|
@@ -85,7 +85,7 @@ Linux x86_64 只需下载一个 `fastllm-hub-linux-x86_64.tar.xz`，支持 NVIDI
 - **模型管理** 支持选择模型库目录、从 ModelScope 断点续传、校验与修复、复用相同文件、只读导入外部权重。用 `list draft` 查看外置草稿。具体架构和精度支持以实际引擎与预检为准。
 - **对话和 Agent** 共用运行中的文本模型。支持 [FastAgent](spec/HEADLESS.md#fastagent)、DeepSeek Harness、Codex 和 OpenCode。文本模型和媒体服务就绪后，FastAgent 可使用可用的媒体工具。一个节点同时管理一个文本服务及图片、视频、世界模型各一个服务。
 - **仪表盘** 显示显存、设备活动、首字时间、Prefill、Decode 和缓存命中。可[导出测速图、分享配置或按相同设备复现](spec/BENCH.md)。无桌面时用 `metrics --json` 获取同源数据。
-- **更新** 在「运行管理 → 更新中心」查看绿色包版本。模型和应用分开管理。更换目录前请保留 Agent 数据，详见[安装与更新](spec/PORTABLE.md)。
+- **更新** 在「运行管理 → 更新中心」按需升级 Hub、引擎、FastAgent Studio 和模型目录。Ubuntu 绿色包按显卡架构选择引擎，支持版本锁定和回退。更换目录前请保留 Agent 数据，详见[安装与更新](spec/PORTABLE.md)。
 
 <details>
 <summary>Agent 工作区与会话</summary>

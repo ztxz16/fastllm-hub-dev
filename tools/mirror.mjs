@@ -1,4 +1,4 @@
-// Keep standalone archives separate from signed component feeds.
+// Keep standalone archives separate from component inventories.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -11,8 +11,10 @@ import { join, resolve } from 'node:path'
 
 const [input, key, mode, ...extra] = process.argv.slice(2)
 const portable = key === '--portable'
+const components = key === '--components'
+const signed = !portable && !components
 if (!input || !key || extra.length || (mode && mode !== '--push'))
-  throw Error('node tools/mirror.mjs DIRECTORY (--portable | TRUSTED_PUBLIC_KEY) [--push]')
+  throw Error('node tools/mirror.mjs DIRECTORY (--portable | --components | TRUSTED_PUBLIC_KEY) [--push]')
 const remote = 'https://www.modelscope.cn/huangyuyang/fastllm-hub.git'
 const hub = resolve(
   process.env.FASTLLM_HUB_SERVER ||
@@ -48,7 +50,11 @@ const verify = (dir) => execFileSync(
   ['verify', join(dir, 'catalog.json'), channel, resolve(key), join(dir, 'catalog.sig'), String(sequence)],
   { windowsHide: true },
 )
-if (!portable) {
+if (components) {
+  assert(channel === 'stable' && packages.length && !Object.keys(downloads).length)
+  assert(Number.isSafeInteger(JSON.parse(raw).expires) && JSON.parse(raw).expires > Date.now() / 1000)
+  execFileSync(hub, ['check', src(index)], { windowsHide: true })
+} else if (signed) {
   verify(input)
   assert.ok(read(src('public.key')).trim() === read(key).trim(), 'public key mismatch')
 }
@@ -56,9 +62,9 @@ const objects = new Map()
 for (const p of packages)
   for (const f of p.files)
     for (const b of [f.full, ...f.deltas.map((d) => d.patch)]) objects.set(b.sha256, b.bytes)
-const metadata = [index, ...(portable ? [] : ['catalog.sig', 'public.key']), 'THIRD_PARTY_NOTICES.txt', 'SHA256SUMS']
+const metadata = [index, ...(signed ? ['catalog.sig', 'public.key'] : []), 'THIRD_PARTY_NOTICES.txt', 'SHA256SUMS']
 const sourceArchive = 'THIRD_PARTY_SOURCES.tar.gz'
-if (portable && (files.includes(sourceArchive) || read(src('THIRD_PARTY_NOTICES.txt')).includes(sourceArchive)))
+if (files.includes(sourceArchive) || read(src('THIRD_PARTY_NOTICES.txt')).includes(sourceArchive))
   metadata.push(sourceArchive)
 assert.deepEqual(files, [...metadata, ...objects.keys(), ...Object.keys(downloads)].sort(), 'unexpected or missing release assets')
 
@@ -123,7 +129,7 @@ try {
   }
   assert.ok(sums === read(dst('SHA256SUMS')), 'release checksums differ')
   assert.ok(raw === read(dst(index)), 'catalog changed during staging')
-  if (!portable) {
+  if (signed) {
     assert.equal(read(dst('public.key')).trim(), read(key).trim())
     verify(dest)
   }

@@ -503,7 +503,20 @@ fastllm-hub agent threads
 | `FASTLLM_HUB_FASTDSV41` | `FASTLLM_HUB_FASTDSV41_DIR` | `FASTLLM_HUB_FASTDSV41_DSPARK_FILE` |
 | `FASTLLM_HUB_FASTHY4FLASH` | `FASTLLM_HUB_FASTHY4FLASH_DIR` | 官方权重内置，GGUF 见[混元说明](FASTHY4FLASH.md) |
 
-绿色包更新时保留数据目录和已有 Agent 数据，按[便携包说明](PORTABLE.md)替换程序。带发布工具的构建可用 `update status` 查看配置，`update check` 查询更新。已配置独立组件源的节点可用 `update install PACKAGE`、`update rollback NAME`、`update pin NAME`、`update unpin NAME` 安装、回退、固定或取消固定版本。离线打包、镜像和维护者命令见[发布规范](RELEASE.md)。
+Ubuntu 正式包已配置组件源。先运行 `update check`，从 `result.available` 查找匹配本机的组件。安装使用 `id`，回退与锁定使用 `slot`。以下示例适用于 SM120 的 FastQ4。
+
+```sh
+fastllm-hub update check --json
+fastllm-hub update install fastq4-linux-x86_64-sm120
+fastllm-hub update status
+fastllm-hub update pin fastq4-sm120
+fastllm-hub update unpin fastq4-sm120
+fastllm-hub update rollback fastq4-sm120
+```
+
+检查后也可执行 `fastllm-hub update all`，仅升级本机兼容且已安装的组件。每一项独立校验、安装和报告结果。锁定或启动失败的版本会跳过。手动回退后如需长期保留旧版，请锁定该版本。
+
+在已启动的服务上执行检查或安装时，给命令追加 `--connect PORT`。运行中可单独更新引擎，原进程继续工作。更新 Hub 后从原入口重启。模型目录用 `models`，Hub 用 `fastllm-hub`，FastAgent Studio 用 `fastagent-studio` 作为回退和锁定名称。详见[便携包说明](PORTABLE.md)和[发布规范](RELEASE.md)。
 
 ### 使用独立引擎
 

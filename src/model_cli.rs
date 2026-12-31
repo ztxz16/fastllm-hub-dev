@@ -41,7 +41,7 @@ pub const HELP: &str = r#"
   downloads pause|resume|next|cancel MODEL
   model verify|repair MODEL          校验或修复受管文件
   model remove|discard MODEL confirm 删除已下载权重或丢弃续传文件
-  update status | check | install PACKAGE | rollback NAME | pin NAME | unpin NAME
+  update status | check | all | install PACKAGE | rollback NAME | pin NAME | unpin NAME
 
 启动与调参
   run MODEL|DIR|FILE.gguf [OPTIONS]  复用已有节点或前台启动，默认端口 17861
@@ -1100,7 +1100,7 @@ pub fn run(input: &[&str]) -> Result<()> {
         ["update", args @ ..] => {
             let mut v = match args {
                 ["status"] => node.call("release.state", json!({}))?,
-                ["check"] => node.call("release.run", json!({"action":"check"}))?,
+                [action @ ("check" | "all")] => node.call("release.run", json!({"action":action}))?,
                 [action @ ("install" | "rollback" | "pin" | "unpin"), id] => {
                     node.call("release.run", json!({"action":action,"id":id}))?
                 }

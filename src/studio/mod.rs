@@ -108,6 +108,8 @@ impl Drop for ChildGuard {
 }
 struct Task<T, P> {
     id: String,
+    #[cfg(feature = "release-tools")]
+    program: Option<PathBuf>,
     handle: JoinHandle<Result<T>>,
     cancel: Arc<AtomicBool>,
     started: Instant,
@@ -367,6 +369,8 @@ impl Studio {
         {
             let t = self.loading.take().unwrap();
             #[cfg(feature = "release-tools")]
+            let attempted = t.program.clone();
+            #[cfg(feature = "release-tools")]
             let rollback_kind = if !t.progress.lock().unwrap().timed_out() {
                 self.models.iter().find(|m| m.id == t.id).map(Model::kind)
             } else {
@@ -396,7 +400,7 @@ impl Studio {
                     self.engine_error = Some(e);
                     #[cfg(feature = "release-tools")]
                     if let Some(kind) = rollback_kind {
-                        if let Some(program) = self.programs.get(kind) {
+                        if let Some(program) = attempted.as_deref() {
                             match updates::health(&self.home, kind, program, false) {
                                 Ok(true) => {
                                     let reason = self.engine_error.take().unwrap_or_default();
@@ -724,6 +728,8 @@ impl Studio {
         self.running_preset = s.preset;
         self.loading = Some(Task {
             id: s.id,
+            #[cfg(feature = "release-tools")]
+            program: Some(launch.program.clone()),
             cancel,
             started: Instant::now(),
             progress: progress.clone(),

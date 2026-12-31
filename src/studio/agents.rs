@@ -59,6 +59,8 @@ struct Adapter {
     #[serde(default)]
     suffix: String,
     entry: String,
+    #[serde(skip)]
+    managed: Option<(String, String)>,
     versions: Vec<(String, String)>,
 }
 #[derive(Deserialize)]
@@ -139,7 +141,12 @@ impl Adapter {
             .ok_or("不支持该版本".into())
     }
     fn dir(&self, root: &Path, v: &str) -> PathBuf {
-        root.join("packages").join(&self.id).join(v)
+        let folder = self
+            .managed
+            .as_ref()
+            .filter(|(version, _)| version == v)
+            .map_or(v, |(_, folder)| folder.as_str());
+        root.join("packages").join(&self.id).join(folder)
     }
     fn bin(&self, dir: &Path) -> PathBuf {
         if self.id == "fastagent" {
@@ -175,6 +182,9 @@ impl Adapter {
         Ok(())
     }
     fn selection(&self, root: &Path) -> Option<String> {
+        if let Some((v, _)) = &self.managed {
+            return self.installed(root, v).then(|| v.clone());
+        }
         let path = root.join(format!("{}.active", self.id));
         if let Ok(v) = fs::read_to_string(path) {
             if self.installed(root, v.trim()) {
@@ -198,25 +208,51 @@ impl Adapter {
     }
 }
 
+pub(super) fn agent_root() -> Option<PathBuf> {
+    env::var_os("FASTLLM_HUB_AGENT_HOME")
+        .map(PathBuf::from)
+        .or_else(|| super::models::portable_root().map(|dir| dir.join("agents")))
+        .filter(|p| {
+            cfg!(target_os = "linux")
+                && cfg!(target_arch = "x86_64")
+                && p.is_absolute()
+                && Path::new("/usr/bin/setpriv").is_file()
+                && p.join("jobs").is_dir()
+                && p.join("cache").is_dir()
+        })
+        .and_then(|p| p.canonicalize().ok())
+}
+
 impl Agents {
+    fn adapters() -> Result<Vec<Adapter>> {
+        #[allow(unused_mut)]
+        let mut adapters: Vec<Adapter> =
+            serde_json::from_str(include_str!("agents.json")).map_err(err)?;
+        #[cfg(feature = "release-tools")]
+        if let Some(p) = super::updates::studio_payload() {
+            let a = adapters
+                .iter_mut()
+                .find(|a| a.id == "fastagent")
+                .ok_or("缺少 FastAgent 配置")?;
+            a.versions = vec![(p.version.clone(), p.pins[0].clone())];
+            a.fastplugin.push(p.version.clone());
+            a.files.insert(p.version.clone(), p.pins);
+            a.managed = Some((p.version, p.folder));
+        }
+        Ok(adapters)
+    }
+    #[cfg(feature = "release-tools")]
+    pub(super) fn refresh_studio(&mut self) -> Result<()> {
+        self.adapters = Self::adapters()?;
+        self.webs.retain(|w| w.agent != "fastagent");
+        Ok(())
+    }
     pub fn new(slot: super::gateway::Slot) -> Result<Self> {
-        let root = env::var_os("FASTLLM_HUB_AGENT_HOME")
-            .map(PathBuf::from)
-            .or_else(|| super::models::portable_root().map(|dir| dir.join("agents")))
-            .filter(|p| {
-                cfg!(target_os = "linux")
-                    && cfg!(target_arch = "x86_64")
-                    && p.is_absolute()
-                    && Path::new("/usr/bin/setpriv").is_file()
-                    && p.join("jobs").is_dir()
-                    && p.join("cache").is_dir()
-            })
-            .and_then(|p| p.canonicalize().ok());
         Ok(Self {
-            root,
+            root: agent_root(),
             tools: Default::default(),
             media: serde_json::from_str(include_str!("plugins.json")).map_err(err)?,
-            adapters: serde_json::from_str(include_str!("agents.json")).map_err(err)?,
+            adapters: Self::adapters()?,
             work: None,
             history: VecDeque::new(),
             webs: Vec::new(),
@@ -1031,32 +1067,46 @@ pub fn browser_setup(archives: &[&str]) -> Result<()> {
     if !data.exists() {
         private_dir(&data, RUNNER, 0o700)?
     }
-    let tmp = Temp(root.join(format!(".browser-{}", uuid::Uuid::new_v4())));
-    private_dir(&tmp.0, 0, 0o755)?;
-    let bundle = tmp.0.join("bundle.tgz");
-    fastagent::bundle(
-        root,
-        &version,
-        a.digest(&version)?,
-        &bundle,
-        &AtomicBool::new(false),
-    )?;
-    let out = command(root, RUNNER, &data)?
-        .current_dir(&data)
-        .args(["/usr/bin/tar", "-xOzf"])
-        .arg(&bundle)
-        .arg(format!(
-            "fastagent-{version}-linux-x86_64/studio/install-browser.sh"
-        ))
-        .output()
-        .map_err(err)?;
-    if !out.status.success() || out.stdout.len() > 32768 {
-        return Err("无法从校验通过的发行包读取浏览器安装脚本".into());
+    #[cfg(feature = "release-tools")]
+    let installer = super::updates::studio_payload()
+        .filter(|p| p.version == version)
+        .map(|p| p.installer);
+    #[cfg(not(feature = "release-tools"))]
+    let installer: Option<PathBuf> = None;
+    let script = if let Some(path) = installer {
+        fs::read(path).map_err(err)?
+    } else {
+        let tmp = Temp(root.join(format!(".browser-{}", uuid::Uuid::new_v4())));
+        private_dir(&tmp.0, 0, 0o755)?;
+        let bundle = tmp.0.join("bundle.tgz");
+        fastagent::bundle(
+            root,
+            &version,
+            a.digest(&version)?,
+            &bundle,
+            &AtomicBool::new(false),
+        )?;
+        let out = command(root, RUNNER, &data)?
+            .current_dir(&data)
+            .args(["/usr/bin/tar", "-xOzf"])
+            .arg(&bundle)
+            .arg(format!(
+                "fastagent-{version}-linux-x86_64/studio/install-browser.sh"
+            ))
+            .output()
+            .map_err(err)?;
+        if !out.status.success() {
+            return Err("无法从发行包读取浏览器安装脚本".into());
+        }
+        out.stdout
+    };
+    if script.is_empty() || script.len() > 32768 {
+        return Err("浏览器安装脚本大小无效".into());
     }
     let mut cmd = command(root, RUNNER, &data)?;
     cmd.current_dir(&data)
         .args(["/bin/bash", "-c"])
-        .arg(String::from_utf8(out.stdout).map_err(err)?)
+        .arg(String::from_utf8(script).map_err(err)?)
         .arg("install-browser");
     for file in archives {
         cmd.arg(Path::new(file).canonicalize().map_err(err)?);

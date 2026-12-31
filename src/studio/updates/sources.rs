@@ -1,5 +1,5 @@
-//! One set of origins per check/install. A private GitHub release is resolved
-//! once so its signature and objects use the same release asset IDs.
+//! Official components use immutable GitHub attachments or the fixed ModelScope mirror.
+//! A private, signed GitHub release is resolved only once per check/install.
 use super::{err, hidden, models, read, Config, Result, GITHUB_RELEASES, LIMIT, MODELSCOPE_MIRROR};
 use serde::Deserialize;
 use std::{
@@ -23,7 +23,12 @@ impl Config {
         if let Some(local) = &self.offline {
             return vec![Origin::Offline(local)];
         }
-        let mut origins = vec![Origin::GitHub(&self.github, &self.channel, OnceCell::new())];
+        let tag = if self.official() {
+            "components-stable"
+        } else {
+            &self.channel
+        };
+        let mut origins = vec![Origin::GitHub(&self.github, tag, OnceCell::new())];
         if let Some(repo) = &self.modelscope {
             origins.push(Origin::ModelScope(repo, &self.channel));
         }
@@ -58,6 +63,23 @@ struct Release {
 struct Asset {
     name: String,
     id: u64,
+}
+
+const POINTER: &str = "FastLLM Hub components v1 ";
+
+fn component_digest(raw: &[u8]) -> Result<&str> {
+    let text = std::str::from_utf8(raw).map_err(err)?;
+    let mut hashes = text.split(POINTER).skip(1).filter_map(|s| {
+        let digest = s.get(..64)?;
+        (crate::catalog::digest(digest, 64)
+            && !s.as_bytes().get(64).is_some_and(u8::is_ascii_hexdigit))
+        .then_some(digest)
+    });
+    let first = hashes.next().ok_or("组件频道未就绪")?;
+    if hashes.any(|other| other != first) {
+        return Err("GitHub 组件清单指针不一致".into());
+    }
+    Ok(first)
 }
 
 impl Origin<'_> {
@@ -113,7 +135,55 @@ impl Origin<'_> {
                 } else {
                     None
                 };
-                let Some(t) = key else {
+                if *channel == "components-stable" {
+                    if *repo != GITHUB_RELEASES {
+                        return Err("未知的组件发布仓库".into());
+                    }
+                    let base = format!("https://github.com/{repo}/releases");
+                    let download = format!("{base}/download/{channel}");
+                    if name != "catalog.json" {
+                        if !crate::catalog::digest(name, 64) {
+                            return Err("无效的组件文件名".into());
+                        }
+                        return request(&format!("{download}/{name}"), "", max);
+                    }
+                    let api =
+                        format!("https://api.github.com/repos/{repo}/releases/tags/{channel}");
+                    let auth = key
+                        .map(|t| format!("Authorization: Bearer {t}\n"))
+                        .unwrap_or_default();
+                    let digest = request(&api, &auth, LIMIT)
+                        .and_then(|bytes| {
+                            #[derive(Deserialize)]
+                            struct Pointer {
+                                body: String,
+                                tag_name: String,
+                                prerelease: bool,
+                                draft: bool,
+                            }
+                            let item: Pointer = serde_json::from_slice(&bytes).map_err(err)?;
+                            if item.tag_name != *channel
+                                || !item.prerelease
+                                || item.draft
+                                || !item.body.starts_with(POINTER)
+                            {
+                                return Err("GitHub 组件频道未就绪".into());
+                            }
+                            component_digest(item.body.as_bytes()).map(str::to_owned)
+                        })
+                        .or_else(|_| {
+                            // Shared networks may exhaust the anonymous REST quota. The
+                            // public release page carries the same content-addressed pointer.
+                            let html = request(&format!("{base}/tag/{channel}"), "", LIMIT)?;
+                            component_digest(&html).map(str::to_owned)
+                        })?;
+                    let raw = request(&format!("{download}/catalog-{digest}.json"), "", max)?;
+                    if crate::release::describe(&raw).sha256 != digest {
+                        return Err("GitHub 组件清单摘要不符".into());
+                    }
+                    return Ok(raw);
+                }
+                if key.is_none() {
                     let tag = if stable {
                         "latest/download"
                     } else {
@@ -124,16 +194,20 @@ impl Origin<'_> {
                         "",
                         max,
                     );
-                };
+                }
                 let api = format!("https://api.github.com/repos/{repo}/releases");
-                let auth = format!("Authorization: Bearer {t}\n");
+                let auth = key
+                    .map(|t| format!("Authorization: Bearer {t}\n"))
+                    .unwrap_or_default();
                 let index = assets
                     .get_or_init(|| {
                         let tag = if stable { "latest" } else { "tags/hub-preview" };
                         let raw = request(&format!("{api}/{tag}"), &auth, LIMIT)?;
                         let release: Release =
                             serde_json::from_slice(&raw).map_err(|_| "无效的发行信息")?;
-                        Ok(release.assets.into_iter().map(|a| (a.name, a.id)).collect())
+                        let files: Assets =
+                            release.assets.into_iter().map(|a| (a.name, a.id)).collect();
+                        Ok(files)
                     })
                     .as_ref()
                     .map_err(Clone::clone)?;
@@ -229,6 +303,83 @@ mod tests {
     use super::*;
     use crate::{control::timestamp, release};
     use serde_json::{json, Value};
+
+    #[test]
+    fn official_pointer_supports_anonymous_rest_limits_and_checks_content() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let origin = Origin::GitHub(GITHUB_RELEASES, "components-stable", OnceCell::new());
+        let hash = release::describe(b"catalog").sha256;
+        for rate_limited in [true, false] {
+            let data = origin.fetch(&dir, "catalog.json", LIMIT, |url,headers,_| {
+                assert!(headers.is_empty());
+                if url.ends_with("/tags/components-stable") {
+                    if rate_limited { return Err("403".into()) }
+                    return Ok(json!({"body":format!("{POINTER}{hash}\n"),"tag_name":"components-stable","prerelease":true,"draft":false}).to_string().into_bytes())
+                }
+                if url.ends_with("/tag/components-stable") {
+                    assert!(rate_limited);
+                    return Ok(format!("<p>{POINTER}{hash}</p>").into_bytes())
+                }
+                assert!(url.ends_with(&format!("/download/components-stable/catalog-{hash}.json")));
+                Ok(b"catalog".to_vec())
+            }).unwrap();
+            assert_eq!(data, b"catalog");
+        }
+        assert!(origin
+            .fetch(&dir, "catalog.json", LIMIT, |url, _, _| {
+                if url.ends_with("/tag/components-stable") {
+                    return Ok(format!("<p>{POINTER}{hash}</p>").into_bytes());
+                }
+                Ok(b"broken".to_vec())
+            })
+            .is_err());
+        assert!(component_digest(
+            format!("{POINTER}{hash} {POINTER}{}", "0".repeat(64)).as_bytes()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn official_inventory_is_bound_to_the_fixed_origins_and_cached_digest() {
+        use super::super::{config, Staging, OFFICIAL};
+        let tmp = Staging(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let dir = &tmp.0;
+        fs::create_dir(dir).unwrap();
+        let c = config(dir, Some(OFFICIAL)).unwrap();
+        let mut cat: Value =
+            serde_json::from_str(include_str!("../../../examples/catalog.json")).unwrap();
+        cat["channel"] = json!("stable");
+        cat["expires"] = json!(timestamp() + 7200);
+        let bytes = serde_json::to_vec(&cat).unwrap();
+        let hash = release::describe(&bytes).sha256;
+        let mut state = Default::default();
+        let (feed, source) = c
+            .refresh_with(dir, &mut state, |origin, name, _| {
+                if matches!(origin, Origin::GitHub(..)) {
+                    return Err("failure".into());
+                }
+                match name {
+                    "catalog.json" => Ok(bytes.clone()),
+                    "SHA256SUMS" => Ok(format!("{hash}  catalog.json\n").into_bytes()),
+                    _ => panic!("unexpected artifact {name}"),
+                }
+            })
+            .unwrap();
+        assert_eq!(source, "ModelScope");
+        assert_eq!(c.cached(dir, &state).unwrap().sequence, feed.sequence);
+        assert!(c
+            .refresh_with(dir, &mut state, |_, _, _| Ok(b"broken".to_vec()))
+            .is_err());
+        cat["sequence"] = json!(feed.sequence + 1);
+        fs::write(
+            dir.join(format!("{hash}.json")),
+            serde_json::to_vec(&cat).unwrap(),
+        )
+        .unwrap();
+        assert!(c.cached(dir, &state).is_err());
+        fs::write(dir.join("sources.json"), serde_json::to_vec(&c).unwrap()).unwrap();
+        assert!(config(dir, Some(OFFICIAL)).is_err());
+    }
 
     #[test]
     fn private_release_uses_one_index_and_falls_back_on_bad_signature() {

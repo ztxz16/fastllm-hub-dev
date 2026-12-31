@@ -152,7 +152,7 @@ fn key_bytes<const N: usize>(bytes: &[u8]) -> Result<[u8; N]> {
     hex::decode_to_slice(std::str::from_utf8(bytes).map_err(err)?.trim(), &mut buf).map_err(err)?;
     Ok(buf)
 }
-fn check(raw: &[u8], channel: &str, now: u64, min_sequence: u64) -> Result<Catalog> {
+pub(crate) fn check(raw: &[u8], channel: &str, now: u64, min_sequence: u64) -> Result<Catalog> {
     let cat: Catalog = serde_json::from_slice(raw).map_err(err)?;
     cat.validate()?;
     if cat.channel != channel || cat.sequence < min_sequence || cat.expires <= now {

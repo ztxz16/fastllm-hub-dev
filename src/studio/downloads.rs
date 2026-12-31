@@ -384,6 +384,8 @@ impl Studio {
                     let (p, c) = (progress.clone(), cancel.clone());
                     q.rate = Some((Instant::now(), m.progress(&dir), 0));
                     q.active = Some(Task {
+                        #[cfg(feature = "release-tools")]
+                        program: None,
                         id,
                         cancel,
                         progress,

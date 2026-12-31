@@ -620,6 +620,8 @@ fn launch(home: &Path, program: PathBuf, e: &Entry, plan: &Plan) -> Result<Task<
     });
     Ok(Task {
         id: e.id.clone(),
+        #[cfg(feature = "release-tools")]
+        program: Some(program),
         handle,
         cancel,
         started,
@@ -793,7 +795,7 @@ impl Manager {
         json!({"models":self.saved.iter().map(|e|self.summary(e)).collect::<Vec<_>>(),
             "error":self.error,"agent":agents.media_link(),"engines":self.available})
     }
-    fn poll(&mut self) -> bool {
+    fn poll(&mut self, _home: &Path) -> bool {
         let mut changed = false;
         for id in self.running.keys().cloned().collect::<Vec<_>>() {
             let r = self.running.get_mut(&id).unwrap();
@@ -818,7 +820,22 @@ impl Manager {
                 }
                 State::Loading(t) => {
                     let cancelled = t.cancelled();
+                    #[cfg(feature = "release-tools")]
+                    let program = t.program.clone();
                     let result = t.finish();
+                    #[cfg(feature = "release-tools")]
+                    let result = if let Some(path) = program.as_deref().filter(|_| !cancelled) {
+                        let name = path.file_stem().and_then(|v| v.to_str()).unwrap_or("");
+                        match super::updates::health(_home, name, path, result.is_ok()) {
+                            Ok(true) => {
+                                result.map_err(|e| format!("{e} · 已恢复上一版本，请重新启动"))
+                            }
+                            Err(e) => result.map_err(|why| format!("{why} · 回滚检查失败 {e}")),
+                            _ => result,
+                        }
+                    } else {
+                        result
+                    };
                     if !cancelled {
                         match result {
                             Ok(s) => {
@@ -855,7 +872,7 @@ impl Drop for Manager {
 }
 impl Studio {
     pub(super) fn tick_media(&mut self) {
-        if self.media.poll() {
+        if self.media.poll(&self.home) {
             self.media_changed()
         }
         self.agents.settle_media();

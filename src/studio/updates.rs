@@ -1,4 +1,4 @@
-//! Signed component updates. Only a local administrator can set trust anchors and sources.
+//! Official HTTPS channels and explicitly configured signed sources.
 //! An install writes a complete generation before atomically moving the selection.
 use super::{err, hidden, models, models::ENGINES, planner, Model, Studio};
 use crate::{
@@ -18,7 +18,10 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+mod portable;
 mod sources;
+pub(super) use portable::studio_payload;
+use portable::*;
 use sources::Origin;
 
 pub const GITHUB_RELEASES: &str = "ztxz16/fastllm-hub";
@@ -50,6 +53,27 @@ struct Slot {
     active: Option<Generation>,
     previous: Option<Generation>,
     pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed: Option<Version>,
+}
+impl Slot {
+    // A replacement portable bundle may already include a newer component.
+    fn apply_baseline(&mut self, version: &Version) {
+        if self.active.as_ref().is_some_and(|g| g.version < *version) {
+            self.active = None;
+            self.pending = false;
+        }
+        if self
+            .previous
+            .as_ref()
+            .is_some_and(|g| g.version <= *version)
+        {
+            self.previous = None;
+        }
+        if self.failed.as_ref().is_some_and(|v| v <= version) {
+            self.failed = None;
+        }
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct Generation {
@@ -145,7 +169,15 @@ fn store(dir: &Path) -> Result<Store> {
     if !f.try_exists().map_err(err)? {
         return Ok(Store::default());
     }
-    read_json(&f)
+    let mut state: Store = read_json(&f)?;
+    if models::portable_root().is_some() {
+        for (id, slot) in &mut state.slots {
+            if let Some(base) = baseline_version(id) {
+                slot.apply_baseline(&base);
+            }
+        }
+    }
+    Ok(state)
 }
 fn save(dir: &Path, state: &Store) -> Result<()> {
     let data = serde_json::to_vec(state).map_err(err)?;
@@ -154,15 +186,15 @@ fn save(dir: &Path, state: &Store) -> Result<()> {
     }
     atomic(dir, "state.json", &data)
 }
-// Set only by the release build. Never trust a key from a download or a runtime variable.
+// Only the release build can enable the fixed, public HTTPS origins. Local overrides
+// and custom repositories always require an explicitly configured verification key.
+const OFFICIAL: &str = "fastllm-components-v1:stable";
 const BUILTIN: Option<&str> = option_env!("FASTLLM_RELEASE_TRUST");
 
-// A standalone distribution only displays version and checksum information.
-// This path never records a component catalog or stages executable files.
+// Portable builds without a component channel display archive metadata only.
 const PORTABLE: Option<&str> = option_env!("FASTLLM_PORTABLE_CHANNEL");
 fn portable_channel(dir: &Path) -> Option<&'static str> {
-    if BUILTIN.is_some()
-        || !matches!(dir.join("sources.json").try_exists(), Ok(false))
+    if !matches!(dir.join("sources.json").try_exists(), Ok(false))
         || dir.join("sources.json").is_symlink()
     {
         return None;
@@ -226,6 +258,14 @@ fn config(dir: &Path, builtin: Option<&str>) -> Result<Config> {
     let path = dir.join("sources.json");
     let c: Config = if path.try_exists().map_err(err)? || path.is_symlink() {
         read_json(&path).map_err(|_| "发布源配置损坏，请在节点上重新执行 update init")?
+    } else if builtin == Some(OFFICIAL) {
+        return Ok(Config {
+            channel: "stable".into(),
+            public_key: String::new(),
+            github: GITHUB_RELEASES.into(),
+            modelscope: Some(MODELSCOPE_MIRROR.into()),
+            offline: None,
+        });
     } else {
         let (channel, key) = builtin
             .and_then(|s| s.split_once(':'))
@@ -286,16 +326,35 @@ pub fn init(
 }
 
 impl Config {
+    fn official(&self) -> bool {
+        self.public_key.is_empty()
+            && self.channel == "stable"
+            && self.github == GITHUB_RELEASES
+            && self.modelscope.as_deref() == Some(MODELSCOPE_MIRROR)
+            && self.offline.is_none()
+    }
+    fn receipt_key(&self) -> &str {
+        if self.official() {
+            OFFICIAL
+        } else {
+            &self.channel
+        }
+    }
     fn verified(&self, raw: &[u8], sig: &[u8], state: &Store) -> Result<Catalog> {
-        let prior = state.floors.get(&self.channel);
-        let cat = release::verify(
-            raw,
-            self.public_key.as_bytes(),
-            sig,
-            &self.channel,
-            timestamp(),
-            prior.map_or(1, |f| f.0),
-        )?;
+        let prior = state.floors.get(self.receipt_key());
+        let floor = prior.map_or(1, |f| f.0);
+        let cat = if self.official() {
+            release::check(raw, &self.channel, timestamp(), floor)?
+        } else {
+            release::verify(
+                raw,
+                self.public_key.as_bytes(),
+                sig,
+                &self.channel,
+                timestamp(),
+                floor,
+            )?
+        };
         if let Some((n, d)) = prior {
             if *n == cat.sequence && describe(raw).sha256 != *d {
                 return Err("同一序号的发布清单发生改变".into());
@@ -304,15 +363,24 @@ impl Config {
         Ok(cat)
     }
     fn cached(&self, dir: &Path, state: &Store) -> Result<Catalog> {
-        let (_, digest) = state.floors.get(&self.channel).ok_or("请先检查更新")?;
-        if !safe_name(digest) {
+        let (sequence, digest) = state.floors.get(self.receipt_key()).ok_or("请先检查更新")?;
+        if !catalog::digest(digest, 64) {
             return Err("invalid catalog receipt".into());
         }
-        self.verified(
-            &read(&dir.join(format!("{digest}.json")), LIMIT)?,
-            &read(&dir.join(format!("{digest}.sig")), 256)?,
-            state,
-        )
+        let raw = read(&dir.join(format!("{digest}.json")), LIMIT)?;
+        if describe(&raw).sha256 != *digest {
+            return Err("缓存的发布清单摘要不符，请重新检查更新".into());
+        }
+        let sig = if self.official() {
+            vec![]
+        } else {
+            read(&dir.join(format!("{digest}.sig")), 256)?
+        };
+        let cat = self.verified(&raw, &sig, state)?;
+        if *sequence != cat.sequence {
+            return Err("缓存的发布清单序号不符".into());
+        }
+        Ok(cat)
     }
     fn refresh(&self, dir: &Path, state: &mut Store) -> Result<(Catalog, &'static str)> {
         self.refresh_with(dir, state, |origin, name, limit| {
@@ -329,7 +397,22 @@ impl Config {
         for origin in self.origins() {
             let mut fetch = || -> Result<(Vec<u8>, Vec<u8>)> {
                 let raw = get(&origin, "catalog.json", LIMIT)?;
-                let sig = get(&origin, "catalog.sig", 256)?;
+                let sig = if self.official() {
+                    if matches!(origin, Origin::ModelScope(..)) {
+                        let sums = get(&origin, "SHA256SUMS", LIMIT)?;
+                        let expected = format!("{}  catalog.json", describe(&raw).sha256);
+                        if !std::str::from_utf8(&sums)
+                            .map_err(err)?
+                            .lines()
+                            .any(|s| s == expected)
+                        {
+                            return Err("镜像清单摘要不符".into());
+                        }
+                    }
+                    vec![]
+                } else {
+                    get(&origin, "catalog.sig", 256)?
+                };
                 Ok((raw, sig))
             };
             match fetch() {
@@ -347,11 +430,13 @@ impl Config {
                     };
                     let digest = describe(&raw).sha256;
                     atomic(dir, &format!("{digest}.json"), &raw)?;
-                    atomic(dir, &format!("{digest}.sig"), &sig)?;
+                    if !self.official() {
+                        atomic(dir, &format!("{digest}.sig"), &sig)?;
+                    }
                     state
                         .floors
-                        .insert(self.channel.clone(), (cat.sequence, digest));
-                    state.expires.insert(self.channel.clone(), cat.expires);
+                        .insert(self.receipt_key().into(), (cat.sequence, digest));
+                    state.expires.insert(self.receipt_key().into(), cat.expires);
                     save(dir, state)?;
                     return Ok((cat, origin.label()));
                 }
@@ -388,6 +473,27 @@ pub(super) fn agent_archive(
     let dir = root(&models::data_home()?);
     let name = format!("fastagent-{version}-linux-x86_64.tar.gz");
     let c = cfg(&dir)?;
+    if c.official() {
+        // Full Agent archives belong to the portable release. The component
+        // inventory contains only the independently installable Studio files.
+        fs::create_dir_all(&dir).map_err(err)?;
+        for origin in [
+            Origin::GitHub(GITHUB_RELEASES, "stable", Default::default()),
+            Origin::ModelScope(MODELSCOPE_MIRROR, "portable-stable"),
+        ] {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("已停止".into());
+            }
+            if let Ok(data) = origin.get_archive(&dir, &name, 64 * 1024 * 1024, stop) {
+                if describe(&data).sha256 == pin {
+                    return Ok(data);
+                }
+            }
+        }
+        return Err(format!(
+            "未找到通过校验的 {name}，也可将原包放入 Agent 的 cache 目录"
+        ));
+    }
     let state = store(&dir)?;
     let cat = c
         .cached(&dir, &state)
@@ -440,6 +546,7 @@ fn component(p: &Package) -> Result<(&str, String)> {
             "fastllm-hub-desktop",
             "fastllm-gateway",
             "fastllm-hub",
+            STUDIO,
             "fastagent",
         ]
         .into_iter()
@@ -450,6 +557,15 @@ fn component(p: &Package) -> Result<(&str, String)> {
     };
     let binary = if name == "models" {
         "models.json".into()
+    } else if name == STUDIO {
+        if p.files.len() != 3
+            || !["studio-box.sh", "install-browser.sh"]
+                .iter()
+                .all(|v| p.files.iter().any(|f| f.file == *v))
+        {
+            return Err("FastAgent Studio 发布包不完整".into());
+        }
+        "studio".into()
     } else {
         format!("{name}{suffix}")
     };
@@ -554,7 +670,52 @@ fn check_bin(path: &Path, name: &str, version: &Version, sm: u16) -> Result<()> 
             return Err("实际引擎 SM 与清单不匹配".into());
         }
     } else if name != "fastllm-hub-desktop" {
+        if name == STUDIO {
+            for script in ["studio-box.sh", "install-browser.sh"] {
+                let mut cmd = Command::new("/bin/bash");
+                hidden(&mut cmd);
+                if !cmd
+                    .arg("-n")
+                    .arg(path.with_file_name(script))
+                    .status()
+                    .map_err(err)?
+                    .success()
+                {
+                    return Err("FastAgent 脚本校验失败".into());
+                }
+            }
+        }
+        if name == "fastllm-hub" {
+            if BUILTIN == Some(OFFICIAL) {
+                // All Hub builds contain the channel name. Probe the actual compiled defaults.
+                let probe =
+                    Staging(path.with_file_name(format!(".probe-{}", uuid::Uuid::new_v4())));
+                fs::create_dir(&probe.0).map_err(err)?;
+                let raw = planner::run(
+                    models::engine_command(path)?
+                        .env("FASTLLM_HUB_HOME", &probe.0)
+                        .args(["update", "status", "--json"]),
+                    None,
+                )?;
+                let status: Value = serde_json::from_str(&raw).map_err(err)?;
+                if status["official"] != true
+                    || status["configured"] != true
+                    || status["channel"] != "stable"
+                    || status["offline"] != false
+                {
+                    return Err("Hub 更新频道不匹配".into());
+                }
+            } else if let Some(trust) = BUILTIN {
+                let data = read(path, catalog::LIMIT)?;
+                if !data.windows(trust.len()).any(|b| b == trust.as_bytes()) {
+                    return Err("Hub 更新频道不匹配".into());
+                }
+            }
+        }
         let raw = planner::run(models::engine_command(path)?.arg("--version"), None)?;
+        if name == STUDIO && !raw.starts_with("Fast Agent Studio ") {
+            return Err("FastAgent Studio 入口不匹配".into());
+        }
         if raw.split_whitespace().last() != Some(version.to_string().as_str()) {
             return Err("程序版本与清单不符".into());
         }
@@ -594,7 +755,7 @@ fn runtime_sources(
     files: &[&Artifact],
 ) -> BTreeMap<String, PathBuf> {
     let mut sources = BTreeMap::new();
-    if !cfg!(unix) || p.requires.is_empty() {
+    if !cfg!(unix) {
         return sources;
     }
     for f in &files[..files.len() - p.files.len()] {
@@ -618,12 +779,28 @@ fn runtime_sources(
             }
         }
     }
+    baseline_files(p, files, &mut sources);
     sources
 }
 
 fn link_runtime(source: &Path, output: &Path, content: &catalog::Blob) -> Result<bool> {
-    if fs::hard_link(source, output).is_err() {
+    if !fs::symlink_metadata(source).is_ok_and(|m| m.is_file()) {
         return Ok(false);
+    }
+    if !fs::metadata(source).map_err(err)?.permissions().readonly()
+        || fs::hard_link(source, output).is_err()
+    {
+        if models::free_space(output.parent().unwrap()).is_some_and(|free| free < content.bytes) {
+            return Err("磁盘剩余空间不足以复制组件".into());
+        }
+        fs::copy(source, output).map_err(err)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(source).map_err(err)?.permissions().mode();
+            fs::set_permissions(output, fs::Permissions::from_mode(0o400 | (mode & 0o100)))
+                .map_err(err)?;
+        }
     }
     if matches_blob(output, content) {
         return Ok(true);
@@ -642,7 +819,10 @@ fn install_estimate(
     let mut bytes = 0;
     let mut space = 0;
     for f in files {
-        if shared.contains_key(&f.file) {
+        if let Some(path) = shared.get(&f.file) {
+            if fs::metadata(path).is_ok_and(|m| !m.permissions().readonly()) {
+                space += f.content.bytes;
+            }
             continue;
         }
         let cached = dir.join("objects").join(&f.full.sha256);
@@ -661,7 +841,12 @@ fn install(
     state: &mut Store,
     expected: Option<&str>,
 ) -> Result<Value> {
-    if expected.is_some_and(|digest| state.floors.get(&c.channel).is_none_or(|v| v.1 != digest)) {
+    if expected.is_some_and(|digest| {
+        state
+            .floors
+            .get(c.receipt_key())
+            .is_none_or(|v| v.1 != digest)
+    }) {
         return Err("发布清单已变化，请重新确认安装方案".into());
     }
     let cat = c.cached(dir, state)?;
@@ -675,12 +860,21 @@ fn install(
     if !compatible(p, &gpus) {
         return Err("操作系统、架构、SM、驱动或协议不兼容".into());
     }
-    if state.pinned.contains(name) {
+    let key = slot_id(name, p);
+    if state.pinned.contains(&key) || state.pinned.contains(name) {
         return Err("组件已锁定，请先解除版本锁定".into());
     }
     let required = package_files(&cat, p)?;
     let mut shared = runtime_sources(dir, state, p, &required);
-    let slot = state.slots.entry(name.into()).or_default();
+    let slot = state.slots.entry(key.clone()).or_default();
+    if let Some(v) = baseline_version(&key) {
+        if p.version < v {
+            return Err("该版本低于绿色包内置版本".into());
+        }
+        if p.version == v && slot.active.is_none() {
+            return Ok(json!({"component":name,"slot":key,"current":true,"bytes":0}));
+        }
+    }
     let prior = slot.active.as_ref();
     let mut repair = false;
     if let Some(old) = prior {
@@ -696,8 +890,8 @@ fn install(
             {
                 return Err("同版本包内容冲突".into());
             }
-            if old.verify(dir).is_ok() {
-                return Ok(json!({"component":name,"current":true,"bytes":0}));
+            if old.verify(dir).is_ok() && (name != STUDIO || studio_files_valid(old)) {
+                return Ok(json!({"component":name,"slot":key,"current":true,"bytes":0}));
             }
             repair = true;
         }
@@ -714,7 +908,13 @@ fn install(
             }
         }
     }
-    let (_, space) = install_estimate(dir, &required, &shared);
+    // Shared copies already occupy disk at this point.
+    let remaining: Vec<_> = required
+        .iter()
+        .copied()
+        .filter(|f| !shared.contains_key(&f.file))
+        .collect();
+    let (_, space) = install_estimate(dir, &remaining, &BTreeMap::new());
     if models::free_space(dir).is_some_and(|free| free < space) {
         return Err("磁盘剩余空间不足以暂存并安装组件".into());
     }
@@ -775,6 +975,16 @@ fn install(
     }
     write_new(&stage.0.join(".hub-verified"), id.as_bytes())?;
     check_bin(&stage.0.join(&entry), name, &p.version, p.target.sm)?;
+    if name == "models" {
+        if let Some(old) = prior.and_then(|g| g.verify(dir).ok()) {
+            let next = Model::parse_index(&read(&stage.0.join(&entry), LIMIT)?)?;
+            for model in Model::parse_index(&read(&old, LIMIT)?)? {
+                if !next.iter().any(|m| m.same_snapshot(&model)) {
+                    return Err("新版目录不能移除已发布的模型快照".into());
+                }
+            }
+        }
+    }
     let generation = Generation {
         id: id.into(),
         version: p.version.clone(),
@@ -797,25 +1007,32 @@ fn install(
     let installed = generation.verify(dir)?;
     // Repairing a damaged copy, or superseding an untried engine, must not
     // discard the last working rollback target.
+    if name == STUDIO {
+        expose_studio(dir, &generation)?;
+    }
     if !repair && !slot.pending {
         slot.previous = slot.active.take();
     }
     slot.active = Some(generation);
+    slot.failed = None;
     slot.pending = p.kind == Kind::Engine;
     save(dir, state)?;
     pending.0.clear();
     Ok(
-        json!({"component":name,"version":p.version,"bytes":bytes,"path":installed,"restart":p.kind==Kind::Application}),
+        json!({"component":name,"slot":key,"version":p.version,"bytes":bytes,"path":installed,"restart":p.kind==Kind::Application && name!=STUDIO}),
     )
 }
 // Capture the installed generation once, before launch. A later upgrade must
 // never change the identity of a benchmark already in progress.
 pub(super) fn engine_build(home: &Path, name: &str, program: &Path) -> Option<Value> {
     let dir = root(home);
-    if let Some(meta) = store(&dir)
-        .ok()
-        .and_then(|state| build_metadata(&dir, state.slots.get(name)?.active.as_ref()?, program))
-    {
+    if let Some(meta) = store(&dir).ok().and_then(|state| {
+        state
+            .slots
+            .iter()
+            .filter(|(key, _)| base_name(key) == name)
+            .find_map(|(_, s)| build_metadata(&dir, s.active.as_ref()?, program))
+    }) {
         return Some(meta);
     }
     let root = models::portable_root()?.join("engines");
@@ -865,6 +1082,9 @@ fn build_metadata(dir: &Path, g: &Generation, program: &Path) -> Option<Value> {
     Some(json!({"package":g.id,"version":g.version,"source":g.source,
         "entry_sha256":digest,"dependencies":g.dependencies}))
 }
+pub(super) fn engine_for_sm(home: &Path, name: &str, sm: u32) -> Option<PathBuf> {
+    active_binary(home, &format!("{name}-sm{sm}"))
+}
 pub fn active_binary(home: &Path, name: &str) -> Option<PathBuf> {
     let dir = root(home);
     let state = store(&dir).ok()?;
@@ -891,7 +1111,13 @@ pub fn launch_selected(name: &str) -> Result<()> {
     let Some(current) = state.slots.get(name).and_then(|s| s.active.as_ref()) else {
         return Ok(());
     };
-    let path = current.verify(&dir)?;
+    if current.version <= Version::parse(env!("CARGO_PKG_VERSION")).map_err(err)? {
+        return Ok(());
+    }
+    let Ok(path) = current.verify(&dir) else {
+        eprintln!("Hub 更新文件损坏，继续使用绿色包内置版本");
+        return Ok(());
+    };
     if path == exe {
         return Ok(());
     }
@@ -913,10 +1139,23 @@ pub fn launch_selected(name: &str) -> Result<()> {
     #[cfg(not(unix))]
     std::process::exit(cmd.status().map_err(err)?.code().unwrap_or(1))
 }
-fn rollback(dir: &Path, state: &mut Store, name: &str) -> Result<()> {
+fn rollback(dir: &Path, state: &mut Store, name: &str, failed: bool) -> Result<()> {
     let slot = state.slots.get_mut(name).ok_or("未安装该组件")?;
-    slot.previous.as_ref().ok_or("没有上一版本")?.verify(dir)?;
-    std::mem::swap(&mut slot.active, &mut slot.previous);
+    if let Some(previous) = &slot.previous {
+        previous.verify(dir)?;
+        if name == STUDIO && !studio_files_valid(previous) {
+            return Err("上一版本的 FastAgent 文件不完整".into());
+        }
+    } else if slot.active.is_none() || bundled(name).is_none() {
+        return Err("没有上一版本".into());
+    }
+    let prior = slot.active.take();
+    slot.active = slot.previous.take();
+    if failed {
+        slot.failed = prior.map(|g| g.version);
+    } else {
+        slot.previous = prior;
+    }
     slot.pending = false;
     save(dir, state)
 }
@@ -927,14 +1166,16 @@ pub(super) fn health(home: &Path, name: &str, program: &Path, success: bool) -> 
     }
     let _lock = lock(&dir)?;
     let mut state = store(&dir)?;
-    let Some(s) = state.slots.get_mut(name).filter(|s| s.pending) else {
+    let Some((key, s)) = state.slots.iter_mut().find(|(key, s)| {
+        base_name(key) == name
+            && s.pending
+            && s.active.as_ref().and_then(|g| g.path(&dir).ok()).as_deref() == Some(program)
+    }) else {
         return Ok(false);
     };
-    if s.active.as_ref().and_then(|g| g.path(&dir).ok()).as_deref() != Some(program) {
-        return Ok(false);
-    }
-    if !success && s.previous.is_some() {
-        rollback(&dir, &mut state, name)?;
+    if !success && (s.previous.is_some() || bundled(key).is_some()) {
+        let key = key.clone();
+        rollback(&dir, &mut state, &key, true)?;
         return Ok(true);
     }
     if success {
@@ -944,14 +1185,14 @@ pub(super) fn health(home: &Path, name: &str, program: &Path, success: bool) -> 
     Ok(false)
 }
 
-fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
+fn execute(home: &Path, action: &str, id: &str, expected: Option<&str>) -> Result<Value> {
     let dir = root(home);
     fs::create_dir_all(&dir).map_err(err)?;
     let _lock = (action != "check").then(|| lock(&dir)).transpose()?;
     let mut state = store(&dir)?;
     match action {
         "check" => {
-            if let Some(channel) = portable_channel(&dir) {
+            if let Some(channel) = portable_channel(&dir).filter(|_| BUILTIN.is_none()) {
                 return check_portable(&dir, channel);
             }
             let c = cfg(&dir)?;
@@ -965,7 +1206,13 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
                 if !compatible(p, &gpus) {
                     continue;
                 }
-                let active = state.slots.get(name).and_then(|s| s.active.as_ref());
+                let key = slot_id(name, p);
+                let failed =
+                    state.slots.get(&key).and_then(|s| s.failed.as_ref()) == Some(&p.version);
+                let active = state.slots.get(&key).and_then(|s| s.active.as_ref());
+                let current = active
+                    .map(|v| v.version.clone())
+                    .or_else(|| baseline_version(&key));
                 let files = package_files(&cat, p)?;
                 let shared = runtime_sources(&dir, &state, p, &files);
                 let (bytes, _) = install_estimate(&dir, &files, &shared);
@@ -980,27 +1227,80 @@ fn execute(home: &Path, action: &str, id: &str) -> Result<Value> {
                     "id": p.id, "name": name, "kind": p.kind, "sm": p.target.sm,
                     "libraries": libraries, "runtime":p.requires,
                     "version": p.version, "source": p.source, "bytes": bytes,
-                    "installed": active.is_some_and(|v| v.version == p.version && v.id == p.id),
+                    "slot":key,"current":current,"failed":failed,"pinned":state.pinned.contains(&key)||state.pinned.contains(name),
+                    "installed": current.as_ref().is_some_and(|v| *v >= p.version),
                 }));
             }
             Ok(json!({
-                "available": available, "sequence": cat.sequence, "expires": cat.expires,
+                "available": available, "digest":state.floors[c.receipt_key()].1,"sequence": cat.sequence, "expires": cat.expires,
                 "channel": cat.channel, "count": cat.packages.len(), "origin": origin,
             }))
         }
-        "install" => install(&dir, id, &cfg(&dir)?, &mut state, None),
+        "install" => install(&dir, id, &cfg(&dir)?, &mut state, expected),
+        "all" => {
+            let c = cfg(&dir)?;
+            if expected.is_some_and(|digest| {
+                state
+                    .floors
+                    .get(c.receipt_key())
+                    .is_none_or(|v| v.1 != digest)
+            }) {
+                return Err("发布清单已变化，请重新确认安装方案".into());
+            }
+            let cat = c.cached(&dir, &state)?;
+            let gpus = devices();
+            let mut done = vec![];
+            let mut failed = vec![];
+            let mut bytes = 0;
+            let mut restart = false;
+            for p in &cat.packages {
+                let Ok((name, _)) = component(p) else {
+                    continue;
+                };
+                if !compatible(p, &gpus) {
+                    continue;
+                }
+                let key = slot_id(name, p);
+                let current = state
+                    .slots
+                    .get(&key)
+                    .and_then(|s| s.active.as_ref())
+                    .map(|g| g.version.clone())
+                    .or_else(|| baseline_version(&key));
+                if state.slots.get(&key).and_then(|s| s.failed.as_ref()) == Some(&p.version)
+                    || state.pinned.contains(name)
+                    || state.pinned.contains(&key)
+                    || current.is_none_or(|v| v >= p.version)
+                {
+                    continue;
+                }
+                match install(&dir, &p.id, &c, &mut state, expected) {
+                    Ok(v) => {
+                        done.push(name);
+                        bytes += v["bytes"].as_u64().unwrap_or(0);
+                        restart |= v["restart"] == true;
+                    }
+                    Err(why) => {
+                        failed.push(format!("{key} · {why}"));
+                        state = store(&dir)?;
+                    }
+                }
+            }
+            Ok(json!({"updated":done,"failures":failed,"bytes":bytes,"restart":restart}))
+        }
         "rollback" => {
             if state.pinned.contains(id) {
                 return Err("组件已锁定，请先解除版本锁定".into());
             }
-            rollback(&dir, &mut state, id)?;
-            Ok(json!({"component":id,"rolled_back":true}))
+            rollback(&dir, &mut state, id, false)?;
+            Ok(json!({"component":base_name(id),"slot":id,"rolled_back":true}))
         }
         "pin" | "unpin" => {
-            if !state.slots.contains_key(id) {
+            if !state.slots.contains_key(id) && bundled(id).is_none() {
                 return Err("未安装该组件".into());
             }
             if action == "pin" {
+                state.slots.entry(id.to_owned()).or_default();
                 state.pinned.insert(id.to_owned());
             } else {
                 state.pinned.remove(id);
@@ -1019,7 +1319,8 @@ fn summary(dir: &Path) -> Result<Value> {
         None
     };
     let channel = conf.as_ref().map(|c| c.channel.as_str());
-    let expires = channel.and_then(|ch| s.expires.get(ch));
+    let receipt = conf.as_ref().map(Config::receipt_key);
+    let expires = receipt.and_then(|ch| s.expires.get(ch));
     let online = conf.as_ref().filter(|c| c.offline.is_none());
     let slots: Vec<_> = s
         .slots
@@ -1027,16 +1328,17 @@ fn summary(dir: &Path) -> Result<Value> {
         .map(|(name, slot)| {
             json!({
                 "name": name,
-                "active": slot.active.as_ref().map(Generation::summary),
-                "previous": slot.previous.as_ref().map(Generation::summary),
-                "pending": slot.pending, "pinned": s.pinned.contains(name),
+                "active": slot.active.as_ref().map(Generation::summary).or_else(||bundled(name)),
+                "previous": slot.previous.as_ref().map(Generation::summary).or_else(||slot.active.as_ref().and_then(|_|bundled(name))),
+                "pending": slot.pending, "pinned": s.pinned.contains(name), "failed":slot.failed,
             })
         })
         .collect();
     Ok(json!({
         "configured": conf.is_some(), "channel": channel, "expires": expires,
         "distribution": PORTABLE, "portable": portable_channel(dir),
-        "sequence": channel.and_then(|ch| s.floors.get(ch).map(|v| v.0)),
+        "sequence": receipt.and_then(|ch| s.floors.get(ch).map(|v| v.0)),
+        "official": conf.as_ref().is_some_and(Config::official),
         "offline": conf.as_ref().is_some_and(|c| c.offline.is_some()),
         "github": online.map(|c| &c.github), "modelscope": online.and_then(|c| c.modelscope.as_ref()),
         "slots": slots, "hub": env!("CARGO_PKG_VERSION"),
@@ -1044,7 +1346,7 @@ fn summary(dir: &Path) -> Result<Value> {
 }
 
 // Advisory reads use the same verified receipt, dependencies and target checks
-// as the installer. Only fetch a signed index if there is no valid receipt.
+// as the installer. Only fetch a fresh index if there is no valid receipt.
 pub(super) struct Offers {
     dir: PathBuf,
     catalog: Catalog,
@@ -1067,7 +1369,7 @@ impl Offers {
                 config.refresh(&dir, &mut state)?.0
             }
         };
-        let digest = state.floors[&config.channel].1.clone();
+        let digest = state.floors[config.receipt_key()].1.clone();
         Ok(Self {
             dir,
             catalog,
@@ -1083,17 +1385,27 @@ impl Offers {
         if env::var_os(format!("FASTLLM_HUB_{}", kind.to_ascii_uppercase())).is_some() {
             return Err("管理员指定的引擎路径不可用，请检查节点设置。".into());
         }
-        let active = self.state.slots.get(kind).and_then(|s| s.active.as_ref());
+
         let p = self
             .catalog
             .packages
             .iter()
             .filter(|p| {
-                p.kind == Kind::Engine
-                    && p.target.backend == "cuda"
-                    && component(p).is_ok_and(|(name, _)| name == kind)
-                    && active.is_none_or(|a| a.version <= p.version)
-                    && compatible(p, &self.hardware)
+                if p.kind != Kind::Engine
+                    || p.target.backend != "cuda"
+                    || !component(p).is_ok_and(|(name, _)| name == kind)
+                    || !compatible(p, &self.hardware)
+                {
+                    return false;
+                }
+                let key = slot_id(kind, p);
+                let slot = self.state.slots.get(&key);
+                !self.state.pinned.contains(&key)
+                    && slot.and_then(|s| s.failed.as_ref()) != Some(&p.version)
+                    && slot
+                        .and_then(|s| s.active.as_ref())
+                        .is_none_or(|a| a.version <= p.version)
+                    && baseline_version(&key).is_none_or(|v| p.version >= v)
             })
             .filter_map(|p| {
                 sms.iter()
@@ -1165,7 +1477,9 @@ impl Studio {
     }
 
     pub(super) fn refresh_installation(&mut self, component: &str) -> Result<()> {
-        if component == "models" {
+        if component == STUDIO {
+            self.agents.refresh_studio()?;
+        } else if component == "models" {
             let mut next = Model::catalog(&self.home)?;
             self.storage.bind(&self.dir, &mut next)?;
             for local in self.models.iter().filter(|model| model.local()) {
@@ -1217,6 +1531,22 @@ impl Studio {
                             self.updates.error = Some(e)
                         }
                     }
+                    if let Some(done) = v["updated"].as_array() {
+                        for name in done.iter().filter_map(Value::as_str) {
+                            if let Err(e) = self.refresh_installation(name) {
+                                self.updates.error = Some(e)
+                            }
+                        }
+                        if let Some(failures) = v["failures"].as_array().filter(|v| !v.is_empty()) {
+                            self.updates.error = Some(
+                                failures
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join("；"),
+                            );
+                        }
+                    }
                     if v["available"].is_array() || v.get("pinned").is_some() {
                         self.advisor = Default::default();
                     }
@@ -1234,12 +1564,13 @@ impl Studio {
                 struct Job {
                     action: String,
                     id: Option<String>,
+                    digest: Option<String>,
                 }
                 let p: Job = super::parse(params)?;
                 if !matches!(
                     p.action.as_str(),
-                    "check" | "install" | "rollback" | "pin" | "unpin"
-                ) || if p.action == "check" {
+                    "check" | "all" | "install" | "rollback" | "pin" | "unpin"
+                ) || if matches!(p.action.as_str(), "check" | "all") {
                     p.id.is_some()
                 } else {
                     !p.id.as_deref().is_some_and(catalog::token)
@@ -1252,16 +1583,29 @@ impl Studio {
                 if self.loading.is_some() && p.action != "check" {
                     return Err("请等待模型启动完成再更改组件".into());
                 }
-                if matches!(p.action.as_str(), "install" | "rollback")
-                    && (self.downloads.busy()
-                        || self.engine.is_some()
-                        || self.media.active()
-                        || self.agents.studio_busy())
-                {
-                    return Err("请先停止引擎并暂停下载，运行中的任务不会被打断".into());
+                if matches!(p.action.as_str(), "install" | "rollback" | "all") {
+                    if self.downloads.busy() || self.agents.studio_busy() {
+                        return Err("请等待下载和 Agent 任务结束后再更新".into());
+                    }
+                    // New generations never replace a running executable.
+                    if (self.engine.is_some() || self.media.active())
+                        && (p.action == "all"
+                            || p.id.as_deref().is_some_and(|id| id.starts_with("models")))
+                    {
+                        return Err(
+                            "更新模型目录前请先停止模型。可以单独更新引擎，下次启动生效。".into(),
+                        );
+                    }
                 }
                 let home = self.home.clone();
-                self.release_job(move || execute(&home, &p.action, p.id.as_deref().unwrap_or("")))
+                self.release_job(move || {
+                    execute(
+                        &home,
+                        &p.action,
+                        p.id.as_deref().unwrap_or(""),
+                        p.digest.as_deref(),
+                    )
+                })
             }
             "release.state" if params == json!({}) => {}
             _ => return Err("invalid release request".into()),
@@ -1432,6 +1776,62 @@ mod tests {
         assert!(config(&dir, Some(&builtin)).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
+    fn test_generation(version: &str) -> Generation {
+        serde_json::from_value(json!({
+            "id":"fastq4-linux-x86_64-sm120","source":"a".repeat(40),"sequence":1,
+            "channel":"stable","version":version,"folder":uuid::Uuid::new_v4().to_string(),
+            "entry":"fastq4","files":{"fastq4":describe(b"ok")}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn newer_bundle_supersedes_stale_updates_and_rollback_targets() {
+        let mut slot = Slot {
+            active: Some(test_generation("1.2.0")),
+            previous: Some(test_generation("1.0.0")),
+            pending: true,
+            failed: Some(Version::new(1, 2, 1)),
+        };
+        slot.apply_baseline(&Version::new(1, 1, 0));
+        assert!(slot.active.is_some() && slot.previous.is_none() && slot.pending);
+        assert!(slot.failed.is_some());
+        slot.apply_baseline(&Version::new(1, 3, 0));
+        assert!(slot.active.is_none() && !slot.pending && slot.failed.is_none());
+    }
+
+    #[test]
+    fn rejected_engine_is_not_a_rollback_candidate() {
+        let tmp = Staging(env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let dir = root(&tmp.0);
+        let old = test_generation("1.0.0");
+        let new = test_generation("1.0.1");
+        for g in [&old, &new] {
+            let path = g.path(&dir).unwrap();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"ok").unwrap();
+        }
+        let path = new.path(&dir).unwrap();
+        let mut state = Store::default();
+        state.slots.insert(
+            "fastq4-sm120".into(),
+            Slot {
+                active: Some(new),
+                previous: Some(old),
+                pending: true,
+                ..Default::default()
+            },
+        );
+        save(&dir, &state).unwrap();
+        assert!(!health(&tmp.0, "fastq4", Path::new("unrelated"), false).unwrap());
+        assert!(health(&tmp.0, "fastq4", &path, false).unwrap());
+        let state = store(&dir).unwrap();
+        let slot = &state.slots["fastq4-sm120"];
+        assert!(slot.previous.is_none() && !slot.pending);
+        assert_eq!(slot.failed.as_ref().unwrap().to_string(), "1.0.1");
+        assert_eq!(slot.active.as_ref().unwrap().version.to_string(), "1.0.0");
+    }
+
     #[test]
     fn gpu_index_or_unique_uuid() {
         let rows = "0, GPU-aa1, 8.6, 570.1\n1, GPU-aa2, 12.0, 580.5";

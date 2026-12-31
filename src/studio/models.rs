@@ -1238,11 +1238,15 @@ pub(super) fn variant(root: &Path, kind: &str, sm: u32) -> Option<PathBuf> {
 }
 
 pub(super) fn for_gpu(program: &Path, kind: &str, sm: u32) -> Result<PathBuf> {
-    match variant_root(program) {
-        Some(root) => variant(&root, kind, sm)
-            .ok_or_else(|| format!("此绿色包没有适用于 SM{sm} 的 {kind} 引擎，请改选显卡。")),
-        None => Ok(program.to_owned()),
+    let Some(root) = variant_root(program) else {
+        return Ok(program.to_owned());
+    };
+    #[cfg(feature = "release-tools")]
+    if let Some(path) = super::updates::engine_for_sm(&data_home()?, kind, sm) {
+        return Ok(path);
     }
+    variant(&root, kind, sm)
+        .ok_or_else(|| format!("此绿色包没有适用于 SM{sm} 的 {kind} 引擎，请改选显卡。"))
 }
 
 pub fn program(home: &Path, kind: &str) -> Option<PathBuf> {

@@ -181,6 +181,16 @@ impl Launch {
                 .arg(port.to_string())
                 .arg(&self.id);
         } else {
+            if super::models::variant_root(&self.program).is_some() {
+                let card = super::planner::devices(None)?
+                    .into_iter()
+                    .find(|g| {
+                        super::models::for_gpu(&self.program, &self.kind, g.sm).as_ref()
+                            == Ok(&self.program)
+                    })
+                    .ok_or("绿色包所选显卡已不可用")?;
+                cmd.env("CUDA_VISIBLE_DEVICES", card.uuid);
+            }
             cmd.arg(&self.path)
                 .arg("--context")
                 .arg(self.context.to_string());

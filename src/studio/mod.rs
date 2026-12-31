@@ -636,18 +636,30 @@ impl Studio {
         if s.preset.is_some() && (s.context.is_some() || s.candidate != Some(0)) {
             return Err("启动项仅适用于已规划的首选方案。".into());
         }
-        let (context, plan) = match (s.context, s.plan_id, s.candidate) {
+        let (context, plan, program) = match (s.context, s.plan_id, s.candidate) {
             (Some(context @ (2048 | 4096 | 8192 | 16384)), None, None) => {
                 if self.engine.is_some() {
                     return Err("请先停止正在运行的模型".into());
                 }
-                (context, None)
+                let program = if models::variant_root(&program).is_some() {
+                    planner::choose_program(
+                        &program,
+                        model.kind(),
+                        &planner::devices(None)?,
+                        &[],
+                        false,
+                        false,
+                    )?
+                } else {
+                    program
+                };
+                (context, None, program)
             }
             (None, Some(key), Some(index @ 0..=2)) => {
                 if self.gateway.busy() {
                     return Err("模型仍有运行中的请求，请稍后再试".into());
                 }
-                let selected = self.planner.select(
+                let (selected, program) = self.planner.select(
                     (&key, index),
                     &model,
                     self.pid(),
@@ -669,7 +681,7 @@ impl Studio {
                 if self.engine.is_some() {
                     self.stop_idle()?;
                 }
-                (context, Some(selected))
+                (context, Some(selected), program)
             }
             _ => return Err("启动方案或上下文长度无效".into()),
         };

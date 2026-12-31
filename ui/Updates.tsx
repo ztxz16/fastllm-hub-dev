@@ -85,7 +85,7 @@ export function Updates({
                 <small style={{ overflowWrap: 'anywhere' }}>SHA-256　{feed.portable.sha256}</small>
               </>
             )}
-            <small>下载与本机匹配的绿色包，退出 Hub 后解压到新目录。请保留原目录中的 Agent 数据。</small>
+            <small>Linux 绿色包自动选择显卡架构。退出 Hub 后将新版解压到新目录。请保留原目录中的 Agent 数据。</small>
             <div className="fh-row">
               <a
                 href={

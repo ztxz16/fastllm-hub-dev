@@ -1025,7 +1025,18 @@ impl Studio {
                 }) {
                     return Err("模型文件不完整或正在校验，请先完成下载或修复。".into());
                 }
-                let (cards, system) = self.media_budget((!start).then_some(e.id.as_str()))?;
+                let (mut cards, system) = self.media_budget((!start).then_some(e.id.as_str()))?;
+                let kind = e.kind.engine();
+                let installed = models::program(&self.home, kind);
+                if let Some(root) = installed.as_deref().and_then(models::variant_root) {
+                    cards.retain(|g| models::variant(&root, kind, g.sm).is_some());
+                    if cards.is_empty() {
+                        return Err(format!(
+                            "绿色包没有适用于可见显卡的 {} 引擎。",
+                            e.kind.name()
+                        ));
+                    }
+                }
                 let plan = choose(e.kind, &e.options, &cards, system);
                 let can_save =
                     plan.is_ok() || (!start && fits_hardware(e.kind, &e.options, &cards)?);
@@ -1044,8 +1055,16 @@ impl Studio {
                     if self.media.running.values().any(|r| r.group == group) {
                         return Err("已有同类服务，请先停止当前同类模型再切换。".into());
                     }
-                    let program = models::program(&self.home, e.kind.engine())
+                    let program = installed
                         .ok_or_else(|| format!("请先安装 {} 对应的引擎。", e.kind.name()))?;
+                    let program = super::planner::choose_program(
+                        &program,
+                        kind,
+                        &plan.cards,
+                        &e.options.devices,
+                        false,
+                        plan.cards.len() > 1,
+                    )?;
                     let task = launch(&self.home, program, &e, &plan)?;
                     self.media.errors.remove(&e.id);
                     self.media.running.insert(

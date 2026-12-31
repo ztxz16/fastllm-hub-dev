@@ -1215,6 +1215,36 @@ pub(super) fn portable_root() -> Option<PathBuf> {
     };
     (root.is_absolute() && root.join("engines/.portable").is_file()).then_some(root)
 }
+// Only switch variants inside this Hub's own distribution. External overrides and
+// activated component installations keep their original executable and loader paths.
+pub(super) fn variant_root(program: &Path) -> Option<PathBuf> {
+    let dir = program.parent()?.parent()?;
+    let root = portable_root()?.join("engines");
+    let sm = dir
+        .file_name()?
+        .to_str()?
+        .strip_prefix("sm")?
+        .parse::<u32>()
+        .ok()?;
+    (dir == root.join(format!("sm{sm}")) && dir.join(".portable").is_file()).then_some(root)
+}
+
+pub(super) fn variant(root: &Path, kind: &str, sm: u32) -> Option<PathBuf> {
+    let dir = root.join(format!("sm{sm}"));
+    let file = dir
+        .join(kind)
+        .join(format!("{kind}{}", env::consts::EXE_SUFFIX));
+    (dir.join(".portable").is_file() && file.is_file()).then_some(file)
+}
+
+pub(super) fn for_gpu(program: &Path, kind: &str, sm: u32) -> Result<PathBuf> {
+    match variant_root(program) {
+        Some(root) => variant(&root, kind, sm)
+            .ok_or_else(|| format!("此绿色包没有适用于 SM{sm} 的 {kind} 引擎，请改选显卡。")),
+        None => Ok(program.to_owned()),
+    }
+}
+
 pub fn program(home: &Path, kind: &str) -> Option<PathBuf> {
     if let Some(p) = env::var_os(format!("FASTLLM_HUB_{}", kind.to_ascii_uppercase())) {
         return Some(PathBuf::from(p)).filter(|p| p.is_absolute() && p.is_file());
@@ -1233,7 +1263,24 @@ pub fn program(home: &Path, kind: &str) -> Option<PathBuf> {
             candidates.push(d.join("engines").join(kind).join(&name));
         }
     }
-    candidates.into_iter().find(|p| p.is_file())
+    candidates.into_iter().find(|p| p.is_file()).or_else(|| {
+        let root = portable_root()?.join("engines");
+        #[derive(Deserialize)]
+        struct Index {
+            schema: u32,
+            sms: Vec<u32>,
+        }
+        let index: Index = serde_json::from_slice(&fs::read(root.join(".portable")).ok()?).ok()?;
+        // A representative for offline inventory. Launch resolves the actual GPU separately.
+        if index.schema != 2 {
+            return None;
+        }
+        index
+            .sms
+            .into_iter()
+            .rev()
+            .find_map(|sm| variant(&root, kind, sm))
+    })
 }
 /// Isolate the loader search path to the selected engine process and its Launch probes.
 pub(super) fn engine_command(path: &Path) -> Result<Command> {

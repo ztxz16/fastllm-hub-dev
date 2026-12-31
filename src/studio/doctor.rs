@@ -341,7 +341,11 @@ fn probe(mut report: Report, engines: Vec<(&'static str, PathBuf, String)>) -> V
         );
     }
     for (kind, program, family) in engines {
-        match planner::describe(&program, kind, &family) {
+        let probe = match &devices {
+            Some(cards) => planner::choose_program(&program, kind, cards, &[], false, false),
+            None => Ok(program),
+        };
+        match probe.and_then(|program| planner::describe(&program, kind, &family)) {
             Err(_) => report.add(
                 "error",
                 kind,

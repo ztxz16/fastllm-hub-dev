@@ -38,7 +38,7 @@ if (portable) {
   versionParts(version)
   assert.ok(schema === 1 && !packages.length && Object.keys(downloads).length)
   for (const [name, blob] of Object.entries(downloads)) {
-    assert.match(name, /^(fastllm-hub-windows-x64\.zip|fastllm-hub-linux-x86_64(?:-sm(?:[7-9]\d|[1-9]\d\d))?\.tar\.gz|fastagent-\d+\.\d+\.\d+-linux-x86_64\.tar\.gz)$/)
+    assert.match(name, /^(fastllm-hub-windows-x64\.zip|fastllm-hub-linux-x86_64\.tar\.xz|fastllm-hub-linux-x86_64(?:-sm(?:[7-9]\d|[1-9]\d\d))?\.tar\.gz|fastagent-\d+\.\d+\.\d+-linux-x86_64\.tar\.gz)$/)
     assert.match(blob.sha256, /^[0-9a-f]{64}$/)
     assert.ok(Number.isSafeInteger(blob.bytes) && blob.bytes > 0 && blob.bytes < 2 ** 31)
   }
@@ -100,7 +100,7 @@ try {
   // even on Windows, and store only the compressed objects in LFS.
   writeFileSync(
     dst('.gitattributes'),
-    '* -text -filter -diff -merge\n' + ['?'.repeat(64), '*.zip', '*.tar.gz'].map((pattern) => pattern + ' filter=lfs diff=lfs merge=lfs -text\n').join(''),
+    '* -text -filter -diff -merge\n' + ['?'.repeat(64), '*.zip', '*.tar.gz', '*.tar.xz'].map((pattern) => pattern + ' filter=lfs diff=lfs merge=lfs -text\n').join(''),
   )
   let sums = ''
   const lfs = new Map()

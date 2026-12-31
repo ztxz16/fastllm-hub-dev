@@ -4,11 +4,11 @@
 
 ## Linux x86_64
 
-运行 `nvidia-smi --query-gpu=name,compute_cap --format=csv` 查看显卡计算能力。例如 8.6 对应文件名中的 `sm86`，12.0 对应 `sm120`。只需下载与目标显卡匹配的一个包。SM70 使用 CUDA 12 运行库，其余使用 CUDA 13。FastDSV41 目前仅随 SM120 包提供。FastMAGI2 需要 SM80 或更新架构，生成视频需要另行安装支持 libx264 和 AAC 的 FFmpeg。
+`fastllm-hub-linux-x86_64.tar.xz` 覆盖 SM70、75、80、86、89、120。Hub 按所选可见 GPU 自动选择引擎。多卡并行请选择同一架构的 GPU。SM70 使用 CUDA 12 运行库，其余使用 CUDA 13。FastDSV41 目前需要 SM120。FastMAGI2 需要 SM80 或更新架构，生成视频需要另行安装支持 libx264 和 AAC 的 FFmpeg。
 
 将完整目录解压到当前用户可写的位置，在目录内运行 `./fastllm-hub serve 17861`，使用浏览器打开 http://127.0.0.1:17861/ 。保留目录结构。包中已安装适配该架构的文本和媒体引擎、共享 GPU 运行库，以及 FastAgent、Codex、DeepSeek Harness、OpenCode 和 Node.js。首次启动无需联网安装这些组件。模型权重、账号凭据和可选浏览器需另行准备。
 
-目标 SM 记录在 `engines/.portable`。驱动、glibc、基础 C++ 运行库由系统提供。下载需要 curl，部分媒体任务需要 ffmpeg。Agent 还依赖系统的 Git 和隔离工具。以 root 启动时，需确保隔离用户可穿过解压目录的各级父目录。默认使用包内 `agents/`，若指定了独立 Agent 数据目录则优先使用该目录。更换整个解压目录前请保留已有 Agent 数据。
+架构列表见 `engines/.portable`，各架构内的引擎及版本见 `engines/sm*/.portable`。驱动、glibc、基础 C++ 运行库由系统提供。下载需要 curl，部分媒体任务需要 ffmpeg。Agent 还依赖系统的 Git 和隔离工具。以 root 启动时，需确保隔离用户可穿过解压目录的各级父目录。默认使用包内 `agents/`，若指定了独立 Agent 数据目录则优先使用该目录。更换整个解压目录前请保留已有 Agent 数据。
 
 普通文本推理和预装的 FastAgent、Codex、OpenCode 基本问答不需要系统安装 Node.js 或 npm。DeepSeek Harness、媒体工具和部分工作区功能使用包内 Node.js。npm 位于独立安装目录，仅在构建或安装新版本时使用。
 

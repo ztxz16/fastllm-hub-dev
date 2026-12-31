@@ -17,7 +17,7 @@
 
 ## 快速开始
 
-Linux 绿色包按 NVIDIA 显卡的计算能力分发。使用 `nvidia-smi --query-gpu=name,compute_cap --format=csv` 查询，例如 8.6 选择 `sm86`。解压后保留 `engines/`、`agents/` 和共享库的目录结构。模型权重单独下载。Windows 客户端需要 WebView2，本机推理还需匹配的 Windows 引擎。
+Linux x86_64 只需下载一个 `fastllm-hub-linux-x86_64.tar.xz`，支持 NVIDIA SM70、75、80、86、89、120。Hub 根据所选 GPU 自动选择对应引擎。解压后保留 `engines/`、`agents/` 和共享库的目录结构。模型权重单独下载。Windows 客户端需要 WebView2，本机推理还需匹配的 Windows 引擎。
 
 ### 已有权重
 

@@ -202,7 +202,7 @@ try {
     const key = portable ? null : readFileSync(cfg.publicKey, 'utf8').trim()
     archives({ cfg, feed, output, temp, objects: work, key, rehearsal })
     if (!rehearsal && !cfg.renewOnly && channel === 'stable') {
-      const linux = linuxDistributions(cfg.linuxPortable).map(({ dir }) => dir + '.tar.gz')
+      const linux = linuxDistributions(cfg.linuxPortable).map(({ dir }) => dir + '.tar.xz')
       for (const name of linuxOnly ? linux : ['fastllm-hub-windows-x64.zip', ...linux])
         assert.ok(feed.downloads?.[name], 'stable requires the portable entry point ' + name)
       if (cfg.entries.some((p) => p.files.some((f) => basename(f) === 'fastllm-hub')) || !prev) {
@@ -220,7 +220,7 @@ try {
     assert.ok(feed.packages.filter((p) => p.kind === 'application').every((p) => p.version === version),
       'portable Hub version differs from package.json')
     for (const { dir } of linuxDistributions(cfg.linuxPortable))
-      assert.ok(feed.downloads?.[dir + '.tar.gz'], 'missing portable archive ' + dir)
+      assert.ok(feed.downloads?.[dir + '.tar.xz'], 'missing portable archive ' + dir)
     writeFileSync(join(output, 'portable.json'), JSON.stringify({
       schema: 1, channel, version, downloads: feed.downloads,
     }, null, 2) + '\n', { flag: 'wx' })

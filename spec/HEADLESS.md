@@ -26,11 +26,12 @@
 
 ## 启动和访问
 
-在 Linux 服务器上选择与显卡匹配的包，以下以 SM86 为例。普通用户即可运行。
+Ubuntu x86_64 使用统一绿色包，普通用户即可运行。从同一版本下载压缩包和 `SHA256SUMS`，核对后解压。
 
 ```sh
-tar -xzf fastllm-hub-linux-x86_64-sm86.tar.gz
-cd fastllm-hub-linux-x86_64-sm86
+grep '  fastllm-hub-linux-x86_64\.tar\.xz$' SHA256SUMS | sha256sum -c - &&
+tar -xJf fastllm-hub-linux-x86_64.tar.xz &&
+cd fastllm-hub-linux-x86_64
 chmod +x ./fastllm-hub
 ./fastllm-hub serve
 ```

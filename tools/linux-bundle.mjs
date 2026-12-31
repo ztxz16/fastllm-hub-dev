@@ -7,6 +7,7 @@ import {
   closeSync,
   copyFileSync,
   cpSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -134,22 +135,18 @@ function agents(folder, options, output, temp) {
   }
 }
 
-export function linuxBundle({ folder, output, objects = output, feed, temp, options, archive }) {
-  assert.equal(process.platform, 'linux', 'assemble the full Linux distribution on Linux')
-  assert.ok(Number.isSafeInteger(options?.sm) && options.sm >= 70 && options.sm <= 999,
-    'linuxPortable must specify the target SM, Node.js and the pinned Agent lockfiles')
+function engineSet(root, objects, feed, sm, libraries) {
   const engines = [
     'fastq4',
     'fastnano',
     'fastmuse',
     // The DeepSeek Hub launch protocol is currently implemented only for SM120.
-    ...(options.sm === 120 ? ['fastdsv41'] : []),
+    ...(sm === 120 ? ['fastdsv41'] : []),
     'fasthy4flash',
     ...json('src/studio/plugins.json')
-      .filter((p) => p.engine !== 'fastmagi2' || options.sm >= 80)
+      .filter((p) => p.engine !== 'fastmagi2' || sm >= 80)
       .map((p) => p.engine),
   ]
-  const root = directory(join(folder, 'engines'))
   const shared = directory(join(root, 'lib'))
   const written = new Map()
   const restore = (dir, f, exec) => {
@@ -157,6 +154,16 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
     if (written.has(path)) {
       assert.equal(written.get(path), f.content.sha256, 'runtime library collision ' + f.file)
       return
+    }
+    // Keep loader paths private to each SM. Tar preserves hard links for identical runtime files.
+    if (dir === shared) {
+      const source = libraries.get(f.content.sha256)
+      if (source) {
+        linkSync(source, path)
+        written.set(path, f.content.sha256)
+        return
+      }
+      libraries.set(f.content.sha256, path)
     }
     const bytes = zstdDecompressSync(readFileSync(join(objects, f.full.sha256)), {
       maxOutputLength: f.content.bytes,
@@ -178,17 +185,17 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
         p.target.arch === 'x86_64' &&
         p.target.cpu === 'baseline' &&
         p.target.backend === 'cuda' &&
-        p.target.sm === options.sm &&
+        p.target.sm === sm &&
         p.files.some((f) => f.file === id),
     )
-    assert.equal(matches.length, 1, 'expected one Linux package for ' + id + ' on SM' + options.sm)
+    assert.equal(matches.length, 1, 'expected one Linux package for ' + id + ' on SM' + sm)
     const p = matches[0]
     const dir = directory(join(root, id))
     for (const f of p.files) restore(dir, f, f.file === id)
     for (const dep of p.requires) {
       const lib = feed.packages.find((q) => q.kind === 'runtime' && q.id === dep)
       assert.ok(lib && lib.target.os === p.target.os && lib.target.arch === p.target.arch &&
-        (!lib.target.sm || lib.target.sm === options.sm), 'missing or incompatible runtime ' + dep)
+        (!lib.target.sm || lib.target.sm === sm), 'missing or incompatible runtime ' + dep)
       for (const f of lib.files) restore(shared, f, false)
     }
     selected.push(p.id)
@@ -212,7 +219,16 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
       )
     }
   }
-  writeFileSync(join(root, '.portable'), JSON.stringify({ sm: options.sm, packages: selected, builds }) + '\n')
+  writeFileSync(join(root, '.portable'), JSON.stringify({ sm, packages: selected, builds }) + '\n')
+}
+
+export function linuxBundle({ folder, output, objects = output, feed, temp, options, archive }) {
+  assert.equal(process.platform, 'linux', 'assemble the full Linux distribution on Linux')
+  const root = directory(join(folder, 'engines'))
+  const libraries = new Map()
+  for (const sm of options.sms)
+    engineSet(directory(join(root, 'sm' + sm)), objects, feed, sm, libraries)
+  writeFileSync(join(root, '.portable'), JSON.stringify({ schema: 2, sms: options.sms }) + '\n')
   agents(folder, options, output, temp)
   // The isolated Agent user must be able to traverse packages even with a restrictive build umask.
   chmodSync(folder, 0o755)
@@ -232,7 +248,7 @@ export function linuxBundle({ folder, output, objects = output, feed, temp, opti
     '--numeric-owner',
     '--exclude=.git',
     '-I',
-    'gzip -4',
+    'xz -T8 -6 --block-size=96MiB',
     '-cf',
     resolve(archive),
     '-C',

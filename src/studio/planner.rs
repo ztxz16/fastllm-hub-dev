@@ -501,12 +501,14 @@ impl Preflight {
         }
         let dflash = Model::draft_key(kind).map(|_| model.draft.is_some());
         let family = model.family.clone();
+        let w8a8 = model.format() == Some("w8a8");
         let kind = kind.to_owned();
         self.0 = Some((
             model.id.clone(),
             thread::spawn(move || {
-                let desc = describe(&program, &kind, &family)?;
                 let (devices, host) = reserved.resources(pid)?;
+                let program = choose_program(&program, &kind, &devices, &[], w8a8, false)?;
+                let desc = describe(&program, &kind, &family)?;
                 let (_, mut view) = capacity(&desc, &devices, host)?;
                 view["dflash"] = json!(dflash);
                 view["warning"] = Value::Null;
@@ -935,14 +937,72 @@ impl Options {
     }
 }
 
+// The inventory is ordered by free memory after active reservations. Pick a
+// compiled target before --describe-json, then keep it for every probe and launch.
+pub(super) fn choose_program(
+    program: &Path,
+    kind: &str,
+    cards: &[Gpu],
+    requested: &[u32],
+    w8a8: bool,
+    dual: bool,
+) -> Result<PathBuf> {
+    let Some(root) = super::models::variant_root(program) else {
+        return Ok(program.to_owned());
+    };
+    let sm = select_sm(cards, requested, w8a8, dual, |sm| {
+        super::models::variant(&root, kind, sm).is_some()
+    })?;
+    super::models::for_gpu(program, kind, sm)
+}
+
+fn select_sm(
+    cards: &[Gpu],
+    requested: &[u32],
+    w8a8: bool,
+    dual: bool,
+    supports: impl Fn(u32) -> bool,
+) -> Result<u32> {
+    let mut selected = None;
+    for id in requested {
+        let sm = cards
+            .iter()
+            .find(|g| g.id == *id)
+            .ok_or("所选 GPU 不可见")?
+            .sm;
+        if selected.is_some_and(|other| other != sm) {
+            return Err("多卡并行请使用相同 SM 架构的显卡。".into());
+        }
+        selected = Some(sm);
+    }
+    cards
+        .iter()
+        .find(|g| {
+            selected.is_none_or(|sm| sm == g.sm)
+                && (!w8a8 || g.sm == 75)
+                && (!(w8a8 || dual) || cards.iter().filter(|c| c.sm == g.sm).count() >= 2)
+                && supports(g.sm)
+        })
+        .map(|g| g.sm)
+        .ok_or_else(|| {
+            if w8a8 {
+                "Muse W8A8 需要两张 SM75 显卡。".into()
+            } else if dual {
+                "双卡并行需要两张引擎支持的同架构显卡。".into()
+            } else {
+                "绿色包中没有适用于所选显卡的引擎，请改选显卡。".into()
+            }
+        })
+}
+
 fn plan(
     model: Model,
     program: PathBuf,
     path: PathBuf,
     opts: Options,
-    pid: Option<u32>,
     single: bool,
-    reserved: Reservations,
+    all: Vec<Gpu>,
+    available: u32,
 ) -> Result<Preview> {
     let kind = model.kind();
     if opts
@@ -969,7 +1029,6 @@ fn plan(
     {
         return Err("此引擎构建或权重不支持图片输入。".into());
     }
-    let (all, available) = reserved.resources(pid)?;
     let w8a8 = model.format() == Some("w8a8");
     let fits = |g: &&Gpu| g.supported_by(&desc) && (!w8a8 || g.sm == 75);
     if w8a8
@@ -1230,6 +1289,19 @@ impl Planner {
             key: key.clone(),
             created: Instant::now(),
             job: Some(thread::spawn(move || {
+                let (all, available) = reserved.resources(pid)?;
+                let program = choose_program(
+                    &program,
+                    model.kind(),
+                    &all,
+                    &intent.options.devices,
+                    model.format() == Some("w8a8"),
+                    intent
+                        .options
+                        .parallel
+                        .as_deref()
+                        .is_some_and(|v| v != "auto"),
+                )?;
                 #[cfg(feature = "release-tools")]
                 let build = super::updates::engine_build(&_home, model.kind(), &program);
                 #[cfg(not(feature = "release-tools"))]
@@ -1239,9 +1311,9 @@ impl Planner {
                     program,
                     path,
                     intent.options,
-                    pid,
                     intent.single,
-                    reserved,
+                    all,
+                    available,
                 )?;
                 preview.view["engine_build"] = json!(build);
                 Ok(preview)
@@ -1281,7 +1353,7 @@ impl Planner {
         program: &Path,
         path: &Path,
         reserved: Reservations,
-    ) -> Result<Selected> {
+    ) -> Result<(Selected, PathBuf)> {
         let (key, index) = candidate;
         self.prune();
         let pos = self
@@ -1308,8 +1380,9 @@ impl Planner {
         }
         // Re-run before stopping the old engine. A package or checkpoint may
         // have changed while the launch dialog was open.
+        let program = super::models::for_gpu(program, model.kind(), p.devices[0].sm)?;
         let fresh = probe(
-            program,
+            &program,
             model.kind(),
             Some((&model.entry(path), &p.input, model.draft.as_deref())),
         )?;
@@ -1345,21 +1418,47 @@ impl Planner {
         } else {
             0
         };
-        Ok(Selected {
-            reserved,
-            mapped_bytes,
-            options,
-            input,
-            plan: selected,
-            visible,
-            devices,
-        })
+        Ok((
+            Selected {
+                reserved,
+                mapped_bytes,
+                options,
+                input,
+                plan: selected,
+                visible,
+                devices,
+            },
+            program,
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dispatch_uses_selected_visible_cards_and_a_single_compiled_sm() {
+        let cards = gpus(GPUS, "", None, None).unwrap();
+        let pick = |ids: &[u32]| select_sm(&cards, ids, false, false, |_| true);
+        assert_eq!(pick(&[]).unwrap(), 89);
+        assert_eq!(pick(&[1]).unwrap(), 120);
+        assert!(pick(&[0, 1]).is_err());
+        assert!(pick(&[2]).is_err());
+        assert!(select_sm(&cards, &[0], false, false, |s| s == 120).is_err());
+        assert_eq!(
+            select_sm(&cards, &[], false, false, |s| s == 120).unwrap(),
+            120
+        );
+        let mut multi = cards;
+        for id in [2, 3] {
+            let mut card = multi[0].clone();
+            card.id = id;
+            card.sm = 75;
+            multi.push(card);
+        }
+        assert_eq!(select_sm(&multi, &[], true, false, |_| true).unwrap(), 75);
+        assert_eq!(select_sm(&multi, &[], false, true, |_| true).unwrap(), 75);
+    }
     const GPUS: &str = "0, GPU-aaaa, A, 24000, 18000, 8.9\n1, GPU-bbbb, B, 72000, 4000, 12.0";
     #[test]
     fn kvmem_compares_like_for_like_without_changing_launch_candidates() {

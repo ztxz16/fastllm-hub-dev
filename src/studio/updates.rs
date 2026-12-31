@@ -200,13 +200,8 @@ fn check_portable(dir: &Path, channel: &str) -> Result<Value> {
     let name = if cfg!(windows) {
         "fastllm-hub-windows-x64.zip".to_owned()
     } else {
-        let root = models::portable_root().ok_or("请从绿色包目录运行 Hub")?;
-        let local: Value = read_json(&root.join("engines/.portable"))?;
-        let sm = local["sm"]
-            .as_u64()
-            .filter(|s| (70..=999).contains(s))
-            .ok_or("绿色包缺少显卡架构信息")?;
-        format!("fastllm-hub-linux-x86_64-sm{sm}.tar.gz")
+        models::portable_root().ok_or("请从绿色包目录运行 Hub")?;
+        catalog::LINUX_BUNDLE.to_owned()
     };
     let folder = format!("portable-{channel}");
     for origin in [
@@ -823,7 +818,12 @@ pub(super) fn engine_build(home: &Path, name: &str, program: &Path) -> Option<Va
     {
         return Some(meta);
     }
-    portable_build(&models::portable_root()?.join("engines"), name, program)
+    let root = models::portable_root()?.join("engines");
+    let dir = program.parent()?.parent()?;
+    if dir != root && models::variant_root(program).as_deref() != Some(root.as_path()) {
+        return None;
+    }
+    portable_build(dir, name, program)
 }
 // A portable manifest describes only the executables shipped alongside it.
 // Never attribute its version to an override or a replaced engine library.
@@ -1308,9 +1308,9 @@ mod tests {
     }
     #[test]
     fn portable_metadata_is_advisory_and_bound_to_platform_and_channel() {
-        let name = "fastllm-hub-linux-x86_64-sm70.tar.gz";
+        let name = catalog::LINUX_BUNDLE;
         let mut data = json!({"schema":1,"version":"99.0.0","channel":"stable",
-            "downloads":{(name):{"bytes":44,"sha256":"a".repeat(64)}}});
+            "downloads":{(name):{"bytes":2 * catalog::LIMIT - 1,"sha256":"a".repeat(64)}}});
         let raw = data.to_string();
         let info = portable_info(raw.as_bytes(), "stable", name).unwrap();
         assert_eq!(info["portable"]["newer"], true);
@@ -1372,6 +1372,14 @@ mod tests {
             large.clone(),
         );
         feed.validate().unwrap();
+        let mut universal = large.clone();
+        universal.bytes = 2 * catalog::LIMIT - 1;
+        feed.downloads
+            .insert(catalog::LINUX_BUNDLE.into(), universal);
+        feed.validate().unwrap();
+        feed.downloads.get_mut(catalog::LINUX_BUNDLE).unwrap().bytes += 1;
+        assert!(feed.validate().is_err());
+        feed.downloads.remove(catalog::LINUX_BUNDLE);
         feed.downloads.get_mut(key).unwrap().bytes += 1;
         assert!(feed.validate().is_err());
         feed.downloads.clear();

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Result<T> = std::result::Result<T, String>;
 pub const LIMIT: u64 = 1024 * 1024 * 1024;
+pub const LINUX_BUNDLE: &str = "fastllm-hub-linux-x86_64.tar.xz";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 macro_rules! wire {
@@ -244,13 +245,16 @@ impl Catalog {
         )?;
         for (name, blob) in &self.downloads {
             ensure(
-                token(name) && (name.ends_with(".zip") || name.ends_with(".tar.gz")),
+                token(name)
+                    && (name == LINUX_BUNDLE
+                        || name.ends_with(".zip")
+                        || name.ends_with(".tar.gz")),
                 "invalid archive name",
             )?;
             // Standalone distributions aggregate many components. Keep the v1 object limits intact.
             if matches!(
                 name.as_str(),
-                "fastllm-hub-linux-x86_64.tar.gz" | "fastllm-hub-windows-x64.zip"
+                LINUX_BUNDLE | "fastllm-hub-linux-x86_64.tar.gz" | "fastllm-hub-windows-x64.zip"
             ) || name
                 .strip_prefix("fastllm-hub-linux-x86_64-sm")
                 .and_then(|s| s.strip_suffix(".tar.gz"))

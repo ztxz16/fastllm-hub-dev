@@ -173,11 +173,17 @@ fn inspect(
     let sms: Vec<_> = devices.iter().map(|g| g.sm).collect();
     for m in models.iter().filter(|m| m.is_text_target()) {
         let kind = m.kind();
+        let target = programs
+            .get(kind)
+            .map(|p| {
+                planner::choose_program(p, kind, &devices, &[], m.format() == Some("w8a8"), false)
+            })
+            .transpose();
         let mut check = || -> Result<Value> {
-            let (desc, package) = if let Some(program) = programs.get(kind) {
+            let (desc, package) = if let Some(program) = target.as_ref().map_err(Clone::clone)? {
                 (
                     descriptions
-                        .entry(kind)
+                        .entry(program.clone())
                         .or_insert_with(|| planner::describe(program, kind, &m.family))
                         .clone()?,
                     Value::Null,
@@ -204,9 +210,9 @@ fn inspect(
         let mut row = check().unwrap_or_else(|e| json!({"level":"blocked","reason":e}));
         // An older engine may fail the format probe. Keep its identity for upgrade advice.
         #[cfg(feature = "release-tools")]
-        if let Some(program) = programs.get(kind) {
+        if let Ok(Some(program)) = &target {
             row["engine_build"] = versions
-                .entry(kind)
+                .entry(program.clone())
                 .or_insert_with(|| {
                     super::updates::engine_build(&_home, kind, program).unwrap_or(Value::Null)
                 })
@@ -222,12 +228,19 @@ fn inspect(
         .filter(|m| !m.local())
         .map(|m| {
             let kind = m.kind();
-            let desc = descriptions.get(kind).and_then(|r| r.as_ref().ok());
+            let target = programs.get(kind).and_then(|p| {
+                planner::choose_program(p, kind, &devices, &[], m.format() == Some("w8a8"), false)
+                    .ok()
+            });
+            let desc = target
+                .as_ref()
+                .and_then(|p| descriptions.get(p))
+                .and_then(|r| r.as_ref().ok());
             let build = pins.contains_key(&m.id)
-                && *builds.entry(kind).or_insert_with(|| {
-                    programs
-                        .get(kind)
-                        .is_some_and(|p| super::support::verified_build(kind, p))
+                && target.is_some_and(|p| {
+                    *builds
+                        .entry(p.clone())
+                        .or_insert_with(|| super::support::verified_build(kind, &p))
                 });
             let status = super::support::status(m, &sms, desc, build, &pins);
             (&m.id, json!({"revision":m.revision,"status":status}))
@@ -440,8 +453,16 @@ impl Studio {
         let m = m.clone();
         let reserved = self.media.reservations();
         Ok(Stage::Checking(thread::spawn(move || {
-            let desc = planner::describe(&program, m.kind(), &m.family)?;
             let (gpus, host) = reserved.resources(None)?;
+            let program = planner::choose_program(
+                &program,
+                m.kind(),
+                &gpus,
+                &[],
+                m.format() == Some("w8a8"),
+                false,
+            )?;
+            let desc = planner::describe(&program, m.kind(), &m.family)?;
             let row = assess(&m, &desc, &gpus, host)?;
             if row["level"] == "blocked" {
                 return Err(row["reason"].as_str().unwrap_or("当前节点资源不足").into());

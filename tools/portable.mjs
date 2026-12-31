@@ -58,15 +58,13 @@ export function linuxRequirements(pkg, entries, previous, rehearsal) {
 
 export function linuxDistributions(options) {
   const prefix = 'fastllm-hub-linux-x86_64'
-  if (!options || options.sms === undefined)
-    return [{ os: 'linux', dir: prefix, sm: options?.sm }]
-  const { sms } = options
-  assert.ok(options.sm === undefined && Array.isArray(sms) && sms.length &&
-    new Set(sms).size === sms.length, 'specify distinct linuxPortable.sms or a single sm')
-  return sms.map((sm) => {
-    assert.ok(Number.isSafeInteger(sm) && sm >= 70 && sm <= 999, 'invalid target SM')
-    return { os: 'linux', dir: prefix + '-sm' + sm, sm }
-  })
+  const sms = options?.sms ?? [options?.sm]
+  if (options) {
+    assert.ok(!(options.sm !== undefined && options.sms !== undefined) &&
+      Array.isArray(sms) && sms.length && new Set(sms).size === sms.length &&
+      sms.every((sm) => Number.isSafeInteger(sm) && sm >= 70 && sm <= 999), 'invalid linuxPortable targets')
+  }
+  return [{ os: 'linux', dir: prefix, sms: sms.toSorted((a, b) => a - b) }]
 }
 
 export function archives({ cfg, feed, output, temp, objects = output, key, rehearsal }) {
@@ -76,7 +74,7 @@ export function archives({ cfg, feed, output, temp, objects = output, key, rehea
   // Reuse previously signed archives when renewing a snapshot.
   for (const [name, blob] of Object.entries(downloads)) {
     if (!cfg.renewOnly && cfg.linuxPortable && name.startsWith('fastllm-hub-linux-x86_64') &&
-        !linux.some(({ dir }) => name === dir + '.tar.gz')) {
+        !linux.some(({ dir }) => name === dir + '.tar.xz')) {
       delete downloads[name]
       continue
     }
@@ -99,10 +97,10 @@ export function archives({ cfg, feed, output, temp, objects = output, key, rehea
     )
     downloads[name] = blob
   }
-  for (const { os, dir, sm } of [...linux, { os: 'windows', dir: 'fastllm-hub-windows-x64' }]) {
+  for (const { os, dir, sms } of [...linux, { os: 'windows', dir: 'fastllm-hub-windows-x64' }]) {
     const win = os === 'windows'
     const suffix = win ? '.exe' : ''
-    const name = dir + (win ? '.zip' : '.tar.gz')
+    const name = dir + (win ? '.zip' : '.tar.xz')
     const rebuild = (!win && cfg.linuxPortable) || cfg.entries.some((p) => {
       if (p.target.os !== os) return false
       if (!win && ['engine', 'runtime'].includes(p.kind)) return true
@@ -149,7 +147,7 @@ export function archives({ cfg, feed, output, temp, objects = output, key, rehea
     if (rehearsal) add('REHEARSAL.txt', 'Internal preview only. Do not distribute.\n')
     else add('THIRD_PARTY_NOTICES.txt', readFileSync(cfg.reviewedNotices))
     if (win) git('archive', '--format=zip', '--prefix=' + dir + '/', '--output=' + asset(name), git('write-tree'))
-    else linuxBundle({ folder, output, objects, feed, temp, options: { ...cfg.linuxPortable, sm }, archive: asset(name) })
+    else linuxBundle({ folder, output, objects, feed, temp, options: { ...cfg.linuxPortable, sms }, archive: asset(name) })
     downloads[name] = describe(asset(name))
   }
   if (!Object.keys(downloads).length) delete feed.downloads

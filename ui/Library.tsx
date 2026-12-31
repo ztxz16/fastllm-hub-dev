@@ -16,6 +16,7 @@ import {
   LoaderCircle,
   MessageSquare,
   Pencil,
+  Search,
   Settings2,
   SlidersHorizontal,
   Play,
@@ -212,6 +213,7 @@ export function LibraryHome({
   presets,
   manage,
   share,
+  findConfig,
   add,
   start,
   configure,
@@ -232,6 +234,7 @@ export function LibraryHome({
   presets: LaunchPreset[]
   manage: (tab: 'managed' | 'download') => void
   share: () => void
+  findConfig: () => void
   add: () => void
   start: (item: LaunchEntry) => void
   configure: (item: LaunchEntry, resources?: boolean) => void
@@ -267,7 +270,11 @@ export function LibraryHome({
     <>
       <div className="lib-heading lib-home-title">
         <h1>启动项</h1>
-        <div className="lib-actions">
+        <div className="lib-actions li-launch-tools">
+          <button className="fh-btn" onClick={findConfig}>
+            <Search />
+            查找配置
+          </button>
           <button className="fh-btn" disabled={!online} onClick={share}>
             <FileDown />
             导入配置码

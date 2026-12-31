@@ -27,44 +27,6 @@
 .fh-hero .fh-sub {
   overflow-wrap: anywhere;
 }
-.fh-import,
-.fh-import > *,
-.fh-import .dl-plan > * {
-  min-width: 0;
-}
-.fh-import .fh-row:empty {
-  display: none;
-}
-.fh-import .dl-plan .fh-controls {
-  position: sticky;
-  bottom: -1px;
-  background: white;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-}
-@media (min-width: 850px) {
-  .fh-modal:has(.fh-import .dl-plan) {
-    width: min(960px, 100%);
-  }
-  .fh-import:has(.dl-plan) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-    gap: 12px 24px;
-    grid-template-rows: auto auto auto auto 1fr;
-    align-items: start;
-  }
-  .fh-import:has(.dl-plan) > :not(.dl-plan) {
-    grid-column: 1;
-  }
-  .fh-import .dl-plan {
-    grid-row: 1 / 6;
-    grid-column: 2;
-    padding-left: 24px;
-    border-left: 1px solid var(--border);
-  }
-  .fh-import .dl-plan dl {
-    gap: 8px 12px;
-  }
-}
 @media (max-width: 850px) {
   .guide-stage {
     max-height: 23vh;

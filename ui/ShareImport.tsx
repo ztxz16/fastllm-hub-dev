@@ -1,9 +1,24 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ChevronDown,
+  CircleAlert,
+  CircleCheck,
+  Download,
+  Layers3,
+  LoaderCircle,
+  Play,
+  RefreshCw,
+  SlidersHorizontal,
+} from 'lucide-react'
+import { draftLabel } from '../vendor/fastllm-bench/core/share.js'
 import {
   call,
   pollVisible,
   type LocalModel,
   type Advice,
+  type Preflight,
   type SetupOptions,
   type StudioState,
   type LaunchPreview,
@@ -16,13 +31,13 @@ import {
   models,
   parseShare,
   shareCandidates,
-  shareSummary,
   withNodeEstimate,
   type SharedLaunch,
 } from './share'
 import { ShareInput } from './ShareInput'
 import { Updates } from './Updates'
 import { activeDownload, fmt, InstallPlan, left, insufficientSpace } from './Downloads'
+import './shareImport.css'
 
 const gib = (mib: number) => (mib / 1024).toFixed(1) + ' GiB'
 
@@ -185,6 +200,187 @@ function useReview(key: string, code?: string, missingDraft = false) {
   return review?.key === key ? review : undefined
 }
 
+function tokens(value?: number) {
+  if (!value) return '自动'
+  return value === 1048576 ? '1M' : value % 1024 ? value.toLocaleString() : value / 1024 + 'K'
+}
+
+function SharedModel({
+  s,
+  change,
+  back,
+}: {
+  s: SharedLaunch
+  change?: (value: string) => void
+  back?: () => void
+}) {
+  const [name, quant] = models[s.id]
+  return (
+    <div className="si-model">
+      <div className="si-identity">
+        <span className="si-mark">
+          <Layers3 />
+        </span>
+        <div>
+          <h3>{name}</h3>
+          <span>{quant}</span>
+        </div>
+        {back ? (
+          <button className="fh-text" onClick={back}>
+            <ArrowLeft />
+            返回社区配置
+          </button>
+        ) : (
+          change && (
+            <button className="fh-text" onClick={() => change('')}>
+              <ArrowLeftRight />
+              更换配置
+            </button>
+          )
+        )}
+      </div>
+      <dl className="si-facts">
+        <div>
+          <dt>上下文</dt>
+          <dd>{tokens(s.options.context)}</dd>
+        </div>
+        <div>
+          <dt>并发</dt>
+          <dd>{s.options.concurrency}</dd>
+        </div>
+        <div>
+          <dt>部署方式</dt>
+          <dd>
+            {s.cards === 1 ? '单卡' : '双卡'}
+            {s.mode === 'gpu' ? '全显存' : '混推'}
+          </dd>
+        </div>
+        <div>
+          <dt>推测解码</dt>
+          <dd>{draftLabel(s)}</dd>
+        </div>
+      </dl>
+    </div>
+  )
+}
+
+function Resource({ label, need, available }: { label: string; need: number; available?: number }) {
+  const known = need > 0 && available != null
+  return (
+    <div className="si-resource" data-over={known && need > available}>
+      <div>
+        <span>{label}</span>
+        <span>
+          <b>{need ? gib(need) : '未知'}</b> / {available == null ? '未知' : gib(available)}
+        </span>
+      </div>
+      {known && (
+        <span aria-hidden="true">
+          <i style={{ width: Math.min(100, (100 * need) / (available || 1)) + '%' }} />
+        </span>
+      )}
+    </div>
+  )
+}
+
+function Parameters({
+  s,
+  m,
+  draft,
+  build,
+  pending,
+  wrongModel,
+  wrongDraft,
+  capacity,
+}: {
+  s: SharedLaunch
+  m?: LocalModel | null
+  draft?: LocalModel
+  build: ReturnType<typeof compareEngine>
+  pending: boolean
+  wrongModel: boolean
+  wrongDraft: boolean
+  capacity?: Preflight
+}) {
+  const o = s.options
+  const format = (value?: string) => (value && value !== 'auto' ? value.toUpperCase() : '自动')
+  const revision = (model?: LocalModel | null) =>
+    model?.managed && model.revision ? model.revision.slice(0, 12) : '未核对'
+  const fields: [string, string | number | undefined][] = [
+    ['计算精度', format(o.precision)],
+    ['KV 精度', format(o.kv)],
+    ['前缀缓存', o.prefix_cache === 'on' ? '开启' : '关闭'],
+    ['预填充分块', tokens(o.chunk)],
+    ['内存管理', o.memory === 'strict' ? '严格模式' : o.memory === 'pooled' ? '内存池' : '自动'],
+    ['并行方式', s.cards === 1 ? '单卡' : format(o.parallel)],
+    ['草稿长度', s.draft],
+    ['草稿阈值', s.draft && o.engine !== 'fastmuse' ? (o.threshold ?? '自动') : undefined],
+    ['场景', o.profile && (o.profile === 'long' ? '长上下文' : o.profile === 'api' ? '多并发' : '高速')],
+    ['常驻 KV', o.resident && tokens(o.resident)],
+    ['图片输入', o.vision && (o.vision === 'on' ? '开启' : '关闭')],
+    ['N-gram', o.engram && (o.engram === 'cpu' ? '主存' : '磁盘按需')],
+    ['CPU 线程', o.threads],
+    ['混推策略', o.offload && (o.offload === 'allow' ? '允许' : '关闭')],
+    ['每卡显存上限', o.gpu_mib && gib(o.gpu_mib)],
+    ['主存上限', o.host_mib && gib(o.host_mib)],
+  ]
+  return (
+    <details className="si-fold">
+      <summary>
+        <SlidersHorizontal />
+        启动参数与版本
+        <ChevronDown />
+      </summary>
+      <dl className="si-options">
+        {fields
+          .filter(([, v]) => !!v)
+          .map(([name, value]) => (
+            <Fragment key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </Fragment>
+          ))}
+      </dl>
+      <dl className="si-versions">
+        {capacity?.gpus?.map((gpu, i) => (
+          <Fragment key={i}>
+            <dt>显卡 {i + 1} 可用</dt>
+            <dd>
+              SM{gpu.sm} · {gib(gpu.available)}
+            </dd>
+          </Fragment>
+        ))}
+        <dt>主模型版本</dt>
+        <dd title={s.revision ?? undefined}>
+          {s.revision?.slice(0, 12) ?? '未知'}
+          {wrongModel && ' · 本机 ' + revision(m)}
+        </dd>
+        {s.draftRevision && (
+          <>
+            <dt>草稿版本</dt>
+            <dd title={s.draftRevision}>
+              {s.draftRevision.slice(0, 12)}
+              {wrongDraft && ' · 本机 ' + revision(draft)}
+            </dd>
+          </>
+        )}
+        <dt>分享引擎</dt>
+        <dd>
+          {o.engine} · {build.sent}
+        </dd>
+        <dt>{pending ? '待安装引擎' : '本机引擎'}</dt>
+        <dd>{build.local}</dd>
+      </dl>
+      <code>{s.code}</code>
+    </details>
+  )
+}
+
+function diffValue(field: string, value: string) {
+  if (['上下文', '常驻 KV', '预填充分块'].includes(field) && /^\d+$/.test(value)) return tokens(Number(value))
+  return ['计算精度', 'KV 精度'].includes(field) ? value.toUpperCase() : value
+}
+
 export function ShareImport({
   text,
   image,
@@ -265,7 +461,8 @@ export function ShareImport({
             refresh()
           }}
         >
-          ← 返回分享配置并重新检查
+          <ArrowLeft />
+          返回分享配置并重新检查
         </button>
         <section>
           <strong>更新中心 · {s.options.engine}</strong>
@@ -290,240 +487,250 @@ export function ShareImport({
           : missing
             ? 'missing'
             : 'ready'
+  const StatusIcon = {
+    checking: LoaderCircle,
+    ready: CircleCheck,
+    missing: Download,
+    adapt: SlidersHorizontal,
+    blocked: CircleAlert,
+  }[status]
+  if (!s)
+    return (
+      <div className="fh-import">
+        {back && (
+          <button className="fh-text" onClick={back}>
+            <ArrowLeft />
+            返回社区配置
+          </button>
+        )}
+        {change && <ShareInput text={text} change={change} image={image} />}
+        {text.trim() && (
+          <span role="alert" className="fh-error">
+            无法识别，请检查配置码是否完整、链接域名和版本是否正确。
+          </span>
+        )}
+      </div>
+    )
+  const cards = review?.preview?.devices.length || s.cards
+  const available = capacity?.gpus?.slice(0, cards)
+  const memory =
+    review?.preview?.gpu_mib ??
+    (available?.length === cards ? Math.min(...available.map((g) => g.available)) : undefined)
+  const peak = plan?.estimate_mib.peak ?? s.peak
+  const host = plan?.estimate_mib.host ?? s.host
+  const changed = review?.changes
+  const downloadParts = [!installed && '主模型', needsDraft && '草稿', !m?.supported && '引擎'].filter(
+    Boolean,
+  )
   const title = {
-    checking: planning ? '正在用本机引擎核对参数…' : '正在检查运行环境…',
-    ready: '原配置可用',
-    missing: '需补齐模型或组件',
-    adapt: '可按本机资源调整',
-    blocked: '暂不能按原配置运行',
+    checking: planning ? '正在核对启动参数…' : '正在检查运行环境…',
+    ready: '本机可按原配置运行',
+    missing: '运行前需下载' + downloadParts.join('、'),
+    adapt: changed?.length ? '建议调整以下参数' : '本机方案可运行',
+    blocked: !m ? '模型库中没有匹配的权重' : storageBlocked ? '下载空间或目录不可用' : '暂不能按原配置运行',
   }[status]
   return (
-    <div className="fh-import">
-      {back && (
-        <div>
-          <button className="fh-text" onClick={back}>
-            ← 返回社区配置
-          </button>
+    <div className="fh-import si-review" key={s.code}>
+      <SharedModel s={s} change={change} back={back} />
+      <div className="si-check" data-match={status}>
+        <div className="si-status" role="status">
+          <StatusIcon className={status === 'checking' ? 'fh-spin' : ''} />
+          <strong>{title}</strong>
+        </div>
+        {!m && <div role="alert">请检查模型库或更新 Hub。不会自动改用相近权重。</div>}
+        {m && (
+          <>
+            {storageBlocked && !ready && !adapted && <div>请检查模型库文件夹及可用磁盘空间。</div>}
+            {issues.map((v) => (
+              <div key={v}>{v}</div>
+            ))}
+            {review?.error && <div>{review.error}</div>}
+            {adapted &&
+              changed &&
+              (changed.length ? (
+                <table className="fh-diff">
+                  <thead>
+                    <tr>
+                      <th>调整项</th>
+                      <th>分享配置</th>
+                      <th>本机推荐</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {changed.map(([field, from, to]) => (
+                      <tr key={field}>
+                        <td>{field}</td>
+                        <td>{diffValue(field, from)}</td>
+                        <td>{diffValue(field, to)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div>本机估算可运行，启动参数保持一致。</div>
+              ))}
+          </>
+        )}
+      </div>
+      {m && (capacity || plan || s.peak > 0 || s.host > 0) && (
+        <div className="si-capacity">
+          <div className="si-caption">
+            <span>
+              {plan
+                ? adapted
+                  ? '推荐方案'
+                  : '本机方案'
+                : decoded?.peak
+                  ? '分享配置'
+                  : s.peak
+                    ? '本机全显存估算'
+                    : '分享配置'}
+            </span>
+            <span>预计用量 / 可用预算</span>
+          </div>
+          <div className="si-meters">
+            <Resource label={cards > 1 ? '每卡显存' : '显存'} need={peak} available={memory} />
+            <Resource label="主存" need={host} available={review?.preview?.host_mib ?? capacity?.host_mib} />
+          </div>
         </div>
       )}
-      {change && <ShareInput text={text} change={change} image={image} />}
-      {text.trim() && !s && (
-        <span role="alert" className="fh-error">
-          无法识别，请检查配置码是否完整、链接域名和版本是否正确。
-        </span>
+      {!s.revision && (
+        <div className="si-note">
+          请核对模型和精度，分享码未记录{build?.state === 'unknown' ? '权重和引擎' : '权重'}版本。
+        </div>
       )}
-      {s && (
-        <>
-          <section>
-            <strong>{models[s.id].slice(0, 2).join(' · ')}</strong>
-            <div>
-              {s.cards} 张显卡 · 上下文{' '}
-              {s.options.context && s.options.context % 1024 === 0
-                ? s.options.context / 1024 + 'K'
-                : s.options.context}{' '}
-              · 并发 {s.options.concurrency}
-            </div>
-            <details
-              key={s.code}
-              open={wrongModel || wrongDraft || build?.state === 'different' || !s.revision}
+      {build?.state === 'different' && (
+        <div className="si-note" role="status">
+          <span>
+            {build.order === 1
+              ? fit?.package
+                ? '待安装的引擎比分享版本旧，建议先检查更新。'
+                : '本机引擎比分享版本旧，建议检查更新。兼容时也可以直接运行。'
+              : build.order === -1
+                ? (fit?.package ? '待安装的引擎' : '本机引擎') + '比分享版本新，无需降级。'
+                : '引擎版本号相同，源码提交不同，速度和输出可能有差异。'}
+          </span>
+          {build.order !== -1 && localBuild?.version && (
+            <button
+              className="fh-text"
+              disabled={busy}
+              onClick={() => setUpdating({ code: s.code, version: localBuild.version })}
             >
-              <summary>启动参数与版本</summary>
-              <div>{shareSummary(s)}</div>
-              {s.revision ? (
-                <div title={s.revision}>
-                  主模型 · {s.revision.slice(0, 12)}
-                  {wrongModel && `　 本机 · ${m?.managed ? m.revision?.slice(0, 12) : '未核对'}`}
-                </div>
-              ) : (
-                <div>权重版本未知，仅供参数参考。请先核对模型和量化精度。</div>
-              )}
-              {s.draftRevision && (
-                <div title={s.draftRevision}>
-                  草稿 · {s.draftRevision.slice(0, 12)}
-                  {wrongDraft && '　 本机 · ' + (draft?.managed ? draft.revision?.slice(0, 12) : '未核对')}
-                </div>
-              )}
-              {build && (
-                <div>
-                  分享引擎 · {build.sent}　{fit?.package ? '待安装' : '本机'} · {build.local}
-                </div>
-              )}
-            </details>
-            {build?.state === 'different' && (
-              <div className="fh-upgrade" role="status">
-                <small className="fh-build-warning">
-                  {build.order === 1
-                    ? fit?.package
-                      ? '待安装的引擎比分享版本旧，建议先检查更新。'
-                      : '本机引擎比分享版本旧，建议检查更新并升级。若通过兼容性检查，也可使用当前版本。'
-                    : build.order === -1
-                      ? (fit?.package ? '待安装的引擎' : '本机引擎') + '比分享版本新，无需降级。'
-                      : '引擎版本号相同，源码提交不同，速度和输出可能有差异。'}
-                </small>
-                {build.order !== -1 && localBuild?.version && (
-                  <button
-                    className="fh-btn"
-                    disabled={busy}
-                    onClick={() => setUpdating({ code: s.code, version: localBuild.version })}
-                  >
-                    查看引擎更新
-                  </button>
-                )}
-              </div>
-            )}
-            {!checking && !planning && build?.state === 'unknown' && (
-              <small>引擎版本信息不全，仅核对本机支持的参数。</small>
-            )}
-          </section>
-          {!m ? (
-            <div role="alert">未找到同一模型和量化精度，请检查模型库或更新 Hub。不会自动改用相近权重。</div>
-          ) : (
-            <>
-              <section aria-live="polite" data-match={status}>
-                <strong>{title}</strong>
-                <div>
-                  {decoded?.peak ? '分享方估算' : s.peak ? '原记录缺少预算，按本机全显存估算' : '分享方'} ·{' '}
-                  {s.cards} 卡 × {s.peak ? gib(s.peak) : '显存未知'} · 主存 {s.host ? gib(s.host) : '未知'}
-                </div>
-                {capacity && (
-                  <div>
-                    本机预算 ·{' '}
-                    {capacity.gpus
-                      ?.slice(0, s.cards)
-                      .map((g) => 'SM' + g.sm + ' ' + gib(g.available))
-                      .join(' + ')}{' '}
-                    · 主存 {gib(capacity.host_mib ?? 0)}
-                  </div>
-                )}
-                {!m.supported && ready && fit?.package && (
-                  <div>将先安装 {m.engine}，复核引擎能力后再下载权重。</div>
-                )}
-                {storageBlocked && !adapted && (
-                  <div className="fh-error">请检查模型库文件夹及可用磁盘空间。</div>
-                )}
-                {issues.map((v) => (
-                  <div className={adapted ? '' : 'fh-error'} key={v}>
-                    {v}
-                  </div>
-                ))}
-                {review?.error && <div className="fh-error">{review.error}</div>}
-                {plan && review?.preview && (
-                  <div>
-                    本机方案 · {review.preview.devices.length} 卡 × {gib(plan.estimate_mib.peak)}
-                    {' · 主存 ' + gib(plan.estimate_mib.host)}
-                    {' · ' + (plan.mode === 'gpu' ? '全显存' : '混推')}
-                  </div>
-                )}
-                {adapted &&
-                  review?.changes &&
-                  (review.changes.length ? (
-                    <table className="fh-diff">
-                      <thead>
-                        <tr>
-                          <th>调整项</th>
-                          <th>分享配置</th>
-                          <th>本机推荐</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {review.changes.map(([field, from, to]) => (
-                          <tr key={field}>
-                            <td>{field}</td>
-                            <td>{from}</td>
-                            <td>{to}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  ) : (
-                    <div>本机实际估算可运行，启动参数保持一致。</div>
-                  ))}
-              </section>
-              {ready && measure && (
-                <label className="fh-replay-option">
-                  <input
-                    type="checkbox"
-                    checked={measure.enabled}
-                    onChange={(e) => measure.toggle(e.target.checked)}
-                  />
-                  启动后自动测速并对比，共 4 轮，每轮最多 128 token。请保持页面打开，结果不会自动上传。
-                </label>
-              )}
-              {ready ? (
-                <InstallPlan
-                  key={s.code + String(needsDraft) + m.status}
-                  model={m}
-                  info={info}
-                  repair={false}
-                  disabled={busy || storageBlocked}
-                  advice={advice}
-                  start={start}
-                  close={close}
-                  runtime={runtime}
-                  includeDraft={needsDraft}
-                  shared={{
-                    revision: s.revision ?? undefined,
-                    draft_revision: s.draftRevision ?? undefined,
-                    options: s.options,
-                    mode: s.mode,
-                    peak: s.peak,
-                    host: s.host,
-                    draft: s.draft,
-                  }}
-                />
-              ) : (
-                !checking &&
-                !planning && (
-                  <small>
-                    {m.name} · {installed ? '主模型已安装' : '主模型预计还需下载 ' + fmt(left(m))}
-                    {needsDraft && draft ? ' · 草稿还需 ' + fmt(left(draft)) : ''}
-                  </small>
-                )
-              )}
-              <div className="fh-row">
-                {!checking && !planning && !ready && (
-                  <>
-                    {idle && info.guided && (
-                      <button className="fh-btn" disabled={busy} onClick={refresh}>
-                        重新检查
-                      </button>
-                    )}
-                    {(!m.supported || !idle) && (
-                      <button className="fh-btn" onClick={runtime}>
-                        运行管理
-                      </button>
-                    )}
-                    {canDownload && !wrongModel && !wrongDraft && (
-                      <button className="fh-btn" disabled={busy} onClick={() => download(m, !!needsDraft)}>
-                        仅下载权重
-                      </button>
-                    )}
-                    {installed && needsDraft && canDraft && draft && !wrongDraft && !wrongModel && (
-                      <button className="fh-btn" disabled={busy} onClick={() => download(draft)}>
-                        单独下载草稿
-                      </button>
-                    )}
-                  </>
-                )}
-                {installed && m.supported && !needsDraft && idle && !checking && !planning && !ready && (
-                  <button className="fh-btn" disabled={busy} onClick={() => preview(m, s)}>
-                    {wrongModel || wrongDraft ? '仅参考参数，手动配置' : '检查本机启动方案'}
-                  </button>
-                )}
-                {adapted && review?.preview && (
-                  <button
-                    className="fh-btn primary"
-                    disabled={busy}
-                    onClick={() =>
-                      run(m, { plan_id: review.preview!.plan_id, candidate: review.candidate ?? 0 })
-                    }
-                  >
-                    按本机推荐运行
-                  </button>
-                )}
-              </div>
-            </>
+              查看引擎更新
+            </button>
           )}
+        </div>
+      )}
+      {!checking && !planning && s.revision && build?.state === 'unknown' && m && (
+        <small>引擎版本信息不全，仅核对本机支持的参数。</small>
+      )}
+      {build && (
+        <Parameters
+          s={s}
+          m={m}
+          draft={draft}
+          build={build}
+          pending={!!fit?.package}
+          wrongModel={wrongModel}
+          wrongDraft={wrongDraft}
+          capacity={capacity}
+        />
+      )}
+      {m && (
+        <>
+          {ready && measure && (
+            <label className="fh-replay-option">
+              <input
+                type="checkbox"
+                checked={measure.enabled}
+                onChange={(e) => measure.toggle(e.target.checked)}
+              />
+              <span>
+                启动后自动测速并对比
+                <small>共 4 轮，每轮最多 128 token。请保持页面打开，结果不会自动上传。</small>
+              </span>
+            </label>
+          )}
+          {ready ? (
+            <InstallPlan
+              key={s.code + String(needsDraft) + m.status}
+              model={m}
+              info={info}
+              repair={false}
+              disabled={busy || storageBlocked}
+              advice={advice}
+              start={start}
+              close={close}
+              runtime={runtime}
+              includeDraft={needsDraft}
+              shared={{
+                revision: s.revision ?? undefined,
+                draft_revision: s.draftRevision ?? undefined,
+                options: s.options,
+                mode: s.mode,
+                peak: s.peak,
+                host: s.host,
+                draft: s.draft,
+              }}
+            />
+          ) : (
+            !checking &&
+            !planning &&
+            !adapted &&
+            !wrongModel &&
+            !wrongDraft &&
+            (canDownload || (needsDraft && canDraft)) && (
+              <small>
+                {canDownload && '主模型还需下载 ' + fmt(left(m))}
+                {needsDraft &&
+                  canDraft &&
+                  draft &&
+                  (canDownload ? ' · ' : '') + '草稿还需下载 ' + fmt(left(draft))}
+              </small>
+            )
+          )}
+          <div className="fh-row si-actions">
+            {!checking && !planning && !ready && (
+              <>
+                {idle && info.guided && (
+                  <button className="fh-text" disabled={busy} onClick={refresh}>
+                    <RefreshCw />
+                    重新检查
+                  </button>
+                )}
+                {(!m.supported || !idle) && (
+                  <button className="fh-btn" onClick={runtime}>
+                    运行管理
+                  </button>
+                )}
+                {canDownload && !wrongModel && !wrongDraft && (
+                  <button className="fh-btn" disabled={busy} onClick={() => download(m, !!needsDraft)}>
+                    仅下载权重
+                  </button>
+                )}
+                {installed && needsDraft && canDraft && draft && !wrongDraft && !wrongModel && (
+                  <button className="fh-btn" disabled={busy} onClick={() => download(draft)}>
+                    单独下载草稿
+                  </button>
+                )}
+              </>
+            )}
+            {installed && m.supported && !needsDraft && idle && !checking && !planning && !ready && (
+              <button className="fh-btn" disabled={busy} onClick={() => preview(m, s)}>
+                {wrongModel || wrongDraft ? '仅参考参数，手动配置' : '调整参数'}
+              </button>
+            )}
+            {adapted && review?.preview && (
+              <button
+                className="fh-btn primary"
+                disabled={busy}
+                onClick={() => run(m, { plan_id: review.preview!.plan_id, candidate: review.candidate ?? 0 })}
+              >
+                <Play />
+                按本机推荐运行
+              </button>
+            )}
+          </div>
         </>
       )}
     </div>

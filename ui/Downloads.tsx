@@ -1,5 +1,18 @@
 import { useState } from 'react'
-import { ArrowUp, Check, Download, Pause, Play, RotateCcw, Settings2, Trash2, Wrench, X } from 'lucide-react'
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Download,
+  HardDrive,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings2,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react'
 import type { LocalModel, StudioState, InstallOptions, SetupOptions, Advice } from './api'
 import './downloads.css'
 
@@ -177,10 +190,11 @@ export function InstallPlan({
   const waiting = inventory.some(activeDownload)
   const canSetup = guided && advice?.ticket && fit && fit.level !== 'blocked' && (m.supported || !!pkg)
   const options = { storage: transfer ? location?.id : undefined, draft_revision: bundle?.revision }
-  return (
-    <div className="dl-plan">
+  const total = (installed ? 0 : left(m)) + extra + (pkg?.bytes ?? 0)
+  const details = (
+    <>
       <div>
-        <h3>{m.name}</h3>
+        {!shared && <h3>{m.name}</h3>}
         <small>{m.local ? '只读导入 · 保留原目录' : m.repo + ' · ' + m.revision?.slice(0, 8)}</small>
       </div>
       <dl>
@@ -211,9 +225,9 @@ export function InstallPlan({
         <dd>{transfer ? (location?.path ?? info.directory) : m.file}</dd>
         <dt>完整权重</dt>
         <dd>
-          {fmt(m.size)} · {m.file_count} 个文件
+          {fmt(m.size)}{m.file_count != null && ' · ' + m.file_count + ' 个文件'}
         </dd>
-        {!repair && !installed && (
+        {!repair && !installed && (!shared || m.bytes > 0) && (
           <>
             <dt>已接收 · 待复核</dt>
             <dd>{fmt(m.bytes)}</dd>
@@ -242,45 +256,64 @@ export function InstallPlan({
             <dd>{fmt(reserved)}</dd>
           </>
         )}
-        {draft && !repair && (shared ? shared.options.speculative === draftName.toLowerCase() : !installed) && (
-          <>
-            <dt>推测解码</dt>
-            <dd>
-              {shared && bundle ? (
-                draftName + ' · 需补齐 ' + fmt(extra)
-              ) : optional ? (
-                <label className="dl-draft">
-                  <input type="checkbox" checked={withDraft} onChange={(e) => toggle(e.target.checked)} />
-                  同时下载 {draftName} · {fmt(left(draft))}
-                </label>
-              ) : draft.status === 'installed' ? (
-                draftName + ' 已就绪，可复用'
-              ) : activeDownload(draft) ? (
-                draftName + ' 已在队列'
-              ) : (
-                '草稿不可用，请检查文件'
+        {draft &&
+          !repair &&
+          (shared ? shared.options.speculative === draftName.toLowerCase() : !installed) && (
+            <>
+              <dt>推测解码</dt>
+              <dd>
+                {shared && bundle ? (
+                  draftName + ' · 需补齐 ' + fmt(extra)
+                ) : optional ? (
+                  <label className="dl-draft">
+                    <input type="checkbox" checked={withDraft} onChange={(e) => toggle(e.target.checked)} />
+                    同时下载 {draftName} · {fmt(left(draft))}
+                  </label>
+                ) : draft.status === 'installed' ? (
+                  draftName + ' 已就绪，可复用'
+                ) : activeDownload(draft) ? (
+                  draftName + ' 已在队列'
+                ) : (
+                  '草稿不可用，请检查文件'
+                )}
+              </dd>
+              {bundle && (
+                <>
+                  <dt>草稿来源</dt>
+                  <dd>
+                    {bundle.repo} · {bundle.revision?.slice(0, 8)}
+                    {other?.id !== location?.id && <small> · {other?.path}</small>}
+                  </dd>
+                </>
               )}
-            </dd>
-            {bundle && (
-              <>
-                <dt>草稿来源</dt>
-                <dd>
-                  {bundle.repo} · {bundle.revision?.slice(0, 8)}
-                  {other?.id !== location?.id && <small> · {other?.path}</small>}
-                </dd>
-              </>
-            )}
-          </>
-        )}
-        {transfer && (
+            </>
+          )}
+        {transfer && !shared && (
           <>
             <dt>{repair ? '修复范围' : pkg ? '安装总下载量' : '权重剩余下载量'}</dt>
             <dd>
-              <b>{repair ? '仅缺失或损坏的文件' : fmt(left(m) + extra + (pkg?.bytes ?? 0))}</b>
+              <b>{repair ? '仅缺失或损坏的文件' : fmt(total)}</b>
             </dd>
           </>
         )}
       </dl>
+    </>
+  )
+  return (
+    <div className="dl-plan">
+      {shared ? (
+        <details className="si-fold">
+          <summary>
+            {transfer || pkg ? <Download /> : <HardDrive />}
+            {transfer || pkg ? '下载明细' : '本地文件'}
+            <span>{transfer || pkg ? '预计下载 ' + fmt(total) : '已就绪'}</span>
+            <ChevronDown />
+          </summary>
+          {details}
+        </details>
+      ) : (
+        details
+      )}
       {repair ? (
         <p>逐文件校验，发现损坏时从 ModelScope 补齐。修复完成前无法启动，可能需要额外的单个分片空间。</p>
       ) : !setup ? (
@@ -302,11 +335,18 @@ export function InstallPlan({
                   : '正在检查引擎与显卡…')}
             </p>
           )}
-          {canSetup ? (
+          {canSetup && shared ? (
+            (transfer || pkg) && (
+              <small>
+                {pkg && '先安装引擎及依赖。'}
+                {transfer && '从 ModelScope 下载缺少的文件，'}参数与分享配置一致时才会启动。
+              </small>
+            )
+          ) : canSetup ? (
             <small>
               {pkg ? '先安装匹配的引擎和运行库。' : ''}
               {installed ? '直接复用已有主模型。' : '优先校验本地文件，缺失或损坏时从 ModelScope 下载。'}
-              {shared ? '仅在启动方案与分享参数一致时启动。' : 'Hub 将自动规划并启动，无合适方案时保留文件。'}
+              Hub 将自动规划并启动，无合适方案时保留文件。
               {bundle ? '将启用 ' + draftName + '。' : ''}
             </small>
           ) : installed && guided && (warning || fit) ? (
@@ -348,7 +388,7 @@ export function InstallPlan({
             disabled={disabled || short || offline || (!!pkg && waiting)}
             onClick={() => start(m, advice!.ticket!, { ...options, shared })}
           >
-            <Play />
+            {shared && (transfer || pkg) ? <Download /> : <Play />}
             {shared
               ? transfer || pkg
                 ? '下载并按分享配置运行'

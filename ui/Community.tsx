@@ -61,7 +61,7 @@ export default function Community({
     } catch (e) {
       note(
         '更新失败，继续使用当前库。' +
-          (cancel.signal.aborted ? '连接超时' : String(e).replace(/^Error: /, '')),
+          (cancel.signal.aborted ? '连接超时' : e instanceof TypeError ? '请检查网络后重试。' : String(e).replace(/^Error: /, '')),
       )
     } finally {
       clearTimeout(timeout)

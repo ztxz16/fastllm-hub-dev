@@ -12,7 +12,6 @@ export {
   parseShare,
   shareBase,
   shareCode,
-  shareSummary,
   type SharedLaunch,
 } from '../vendor/fastllm-bench/core/share.js'
 
@@ -40,6 +39,8 @@ export function withNodeEstimate(s: SharedLaunch, fit?: Fit): SharedLaunch {
   return { ...s, peak: full, host: Math.max(s.host, fit.host_mib) }
 }
 
+const shortfall = (mib: number) => mib < 1024 ? mib.toLocaleString() + ' MiB' : (mib / 1024).toFixed(1) + ' GiB'
+
 export function assess(s: SharedLaunch, check: Preflight) {
   if (check.warning) return [check.warning]
   if (!check.gpus?.length || check.host_mib == null) return ['缺少设备容量信息，请在启动预览中确认。']
@@ -64,8 +65,8 @@ export function assess(s: SharedLaunch, check: Preflight) {
   const gpu = check.gpus[s.cards - 1]
   if (!gpu) issues.push('需要 ' + s.cards + ' 张兼容显卡，当前只有 ' + check.gpus.length + ' 张。')
   else if (gpu.available < need)
-    issues.push('每卡预算差 ' + (need - gpu.available).toLocaleString() + ' MiB，可尝试混推或缩短上下文。')
-  if (check.host_mib < ram) issues.push('主存预算差 ' + (ram - check.host_mib).toLocaleString() + ' MiB。')
+    issues.push('每卡预算差 ' + shortfall(need - gpu.available) + '，可混推或缩短上下文。')
+  if (check.host_mib < ram) issues.push('主存预算差 ' + shortfall(ram - check.host_mib) + '。')
   if (!s.peak) issues.push('分享方未提供显存估算，需在本机重新规划。')
   return issues
 }

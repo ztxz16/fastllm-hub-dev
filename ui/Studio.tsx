@@ -420,6 +420,11 @@ export function Studio({ blocked }: { blocked: boolean }) {
   >(null)
   const [shareText, setShareText] = useState('')
   const [shareImage, setShareImage] = useState<File>()
+  function openImport() {
+    setShareText('')
+    setShareImage(undefined)
+    setPanel('import')
+  }
   useEffect(() => {
     if (panel !== 'import') setShareImage(undefined)
     if (page !== 'library' || panel || !online) return
@@ -546,7 +551,7 @@ export function Studio({ blocked }: { blocked: boolean }) {
           media={(m) => openMedia({ model: m, create: true })}
           download={() => manage('all')}
           local={() => setPanel('external')}
-          share={() => setPanel('import')}
+          share={openImport}
           community={() => setPanel('community')}
         />
       </Suspense>
@@ -1357,7 +1362,8 @@ export function Studio({ blocked }: { blocked: boolean }) {
                   install={(model) => checkDownload({ model })}
                   online={online}
                   loaded={saved.loaded}
-                  share={() => setPanel('import')}
+                  share={openImport}
+                  findConfig={() => setPanel('community')}
                   add={() => setPanel('addEntry')}
                   copy={({ model, preset }) => newEntry(model, preset)}
                   remove={confirmDeleteConfig}

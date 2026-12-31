@@ -3,9 +3,12 @@ members = [".", "desktop", "protocol", "gateway"]
 default-members = ["."]
 resolver = "2"
 
+[workspace.package]
+version = "0.2.0"
+
 [package]
 name = "fastllm-hub"
-version = "0.1.0"
+version.workspace = true
 description = "FastLLM Hub · Local AI & Agent Workspace"
 edition = "2021"
 publish = false

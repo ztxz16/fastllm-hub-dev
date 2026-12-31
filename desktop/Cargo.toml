@@ -1,6 +1,6 @@
 [package]
 name = "fastllm-hub-desktop"
-version = "0.1.0"
+version.workspace = true
 description = "FastLLM Hub"
 edition = "2021"
 publish = false

@@ -6,6 +6,10 @@
 
 ## 首版绿色包
 
+Hub 使用三段式版本号。命令行、桌面端和网关继承根 `Cargo.toml` 的 `[workspace.package].version`，网页使用 `package.json` 的版本。升版时同步更新这两处和 `Cargo.lock`、`package-lock.json`。平台构建会检查应用版本一致性。更新检查只提示更高的版本，已分发的试用包也应计入比较。
+
+协议、引擎和 Agent 按各自的版本发布。引擎构建同时记录组件版本和源码提交。社区实测记录保留采集时的版本，升级后允许用户查看差异。
+
 绿色包使用独立的整包更新流程，无需配置签名密钥。构建前运行 `npm ci` 和 `npm run build`。在对应平台运行 `node tools/build-platform.mjs linux stable` 或 `node tools/build-platform.mjs windows stable`。预览构建将 `stable` 替换为 `preview`。
 
 在 Linux 发布配方中设置 `"distribution": "portable"`、`"linuxPortable": { "sms": [70,75,80,86,89,120], … }` 和下一节所述的组件输入。移除 `publicKey`、`testSeed` 和 `previous`，不设置签名环境变量。按完整快照构建，正式配方指定 `initialRelease: true`、源码提交和审核后的第三方声明。执行 `node tools/release.mjs RECIPE NEW_DIR`，仅预演时追加 `--rehearse`。

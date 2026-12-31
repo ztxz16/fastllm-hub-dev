@@ -32,6 +32,14 @@ env.CARGO_ENCODED_RUSTFLAGS = [
   ...prefixes.map(([path, label]) => '--remap-path-prefix=' + path + '=' + label),
 ].join('\x1f')
 assert.ok(readFileSync('dist/index.html').length, 'run npm run build first')
+const uiVersion = JSON.parse(readFileSync('package.json', 'utf8')).version
+const metadata = JSON.parse(execFileSync('cargo', [
+  'metadata', '--locked', '--no-deps', '--format-version', '1',
+], { env, encoding: 'utf8' }))
+for (const name of ['fastllm-hub', 'fastllm-hub-desktop', 'fastllm-gateway']) {
+  const pkg = metadata.packages.find((p) => p.name === name)
+  assert.equal(pkg?.version, uiVersion, name + ' version differs from package.json')
+}
 execFileSync('cargo', [
   'build', '--locked', '--release', '--target', target, '--target-dir', root,
   '-p', 'fastllm-hub', '--features', 'fastllm-hub/web',

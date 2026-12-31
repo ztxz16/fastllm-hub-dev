@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { version as hubVersion } from '../package.json'
 import { Studio } from './Studio'
 import {
   ArrowUpRight,
@@ -589,7 +590,7 @@ function App() {
         ))}
         <div className="spacer" />
         <div className="stamp">
-          <Terminal /> FastLLM Hub <span>0.1.0</span>
+          <Terminal /> FastLLM Hub <span>{hubVersion}</span>
         </div>
       </aside>
       <div className="main">

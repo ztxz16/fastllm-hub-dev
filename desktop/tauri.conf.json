@@ -2,7 +2,6 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "FastLLM Hub",
   "mainBinaryName": "FastLLM Hub",
-  "version": "0.1.0",
   "identifier": "dev.fastllm.hub",
   "build": {
     "frontendDist": "../dist",

@@ -590,8 +590,8 @@ export type AgentState = {
   history: AgentReport[]
 }
 type AgentChoice = { agent: AgentId; version: string }
-export type ReleaseAction = 'check' | 'install' | 'rollback' | 'pin' | 'unpin'
-type Generation = { id: string; version: string; source: string }
+export type ReleaseAction = 'check' | 'all' | 'install' | 'rollback' | 'pin' | 'unpin'
+type Generation = { id: string; version: string; source: string; bundled?: boolean }
 export type ReleaseState = {
   configured: boolean
   hub?: string
@@ -607,6 +607,7 @@ export type ReleaseState = {
   job: string
   slots: {
     name: string
+    failed?: string | null
     active: Generation | null
     previous: Generation | null
     pinned: boolean
@@ -615,7 +616,17 @@ export type ReleaseState = {
   result?: {
     origin?: string
     portable?: { name: string; version: string; newer: boolean; sha256: string; bytes: number }
+    digest?: string
+    slot?: string
+    current?: boolean
+    updated?: string[]
+    restart?: boolean
+    bytes?: number
     available?: (Generation & {
+      slot: string
+      current?: string
+      failed?: boolean
+      pinned: boolean
       name: string
       kind: string
       bytes: number
@@ -628,7 +639,7 @@ export type ReleaseState = {
 }
 type Routes = {
   'release.state': [null, ReleaseState]
-  'release.run': [{ action: ReleaseAction; id?: string }, ReleaseState]
+  'release.run': [{ action: ReleaseAction; id?: string; digest?: string }, ReleaseState]
   'api.state': [null, ServiceState]
   'api.configure': [{ enabled: boolean }, ServiceState]
   'api.rotate': [null, ServiceState]

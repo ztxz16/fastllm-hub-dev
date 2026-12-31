@@ -37,10 +37,11 @@
       "propertyNames": {
         "allOf": [
           { "$ref": "#/definitions/id" },
-          { "pattern": "\\.(zip|tar\\.gz)$" }
+          { "pattern": "(?:\\.(?:zip|tar\\.gz)|^fastllm-hub-linux-x86_64\\.tar\\.xz)$" }
         ]
       },
       "properties": {
+        "fastllm-hub-linux-x86_64.tar.xz": { "$ref": "#/definitions/distribution" },
         "fastllm-hub-linux-x86_64.tar.gz": { "$ref": "#/definitions/distribution" },
         "fastllm-hub-windows-x64.zip": { "$ref": "#/definitions/distribution" }
       },

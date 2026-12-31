@@ -554,11 +554,18 @@
 .db-contribute label,.db-contribute p,.db-contribute strong{font-size:13px;line-height:1.7;overflow-wrap:anywhere}
 .db-contribute label{display:block;margin-bottom:10px}
 .db-contribute input{accent-color:var(--accent)}
-.db-comparison{border:1px solid #8ba9b34d;padding:16px;border-radius:14px;display:grid;gap:10px;font-size:13px;line-height:1.55}
-.db-comparison table{border-spacing:0;width:100%;font-variant-numeric:tabular-nums}
-.db-comparison th,.db-comparison td{text-align:right;padding:7px 3px;border-bottom:1px solid #8ba9b326}
+.db-comparison{border:1px solid #8ba9b34d;padding:16px;border-radius:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;font-size:13px;line-height:1.55}
+.db-comparison table{border-spacing:0;width:100%;font-variant-numeric:tabular-nums;white-space:normal}
+.db-comparison th,.db-comparison td{text-align:right;padding:7px 6px;border-bottom:1px solid #8ba9b326;color:inherit}
+.db-comparison th{background:transparent}
+.db-comparison thead th{background:#8ba9b315;font-weight:500}
+.db-comparison tbody td:nth-child(3){font-weight:600}
 .db-comparison th:first-child{text-align:left}
 .db-comparison small{overflow-wrap:anywhere}
 .db-comparison .better{color:var(--accent);font-weight:600}
+@media(max-width:540px){
+  .db-comparison{padding:10px}
+  .db-comparison th,.db-comparison td{padding:6px 2px;font-size:12px}
+}
 .db-monitor {gap:8px;flex-wrap:wrap}
 .db-monitor > span {margin-right:auto}

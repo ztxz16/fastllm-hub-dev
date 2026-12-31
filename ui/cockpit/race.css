@@ -274,6 +274,8 @@
 /* Keep the existing history, test and export controls on this skin. */
 .fh-race .db-panel, .fh-race .db-hw-grid > div, .fh-race .db-table th,
 .fh-race .db-bench, .fh-race .db-comparison { background: #181c22; color: #e4eaf2; border-color: var(--rail) }
+.fh-race .db-comparison th { color: var(--steel) }
+.fh-race .db-comparison .better { color: var(--ice) }
 .fh-race .db :is(.db-monitor, .db-title > span, .db-detail, .db-page, .db-times, .db-info,
   .db-caption, .db-caption span, .db-empty p, .db-native, .db-table td, .db-axis, .db small) { color: var(--steel) }
 .fh-race .db :is(.db-total, .db-detail b, .db-monitor b, .db-hw-grid strong, .db-caption b) { color: #f3f7ff }

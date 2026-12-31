@@ -44,6 +44,7 @@ pub(super) type Preview = Arc<Mutex<String>>;
 #[derive(Default)]
 pub(super) struct BridgeOptions {
     pub files: bool,
+    pub model_defaults: bool,
     pub native: bool,
     pub reasoning_effort: Option<String>,
 }
@@ -121,12 +122,11 @@ fn adapt(
     body: &mut Value,
     api: &str,
     past: &[Turn],
-    files: bool,
-    effort: Option<&str>,
+    options: &BridgeOptions,
 ) -> Result<()> {
     let object = body.as_object_mut().ok_or("请求格式错误")?;
     // Override the CLI only for this task, including resumed turns and tool follow-ups.
-    if let Some(value) = effort {
+    if let Some(value) = options.reasoning_effort.as_deref() {
         match api {
             "responses" => {
                 object.remove("reasoning_effort");
@@ -144,7 +144,7 @@ fn adapt(
     }
     // A project only enables the file tools implemented by its own adapter.
     if let Some(mut tools) = object.remove("tools") {
-        if let Some(list) = tools.as_array_mut().filter(|_| files) {
+        if let Some(list) = tools.as_array_mut().filter(|_| options.files) {
             list.retain(|t| {
                 let name = if api == "chat/completions" {
                     &t["function"]["name"]
@@ -192,7 +192,9 @@ fn adapt(
                             }
                         }
                     }
-                    object.insert("temperature".into(), json!(0));
+                    if !options.model_defaults {
+                        object.insert("temperature".into(), json!(0));
+                    }
                 }
                 object.insert("tools".to_owned(), tools);
             }
@@ -204,7 +206,7 @@ fn adapt(
     // remaining context after tokenizing the actual CLI request.
     if api == "responses" {
         object.entry("max_output_tokens").or_insert(json!(4096));
-    } else if !object.contains_key("max_completion_tokens") {
+    } else if !options.model_defaults && !object.contains_key("max_completion_tokens") {
         object.entry("max_tokens").or_insert(json!(4096));
     }
     let key = if api == "responses" {
@@ -278,13 +280,7 @@ fn forward(
             body["max_tokens"] = json!(n.min(u64::from(traffic.context)))
         }
     } else {
-        adapt(
-            &mut body,
-            api,
-            past,
-            options.files,
-            options.reasoning_effort.as_deref(),
-        )?;
+        adapt(&mut body, api, past, options)?;
     }
     if stop.load(Ordering::Relaxed) {
         return Ok(());
@@ -311,13 +307,23 @@ fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn project(effort: Option<&str>) -> BridgeOptions {
+        BridgeOptions {
+            files: true,
+            model_defaults: true,
+            reasoning_effort: effort.map(str::to_owned),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn agent_effort_survives_native_and_translated_requests() {
         let mut codex = json!({"input":[{"role":"user","content":"go"}],
             "reasoning":{"effort":"high","summary":"auto"}});
-        adapt(&mut codex, "responses", &[], false, None).unwrap();
+        adapt(&mut codex, "responses", &[], &BridgeOptions::default()).unwrap();
         assert_eq!(codex["reasoning"]["effort"], "high");
-        adapt(&mut codex, "responses", &[], true, Some("none")).unwrap();
+        adapt(&mut codex, "responses", &[], &project(Some("none"))).unwrap();
         assert_eq!(
             codex["reasoning"],
             json!({"effort":"none","summary":"auto"})
@@ -327,9 +333,9 @@ mod tests {
             "none"
         );
         let mut open = json!({"messages":[{"role":"user","content":"go"}]});
-        adapt(&mut open, "chat/completions", &[], false, None).unwrap();
+        adapt(&mut open, "chat/completions", &[], &BridgeOptions::default()).unwrap();
         assert!(open.get("reasoning_effort").is_none());
-        adapt(&mut open, "chat/completions", &[], true, Some("medium")).unwrap();
+        adapt(&mut open, "chat/completions", &[], &project(Some("medium"))).unwrap();
         assert_eq!(open["reasoning_effort"], "medium");
     }
 
@@ -348,8 +354,7 @@ mod tests {
                     user: "first".into(),
                     assistant: "answer".into(),
                 }],
-                false,
-                None,
+                &BridgeOptions::default(),
             )
             .unwrap();
             assert!(b.get("tools").is_none());
@@ -361,7 +366,7 @@ mod tests {
             };
             assert_eq!(b[limit], 4096);
             b[limit] = json!(512);
-            adapt(&mut b, api, &[], false, None).unwrap();
+            adapt(&mut b, api, &[], &BridgeOptions::default()).unwrap();
             assert_eq!(b[limit], 512);
             assert_eq!(b[key][0]["content"], "setup");
             assert_eq!(b[key][2]["role"], "assistant");
@@ -376,7 +381,7 @@ mod tests {
             {"role":"user","content":[{"text":"<environment_context>cwd"}]},
             {"role":"user","content":[{"text":"<environment_context>example"}]}
         ]});
-        adapt(&mut b, "responses", &[], false, None).unwrap();
+        adapt(&mut b, "responses", &[], &BridgeOptions::default()).unwrap();
         assert_eq!(b["input"].as_array().unwrap().len(), 2);
         assert_eq!(
             b["input"][1]["content"][0]["text"],
@@ -402,15 +407,31 @@ mod tests {
                 "tools":[{"type":"namespace","name":"read_file"},{"name":"bash"},{"function":{"name":"bash"}},tool],
                 "tool_choice":"required"});
             let mut read_only = body.clone();
-            adapt(&mut body, api, &[], true, None).unwrap();
+            if api == "chat/completions" {
+                let mut legacy = body.clone();
+                let mut options = project(None);
+                options.model_defaults = false;
+                adapt(&mut legacy, api, &[], &options).unwrap();
+                assert_eq!(legacy["temperature"], 0);
+                assert_eq!(legacy["max_tokens"], 4096);
+            }
+            let mut sampled = body.clone();
+            sampled["temperature"] = json!(0.85);
+            sampled["max_tokens"] = json!(12000);
+            adapt(&mut sampled, api, &[], &project(None)).unwrap();
+            assert_eq!(sampled["temperature"], json!(0.85));
+            assert_eq!(sampled["max_tokens"], 12000);
+            adapt(&mut body, api, &[], &project(None)).unwrap();
+            assert!(body.get("temperature").is_none());
             assert_eq!(body["tools"].as_array().unwrap().len(), 1);
             if api == "chat/completions" {
+                assert!(body.get("max_tokens").is_none());
                 assert_eq!(body["tools"][0]["function"]["name"], "edit");
             } else {
                 assert_eq!(body["tools"], json!([tool]));
             }
             assert!(body.get("tool_choice").is_none());
-            adapt(&mut read_only, api, &[], false, None).unwrap();
+            adapt(&mut read_only, api, &[], &BridgeOptions::default()).unwrap();
             assert!(read_only.get("tools").is_none());
         }
     }

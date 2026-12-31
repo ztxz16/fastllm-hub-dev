@@ -26,18 +26,17 @@ impl Model {
                 .find(|f| f.name.ends_with(".gguf"))
                 .map(|f| f.name.as_str())
         };
-        defaults(dir, main)
+        defaults(dir, main).unwrap_or(if self.kind() == "fastmuse" { 64 } else { 20 })
     }
 }
 
-fn defaults(dir: &Path, main: Option<&str>) -> u32 {
+fn defaults(dir: &Path, main: Option<&str>) -> Option<u32> {
     main.and_then(|name| {
         let file = open(&dir.join(name))?;
         gguf(BufReader::new(file.take(64 << 20)))
     })
     .or_else(|| json_top_k(&dir.join("generation_config.json")))
     .or_else(|| json_top_k(&dir.join("config.json")))
-    .unwrap_or(20)
 }
 
 fn open(path: &Path) -> Option<File> {
@@ -143,17 +142,17 @@ mod tests {
     fn sampling_precedence_and_explicit_zero() {
         let dir = std::env::temp_dir().join(format!("hub-sampling-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
-        assert_eq!(defaults(&dir, None), 20);
+        assert_eq!(defaults(&dir, None), None);
         fs::write(dir.join("config.json"), r#"{"text_config":{"top_k":32}}"#).unwrap();
-        assert_eq!(defaults(&dir, None), 32);
+        assert_eq!(defaults(&dir, None), Some(32));
         let generation = dir.join("generation_config.json");
         fs::write(&generation, r#"{"top_k":-1}"#).unwrap();
-        assert_eq!(defaults(&dir, None), 32);
+        assert_eq!(defaults(&dir, None), Some(32));
         fs::write(&generation, r#"{"top_k":0}"#).unwrap();
-        assert_eq!(defaults(&dir, None), 0);
+        assert_eq!(defaults(&dir, None), Some(0));
         fs::write(dir.join("main.gguf"), header(64)).unwrap();
-        assert_eq!(defaults(&dir, Some("main.gguf")), 64);
-        assert_eq!(defaults(&dir, None), 0);
+        assert_eq!(defaults(&dir, Some("main.gguf")), Some(64));
+        assert_eq!(defaults(&dir, None), Some(0));
         fs::remove_dir_all(dir).unwrap();
     }
 

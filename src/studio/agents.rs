@@ -489,6 +489,9 @@ impl Agents {
                     run.history,
                     BridgeOptions {
                         files: project.is_some(),
+                        // Glimmer 1.5 applies its own sampling and context-aware output limit.
+                        model_defaults: e.launch.kind == "fastmuse"
+                            && e.reasoning_efforts.contains(&"xhigh"),
                         native: e.native_protocol(route),
                         reasoning_effort: run.reasoning_effort,
                     },

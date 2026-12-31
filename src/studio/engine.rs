@@ -56,6 +56,7 @@ pub struct Engine {
 // Advertise only distinct choices. Omission always preserves the engine default.
 pub(super) fn reasoning_efforts(kind: &str, path: Option<&Path>) -> &'static [&'static str] {
     match kind {
+        "fastmuse" if path.is_some_and(glimmer15) => &["none", "low", "medium", "high", "xhigh"],
         "fastmuse" => &["none", "low", "medium", "high"],
         "fastnano" => &["low", "high", "max"],
         "fastdsv41" => &["none", "low", "high", "max"],
@@ -70,6 +71,47 @@ pub(super) fn reasoning_efforts(kind: &str, path: Option<&Path>) -> &'static [&'
         },
         _ => &[],
     }
+}
+
+fn glimmer15(path: &Path) -> bool {
+    let dir = if path.is_file() {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    let mut template = String::new();
+    if File::open(dir.join("chat_template.jinja"))
+        .and_then(|file| file.take(1 << 20).read_to_string(&mut template))
+        .is_ok()
+    {
+        return template.contains("reasoning_effort_map") && template.contains("xhigh");
+    }
+    if let Ok(file) = File::open(dir.join("config.json")) {
+        if let Ok(cfg) = serde_json::from_reader::<_, Value>(file.take(1 << 20)) {
+            if let Some(limit) = cfg["text_config"]["max_position_embeddings"].as_u64() {
+                return limit == 1_048_576;
+            }
+        }
+    }
+    // A standalone GGUF may have no sidecar files.
+    path.file_name()
+        .is_some_and(|s| s.to_string_lossy().contains("1.5"))
+}
+
+#[test]
+fn muse_effort_uses_checkpoint_metadata_before_directory_name() {
+    let dir = std::env::temp_dir().join(format!("muse-1.5-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let efforts = || reasoning_efforts("fastmuse", Some(&dir));
+    assert!(efforts().contains(&"xhigh"));
+    let config = dir.join("config.json");
+    fs::write(&config, r#"{"text_config":{"max_position_embeddings":131072}}"#).unwrap();
+    assert!(!efforts().contains(&"xhigh"));
+    fs::write(&config, r#"{"text_config":{"max_position_embeddings":1048576}}"#).unwrap();
+    assert!(efforts().contains(&"xhigh"));
+    fs::write(dir.join("chat_template.jinja"), "legacy").unwrap();
+    assert!(!efforts().contains(&"xhigh"));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 pub(super) fn client(seconds: u64) -> ureq::Agent {

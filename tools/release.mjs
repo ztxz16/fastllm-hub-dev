@@ -27,6 +27,13 @@ const output = resolve(path),
   cfg = json(file),
   rehearsal = flag === '--rehearse'
 const portable = cfg.distribution === 'portable'
+const linuxOnly = portable && cfg.platforms?.length === 1 && cfg.platforms[0] === 'linux'
+if (cfg.platforms !== undefined) {
+  assert.ok(portable && Array.isArray(cfg.platforms) && (linuxOnly ||
+    (cfg.platforms.length === 2 && cfg.platforms[0] === 'linux' && cfg.platforms[1] === 'windows')),
+    'expected portable platforms ["linux"] or ["linux","windows"]')
+  if (linuxOnly) assert.ok(cfg.entries.every(e => e.target.os === 'linux'), 'unexpected non-Linux entry')
+}
 assert.ok(cfg.distribution === undefined || portable, 'unknown distribution mode')
 if (portable) {
   assert.ok(!cfg.publicKey && !cfg.testSeed && !cfg.previous && !cfg.renewOnly &&
@@ -196,7 +203,7 @@ try {
     archives({ cfg, feed, output, temp, objects: work, key, rehearsal })
     if (!rehearsal && !cfg.renewOnly && channel === 'stable') {
       const linux = linuxDistributions(cfg.linuxPortable).map(({ dir }) => dir + '.tar.gz')
-      for (const name of ['fastllm-hub-windows-x64.zip', ...linux])
+      for (const name of linuxOnly ? linux : ['fastllm-hub-windows-x64.zip', ...linux])
         assert.ok(feed.downloads?.[name], 'stable requires the portable entry point ' + name)
       if (cfg.entries.some((p) => p.files.some((f) => basename(f) === 'fastllm-hub')) || !prev) {
         const agent = json('src/studio/agents.json').find((a) => a.id === 'fastagent')

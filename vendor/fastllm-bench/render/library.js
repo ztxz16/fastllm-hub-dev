@@ -1,5 +1,5 @@
 import { aggregate, catalog, hardwareLabel, hardwareSet, readCatalog, search, } from '../core/catalog.js';
-import { draftLabel, shareBase } from '../core/share.js';
+import { draftLabel, precisionLabel, shareBase } from '../core/share.js';
 function el(tag, text = '', cls = '') {
     const item = document.createElement(tag);
     if (text)
@@ -189,7 +189,7 @@ export function mountLibrary(host, data, opts = {}) {
             const row = el('article', '', 'fb-card');
             const head = el('div', '', 'fb-line');
             const s = e.s;
-            const title = el('h3', e.name + ' · ' + e.quant);
+            const title = el('h3', e.name + ' · ' + precisionLabel(s));
             const flag = el('span', e.fit === 'exact'
                 ? '同卡实测'
                 : e.fit === 'similar'

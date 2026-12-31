@@ -72,5 +72,6 @@ export declare function parseShare(input: string): {
     cards: number;
 } | null;
 export type SharedLaunch = NonNullable<ReturnType<typeof parseShare>>;
+export declare function precisionLabel(s: SharedLaunch): string;
 export declare function draftLabel(s: SharedLaunch, en?: boolean): string;
 export declare function shareSummary(s: SharedLaunch, en?: boolean): string;

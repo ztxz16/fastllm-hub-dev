@@ -12,7 +12,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
 } from 'lucide-react'
-import { draftLabel } from '../vendor/fastllm-bench/core/share.js'
+import { draftLabel, precisionLabel } from '../vendor/fastllm-bench/core/share.js'
 import {
   call,
   pollVisible,
@@ -214,7 +214,7 @@ function SharedModel({
   change?: (value: string) => void
   back?: () => void
 }) {
-  const [name, quant] = models[s.id]
+  const [name] = models[s.id]
   return (
     <div className="si-model">
       <div className="si-identity">
@@ -223,7 +223,7 @@ function SharedModel({
         </span>
         <div>
           <h3>{name}</h3>
-          <span>{quant}</span>
+          <span>{precisionLabel(s)}</span>
         </div>
         {back ? (
           <button className="fh-text" onClick={back}>

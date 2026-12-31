@@ -96,16 +96,22 @@ export function compare(reference, report) {
         notes.push('驱动版本不同');
     if (run.hub !== ref.hub)
         notes.push('Hub 版本不同');
-    if (!run.engineBuild || !run.runtime || !ref.engineBuild || !ref.runtime)
-        notes.push('引擎或 Runtime 版本未核对');
-    else if (run.engineBuild !== ref.engineBuild || run.runtime !== ref.runtime)
-        notes.push('引擎或 Runtime 版本不同');
-    if (reference.s.mode === 'hybrid')
-        notes.push('混推还受主机性能影响');
     const a = actual.s.engineBuild;
     const b = reference.s.engineBuild;
-    if (a && b && (a.version !== b.version || a.source !== b.source))
+    if (a && b) {
+        if (a.version !== b.version || a.source !== b.source)
+            notes.push('引擎构建不同');
+    }
+    else if (!run.engineBuild || !ref.engineBuild)
+        notes.push('引擎版本未核对');
+    else if (run.engineBuild !== ref.engineBuild)
         notes.push('引擎构建不同');
+    if (!run.runtime || !ref.runtime)
+        notes.push('Runtime 版本未核对');
+    else if (run.runtime !== ref.runtime)
+        notes.push('Runtime 版本不同');
+    if (reference.s.mode === 'hybrid')
+        notes.push('混推还受主机性能影响');
     if (reference.s.options.speculative === 'dflash2' || reference.s.draftRevision || actual.s.draftRevision) {
         if (!reference.s.draftRevision || !actual.s.draftRevision)
             notes.push('草稿权重版本未核对');

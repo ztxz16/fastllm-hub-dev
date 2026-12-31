@@ -344,6 +344,13 @@ export function parseShare(input) {
         cards: options.parallel ? 2 : 1,
     };
 }
+export function precisionLabel(s) {
+    const quant = models[s.id][1];
+    const compute = s.options.precision?.toUpperCase();
+    if (!compute || compute === 'AUTO' || compute === quant.toUpperCase())
+        return quant;
+    return quant + ' · ' + compute;
+}
 export function draftLabel(s, en = false) {
     const o = s.options;
     if (!s.draft)
